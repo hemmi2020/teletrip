@@ -31,16 +31,9 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
-            if (id.includes('react-dom') || id.includes('react-router') || id.includes('/react/')) {
-              return 'react-vendor';
-            }
-            if (id.includes('lucide-react') || id.includes('framer-motion')) {
-              return 'ui-vendor';
-            }
             if (id.includes('recharts') || id.includes('jspdf') || id.includes('html2canvas')) {
               return 'reporting-vendor';
             }
-            return 'vendor';
           }
         }
       }
