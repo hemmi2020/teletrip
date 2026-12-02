@@ -124,9 +124,13 @@ const Checkout = () => {
     setPromoLoading(true);
     setPromoError('');
     try {
+      const siteToken = localStorage.getItem('telitrip_site_access_token');
+      const headers = { 'Content-Type': 'application/json' };
+      if (siteToken) headers['x-site-access-token'] = siteToken;
       const res = await fetch(`${getApiUrl()}/coupons/validate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers,
         body: JSON.stringify({ code: promoCode.trim(), bookingAmount: initialTotal })
       });
       const json = await res.json();
@@ -140,7 +144,7 @@ const Checkout = () => {
         });
         setTotalAmount(Math.max(0, Math.round(initialTotal - discount)));
       } else {
-        setPromoError(json.message || 'Invalid or expired promo code');
+        setPromoError(json.message || json.error || 'Invalid or expired promo code');
       }
     } catch {
       setPromoError('Unable to validate promo code right now');
@@ -392,8 +396,11 @@ const Checkout = () => {
           }
         } catch (err) {
           validationFailure =
+            err?.response?.data?.error ||
             err?.response?.data?.message ||
-            err?.message ||
+            (err?.response?.status === 409
+              ? 'This room rate expired or availability changed. Please search again for updated options.'
+              : err?.message) ||
             `Unable to verify live room rate for room ${idx + 1}. Please search again.`;
           break;
         }
