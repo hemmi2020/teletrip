@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { DollarSign, TrendingUp, Save, RefreshCw, AlertCircle, CheckCircle, Sliders, Globe } from 'lucide-react';
+import { DollarSign, TrendingUp, Save, RefreshCw, AlertCircle, CheckCircle, Sliders, Globe, Search, X, MapPin, Building2 } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
 import { getApiUrl } from '../utils/apiConfig';
 
@@ -23,8 +23,12 @@ const CurrencySettings = ({ showToast }) => {
   const [commissionPercentage, setCommissionPercentage] = useState(0);
   const [dummyDiscountPercentage, setDummyDiscountPercentage] = useState(0);
   const [dummyDiscountScope, setDummyDiscountScope] = useState('all');
-  const [dummyDiscountCities, setDummyDiscountCities] = useState('');
-  const [dummyDiscountHotels, setDummyDiscountHotels] = useState('');
+  const [dummyDiscountCities, setDummyDiscountCities] = useState([]);
+  const [dummyDiscountHotels, setDummyDiscountHotels] = useState([]);
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityResults, setCityResults] = useState([]);
+  const [hotelQuery, setHotelQuery] = useState('');
+  const [hotelResults, setHotelResults] = useState([]);
   const [serviceChargePercentage, setServiceChargePercentage] = useState(1);
   const [primaryCurrency, setPrimaryCurrency] = useState('AED');
 
@@ -41,6 +45,44 @@ const CurrencySettings = ({ showToast }) => {
     fetchSettings();
   }, []);
 
+  useEffect(() => {
+    if (dummyDiscountScope !== 'city' || cityQuery.trim().length < 2) {
+      setCityResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await axios.get(`${getApiUrl()}/locations/search?q=${encodeURIComponent(cityQuery.trim())}`);
+        if (res.data?.success && Array.isArray(res.data.data)) {
+          setCityResults(res.data.data.slice(0, 8));
+        } else if (Array.isArray(res.data)) {
+          setCityResults(res.data.slice(0, 8));
+        }
+      } catch {
+        setCityResults([]);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [cityQuery, dummyDiscountScope]);
+
+  useEffect(() => {
+    if (dummyDiscountScope !== 'hotel' || hotelQuery.trim().length < 2) {
+      setHotelResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await axios.get(`${getApiUrl()}/hotels/search-by-name?q=${encodeURIComponent(hotelQuery.trim())}`);
+        if (res.data?.success && Array.isArray(res.data.data)) {
+          setHotelResults(res.data.data.slice(0, 8));
+        }
+      } catch {
+        setHotelResults([]);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [hotelQuery, dummyDiscountScope]);
+
   const fetchSettings = async () => {
     setLoading(true);
     try {
@@ -56,8 +98,8 @@ const CurrencySettings = ({ showToast }) => {
         setCommissionPercentage(d.commissionPercentage ?? 0);
         setDummyDiscountPercentage(d.dummyDiscountPercentage ?? 0);
         setDummyDiscountScope(d.dummyDiscountScope || 'all');
-        setDummyDiscountCities(Array.isArray(d.dummyDiscountCities) ? d.dummyDiscountCities.join(', ') : '');
-        setDummyDiscountHotels(Array.isArray(d.dummyDiscountHotels) ? d.dummyDiscountHotels.join(', ') : '');
+        setDummyDiscountCities(Array.isArray(d.dummyDiscountCities) ? d.dummyDiscountCities : []);
+        setDummyDiscountHotels(Array.isArray(d.dummyDiscountHotels) ? d.dummyDiscountHotels : []);
         setServiceChargePercentage(d.serviceChargePercentage ?? d.transactionFeePercentage ?? 1);
         setPrimaryCurrency(d.primaryCurrency || 'AED');
         setAutoFetchRates(d.autoFetchRates !== false);
@@ -97,8 +139,8 @@ const CurrencySettings = ({ showToast }) => {
         commissionPercentage: parseFloat(commissionPercentage) || 0,
         dummyDiscountPercentage: parseFloat(dummyDiscountPercentage) || 0,
         dummyDiscountScope,
-        dummyDiscountCities: dummyDiscountCities.split(',').map((s) => s.trim()).filter(Boolean),
-        dummyDiscountHotels: dummyDiscountHotels.split(',').map((s) => s.trim()).filter(Boolean),
+        dummyDiscountCities: Array.isArray(dummyDiscountCities) ? dummyDiscountCities : [],
+        dummyDiscountHotels: Array.isArray(dummyDiscountHotels) ? dummyDiscountHotels : [],
         serviceChargePercentage: parseFloat(serviceChargePercentage) || 1,
         primaryCurrency,
         autoFetchRates,
@@ -368,32 +410,119 @@ const CurrencySettings = ({ showToast }) => {
                 </div>
 
                 {dummyDiscountScope === 'city' && (
-                  <div>
-                    <label className="block text-[11px] font-semibold text-gray-600 mb-1">
-                      Target Cities / Destination Codes (comma-separated)
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-semibold text-gray-600">
+                      Search & Select Target Cities
                     </label>
-                    <input
-                      type="text"
-                      value={dummyDiscountCities}
-                      onChange={(e) => setDummyDiscountCities(e.target.value)}
-                      placeholder="e.g. Dubai, DXB, Makkah, Istanbul"
-                      className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500"
-                    />
+                    {dummyDiscountCities.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {dummyDiscountCities.map((city) => (
+                          <span key={city} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold">
+                            <MapPin className="w-3 h-3" />
+                            {city}
+                            <button
+                              type="button"
+                              onClick={() => setDummyDiscountCities((prev) => prev.filter((c) => c !== city))}
+                              className="hover:text-red-600 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={cityQuery}
+                        onChange={(e) => setCityQuery(e.target.value)}
+                        placeholder="Search city or destination (e.g. Dubai, Makkah)..."
+                        className="w-full pl-8 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500"
+                      />
+                      {cityResults.length > 0 && (
+                        <div className="absolute z-30 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                          {cityResults.map((loc, idx) => {
+                            const label = loc.name || loc.city || loc.destinationName || loc.code;
+                            const val = loc.name || loc.code;
+                            return (
+                              <button
+                                key={`${val}-${idx}`}
+                                type="button"
+                                onClick={() => {
+                                  if (val && !dummyDiscountCities.includes(val)) {
+                                    setDummyDiscountCities((prev) => [...prev, val]);
+                                  }
+                                  setCityQuery('');
+                                  setCityResults([]);
+                                }}
+                                className="w-full text-left px-3 py-2 text-xs hover:bg-amber-50 flex items-center justify-between border-b border-gray-100 last:border-0 cursor-pointer"
+                              >
+                                <span className="font-semibold text-gray-800">{label}</span>
+                                <span className="text-[10px] text-gray-400">{loc.country || loc.code || ''}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
                 {dummyDiscountScope === 'hotel' && (
-                  <div>
-                    <label className="block text-[11px] font-semibold text-gray-600 mb-1">
-                      Target Hotel Names or Codes (comma-separated)
+                  <div className="space-y-2">
+                    <label className="block text-[11px] font-semibold text-gray-600">
+                      Search & Select Target Hotels
                     </label>
-                    <input
-                      type="text"
-                      value={dummyDiscountHotels}
-                      onChange={(e) => setDummyDiscountHotels(e.target.value)}
-                      placeholder="e.g. Towers Rotana, Atlantis The Palm, 12345"
-                      className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500"
-                    />
+                    {dummyDiscountHotels.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {dummyDiscountHotels.map((h) => (
+                          <span key={h} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-semibold">
+                            <Building2 className="w-3 h-3" />
+                            {h}
+                            <button
+                              type="button"
+                              onClick={() => setDummyDiscountHotels((prev) => prev.filter((item) => item !== h))}
+                              className="hover:text-red-600 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={hotelQuery}
+                        onChange={(e) => setHotelQuery(e.target.value)}
+                        placeholder="Search hotel name (e.g. Towers Rotana, Atlantis)..."
+                        className="w-full pl-8 pr-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500"
+                      />
+                      {hotelResults.length > 0 && (
+                        <div className="absolute z-30 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                          {hotelResults.map((h, idx) => (
+                            <button
+                              key={`${h.code || h.name}-${idx}`}
+                              type="button"
+                              onClick={() => {
+                                const val = h.name || h.code;
+                                if (val && !dummyDiscountHotels.includes(val)) {
+                                  setDummyDiscountHotels((prev) => [...prev, val]);
+                                }
+                                setHotelQuery('');
+                                setHotelResults([]);
+                              }}
+                              className="w-full text-left px-3 py-2 text-xs hover:bg-amber-50 flex items-center justify-between border-b border-gray-100 last:border-0 cursor-pointer"
+                            >
+                              <span className="font-semibold text-gray-800 truncate">{h.name}</span>
+                              <span className="text-[10px] text-gray-400 shrink-0 ml-2">{h.city || h.destinationName || h.code}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
