@@ -179,7 +179,7 @@ const HotelSearchResults = () => {
   const [galleryImages, setGalleryImages] = useState([]);
   const [galleryTitle, setGalleryTitle] = useState('');
   const [galleryAlbums, setGalleryAlbums] = useState(null);
-  const [activeGalleryAlbum, setActiveGalleryAlbum] = useState('Rooms');
+  const [activeGalleryAlbum, setActiveGalleryAlbum] = useState('General View');
   const [hotelContentData, setHotelContentData] = useState(null);
   const [, setLoadingContent] = useState(false);
 
@@ -2406,24 +2406,6 @@ const HotelSearchResults = () => {
                             ) : null}
                           </div>
 
-                          {/* Bottom Overlay on Image: Review score clickable tag */}
-                          {hotelReviews[hotel.id] && hotelReviews[hotel.id].rating && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openReviewsModal(hotel);
-                              }}
-                              className="absolute bottom-2 right-2.5 px-2 py-0.5 rounded-lg bg-black/75 backdrop-blur-md text-white text-[11px] font-bold flex items-center gap-1.5 hover:bg-black/90 transition-colors cursor-pointer shadow-xs"
-                              title="Click to view traveler reviews"
-                            >
-                              <AnimatedIcon name="star" animation="pulse" size={11} className="text-amber-400" />
-                              <span>{Number(hotelReviews[hotel.id].rating).toFixed(1)}</span>
-                              <span className="text-gray-300 text-[10px] hidden sm:inline">
-                                ({hotelReviews[hotel.id].numReviews ? hotelReviews[hotel.id].numReviews.toLocaleString() : '100+'})
-                              </span>
-                            </button>
-                          )}
                         </div>
 
                         {/* 2. Bento Card Body: Complete Details */}
@@ -2616,40 +2598,12 @@ const HotelSearchResults = () => {
                           {hotel.name}
                         </h2>
 
-                        {/* TripAdvisor / Reviews Score Badge - Visible on Mobile & Desktop */}
-                        {hasRealReview ? (
-                          <div
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openReviewsModal(hotel);
-                            }}
-                            className="flex items-center gap-1.5 cursor-pointer hover:opacity-85 transition-opacity"
-                          >
-                            <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-md bg-blue-700 text-white font-extrabold text-[10px] sm:text-xs flex items-center justify-center shrink-0 shadow-2xs">
-                              {ratingVal}
-                            </span>
-                            <span className="text-[11px] sm:text-xs font-bold text-gray-800">{reviewRatingLabel}</span>
-                            {reviewCountVal && <span className="text-[11px] sm:text-xs text-gray-500">· {reviewCountVal.toLocaleString()} reviews</span>}
-                          </div>
-                        ) : (
-                          <div
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openReviewsModal(hotel);
-                            }}
-                            className="flex items-center gap-1.5 cursor-pointer hover:opacity-85 transition-opacity text-slate-500 text-[11px] sm:text-xs"
-                          >
-                            <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-bold text-[10px]">
-                              Verified Property
-                            </span>
-                            <span>· {hotel.category || `${hotel.stars || 4}-Star Hotel`}</span>
-                          </div>
-                        )}
+                        {/* Review badge shown in top-right corner only */}
 
                         {/* Location / Zone */}
                         <div className="flex items-center gap-1 text-[10px] sm:text-xs text-gray-500 truncate">
                           <MapPin className="w-3 sm:w-3.5 h-3 sm:h-3.5 text-gray-400 shrink-0" />
-                          <span className="truncate">{hotel.zoneName ? `${hotel.zoneName}, ${hotel.destinationName || hotel.city || ''}`.replace(/,\s*$/, '') : hotel.address}</span>
+                          <span className="truncate">{hotel.address || (hotel.zoneName ? `${hotel.zoneName}, ${hotel.destinationName || hotel.city || ''}`.replace(/,\s*$/, '') : '')}</span>
                         </div>
 
                         {/* Limited-time Deal Badge */}
@@ -3266,10 +3220,10 @@ const HotelSearchResults = () => {
 
             setActiveGalleryAlbum(selectedAlbum);
 
-            if (customImages && customImages.length > 0 && initialAlbum) {
-              setGalleryImages(customImages);
-            } else if (computedAlbums[selectedAlbum] && computedAlbums[selectedAlbum].length > 0) {
+            if (computedAlbums[selectedAlbum] && computedAlbums[selectedAlbum].length > 0) {
               setGalleryImages(computedAlbums[selectedAlbum]);
+            } else if (customImages && customImages.length > 0) {
+              setGalleryImages(customImages);
             } else {
               setGalleryImages(allImages);
             }

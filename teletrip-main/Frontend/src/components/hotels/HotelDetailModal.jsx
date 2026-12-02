@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useCurrency } from '../../context/CurrencyContext';
 import AnimatedIcon from '../common/AnimatedIcon';
 import {
@@ -102,17 +102,17 @@ function buildImageAlbums(rawImages) {
     }
   });
 
-  const orderedCategories = ['Rooms', 'General View', 'Lobby', 'Restaurant', 'Conference', 'Pool & Facilities'];
+  const orderedCategories = ['General View', 'Rooms', 'Lobby', 'Restaurant', 'Conference', 'Pool & Facilities'];
   const cleanAlbums = {};
 
-  // 1. Rooms first (if available)
-  if (albums['Rooms'] && albums['Rooms'].length > 0) {
-    cleanAlbums['Rooms'] = albums['Rooms'];
+  // 1. General View first (if available)
+  if (albums['General View'] && albums['General View'].length > 0) {
+    cleanAlbums['General View'] = albums['General View'];
   }
 
   // 2. Other categories in order
   orderedCategories.forEach(cat => {
-    if (cat !== 'Rooms' && albums[cat] && albums[cat].length > 0) {
+    if (cat !== 'General View' && albums[cat] && albums[cat].length > 0) {
       cleanAlbums[cat] = albums[cat];
     }
   });
@@ -215,6 +215,12 @@ export const HotelDetailModal = ({
 }) => {
   // ── 1. ALL HOOKS CALLED UNCONDITIONALLY AT THE VERY TOP (REACT RULES OF HOOKS COMPLIANT) ──
   const { dummyDiscountPercentage = 0, getCrossoutPrice } = useCurrency() || {};
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prevOverflow; };
+  }, [isOpen]);
   const [activeTab, setActiveTab] = useState('rooms'); // Hook 1
   const [rateFilter, setRateFilter] = useState('all'); // Hook 2
   const [selectedCategory, setSelectedCategory] = useState('all'); // Hook 3
@@ -508,7 +514,7 @@ export const HotelDetailModal = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (openGallery) openGallery(0, allImages, hotel.name, imageAlbums, 'Rooms');
+                  if (openGallery) openGallery(0, allImages, hotel.name, imageAlbums, 'General View');
                 }}
                 className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md border-0 text-white text-[11px] sm:text-xs font-semibold flex items-center gap-1.5 transition-all shadow-md cursor-pointer active:scale-95"
                 title="View all photos in gallery"
@@ -738,7 +744,7 @@ export const HotelDetailModal = ({
 
                     const roomImg = hasRoomPhotos ? roomImages[0] : fallbackRoomImg;
                     const photosToOpen = hasRoomPhotos ? roomImages : (roomAlbumImages.length > 0 ? roomAlbumImages : allImages);
-                    const initialAlbum = hasRoomPhotos ? 'Rooms' : (roomAlbumImages.length > 0 ? 'Rooms' : 'All');
+                    const initialAlbum = hasRoomPhotos ? 'General View' : 'General View';
                     const galleryTitle = hasRoomPhotos 
                       ? `${room.name} (${roomImages.length} Photos)` 
                       : `${room.name} - Hotel Rooms (${photosToOpen.length} Photos)`;
@@ -1059,7 +1065,7 @@ export const HotelDetailModal = ({
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase text-gray-700">Photo Gallery Preview</h4>
                   <button
-                    onClick={() => openGallery && openGallery(0, allImages, hotel.name, imageAlbums, 'Rooms')}
+                    onClick={() => openGallery && openGallery(0, allImages, hotel.name, imageAlbums, 'General View')}
                     className="text-xs text-blue-600 hover:underline font-semibold flex items-center gap-1 cursor-pointer"
                   >
                     View all {allImages.length} photos in gallery →
@@ -1069,7 +1075,7 @@ export const HotelDetailModal = ({
                   {allImages.slice(0, 4).map((img, i) => (
                     <div
                       key={i}
-                      onClick={() => openGallery && openGallery(i, allImages, hotel.name, imageAlbums, 'Rooms')}
+                      onClick={() => openGallery && openGallery(i, allImages, hotel.name, imageAlbums, 'General View')}
                       className="aspect-video rounded-xl overflow-hidden cursor-pointer bg-gray-100 relative group"
                     >
                       <img src={img} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
