@@ -43,6 +43,7 @@ router.post('/search', transfersLimiter, searchValidation, transfersController.s
 router.get('/:code/details', transfersLimiter, transfersController.getTransferDetails);
 router.post('/availability', transfersLimiter, availabilityValidation, transfersController.checkAvailability);
 router.post('/bookings', authUser, bookingValidation, transfersController.createBooking);
+router.get('/bookings/hbx-list', authUser, transfersController.listHbxBookings);
 router.get('/bookings/:reference', authUser, transfersController.getBookingDetails);
 router.delete('/bookings/:reference', authUser, transfersController.cancelBooking);
 router.get('/bookings', authUser, transfersController.listUserBookings);

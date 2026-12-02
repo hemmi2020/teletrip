@@ -2,7 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import DOMPurify from 'dompurify';
 import { getApiUrl } from './utils/apiConfig';
-import { Loader2, MapPin, Calendar, Users, Filter, Star, Clock, Search, X, ChevronDown, ChevronLeft, ChevronRight, ShoppingCart, CheckCircle, Compass } from 'lucide-react';
+import { Loader2, MapPin, Calendar, Users, Filter, SlidersHorizontal, Star, Clock, Search, X, ChevronDown, ChevronLeft, ChevronRight, ShoppingCart, CheckCircle, Compass, List, LayoutGrid, Camera, ImageIcon } from 'lucide-react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import { useCart } from './components/CartSystem';
@@ -41,7 +41,10 @@ const ActivitySearchResults = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState(null);
+  const [modalTab, setModalTab] = useState('packages');
   const [sortOption, setSortOption] = useState('default');
+  const [viewMode, setViewMode] = useState('list');
+  const [showMoreFilters, setShowMoreFilters] = useState({});
   const [showModifySearch, setShowModifySearch] = useState(false);
 
   // Listen for Search tab press from BottomNavBar
@@ -143,6 +146,7 @@ const ActivitySearchResults = () => {
       setSelectedLanguage(null);
       setQuestionAnswers({});
       setSelectedTime(null);
+      setModalTab('packages');
       setSelectedDate(from);
       return;
     }
@@ -390,30 +394,55 @@ const ActivitySearchResults = () => {
   }
 
   return (
-    <>
+    <div className="min-h-screen bg-[#f8fafc] flex flex-col">
       <Header />
-      <div className="pt-16 sm:pt-20 flex items-start">
-
-        {/* Mobile overlay backdrop */}
-        {showMobileFilters && (
-          <div className="fixed inset-0 bg-black/40 z-[120] lg:hidden" onClick={() => setShowMobileFilters(false)} />
-        )}
-
-        {/* Sidebar — desktop only */}
-        <div className={`
-          hidden lg:block
-          fixed top-20 left-0 bottom-0 z-40 bg-white border-r border-gray-100
-          ${sidebarCollapsed ? 'w-0 overflow-hidden border-0' : 'w-[300px]'}
-          transition-all duration-200
-        `}>
-          <div className="h-full overflow-y-auto px-4 py-4 text-left" style={{scrollbarWidth:'thin',scrollbarColor:'#e5e7eb transparent'}}>
-            <div className="flex justify-between items-center pb-3 mb-1 border-b border-gray-100">
-              <span className="text-xs font-semibold text-gray-900 tracking-wider uppercase">Filters</span>
-              <div className="flex items-center gap-2">
-                <button onClick={clearFilters} className="text-xs text-blue-600 hover:text-blue-700 font-medium">Reset all</button>
-                <button onClick={() => setSidebarCollapsed(true)} className="p-1 rounded hover:bg-gray-100 flex"><ChevronLeft className="w-3.5 h-3.5 text-gray-400" /></button>
+      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-20 sm:pt-24 pb-16 space-y-4">
+        {/* ── TOP SEARCH SUMMARY CAPSULE & MODIFIABLE SEARCH FORM (matches HotelSearchResults) ── */}
+        <div className="relative z-40 w-full">
+          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 font-bold shrink-0">
+                <MapPin className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 text-left">
+                <div className="text-sm font-extrabold text-gray-900 truncate">
+                  {destination || 'Dubai'}{country ? `, ${country}` : ''}
+                </div>
+                <div className="text-xs text-gray-500 truncate flex items-center gap-1.5 flex-wrap">
+                  <span>{from} → {to}</span>
+                  <span>·</span>
+                  <span>{adults} Adults{childrenCount > 0 ? `, ${childrenCount} Children` : ''}</span>
+                </div>
+                <div className="text-[11px] sm:text-xs font-bold text-blue-600 mt-1 flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0"></span>
+                  <span>Showing {sortedActivities.length} verified {destination || 'Dubai'} activities</span>
+                </div>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowModifySearch(s => !s)}
+              className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5 select-none ${showModifySearch ? 'bg-blue-600 text-white shadow-xs' : 'bg-gray-100 hover:bg-gray-200 text-gray-800'}`}
+            >
+              <span>{showModifySearch ? 'Close' : 'Modify Search'}</span>
+            </button>
+          </div>
+          {showModifySearch && (
+            <div className="mt-3 p-3 sm:p-5 bg-white rounded-3xl shadow-lg border border-slate-200/90">
+              <HotelSearchForm defaultTab="experiences" variant="light" onSearch={() => setShowModifySearch(false)} />
+            </div>
+          )}
+        </div>
+
+        {/* ── MAIN 12-COLUMN RESPONSIVE GRID (matches HotelSearchResults) ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left Column: Filter Sidebar (Desktop Sticky) */}
+          <div className="hidden lg:block lg:col-span-4 xl:col-span-3 self-start sticky top-24 z-20">
+            <aside className="w-full bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 space-y-4 shadow-2xs text-left max-h-[calc(100vh-7rem)] overflow-y-auto" style={{scrollbarWidth:'thin',scrollbarColor:'#e5e7eb transparent'}}>
+              <div className="flex justify-between items-center pb-3 border-b border-gray-100">
+                <span className="text-sm font-extrabold text-gray-900">Filters</span>
+                <button onClick={clearFilters} className="text-xs text-blue-600 hover:text-blue-700 font-bold cursor-pointer">Reset all</button>
+              </div>
 
               {/* 1. Search by Activity Name */}
               <div className="py-3 border-b border-gray-50">
@@ -437,9 +466,9 @@ const ActivitySearchResults = () => {
                     {expandedSections.categories ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
                   </button>
                   {expandedSections.categories && (
-                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                      {dynamicCategories.map(cat => (
-                        <label key={cat} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                    <div className="space-y-1.5">
+                      {(showMoreFilters.categories ? dynamicCategories : dynamicCategories.slice(0, 5)).map(cat => (
+                        <label key={cat} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedCategories.includes(cat)}
@@ -449,6 +478,11 @@ const ActivitySearchResults = () => {
                           <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{cat}</span><span className="text-[11px] text-gray-400">{countCat(cat)}</span>
                         </label>
                       ))}
+                      {dynamicCategories.length > 5 && (
+                        <button type="button" onClick={() => setShowMoreFilters(prev => ({ ...prev, categories: !prev.categories }))} className="text-xs font-semibold text-blue-600 hover:text-blue-700 pt-1 cursor-pointer">
+                          {showMoreFilters.categories ? 'Show less' : `Show more (${dynamicCategories.length - 5})`}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -460,10 +494,10 @@ const ActivitySearchResults = () => {
                   <span className="text-[13px] font-semibold text-gray-800">Daytime</span>
                   {expandedSections.daytime ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
                 </button>
-                {expandedSections.daytime && (
-                  <div className="space-y-1.5">
-                    {daytimeOptions.map(time => (
-                      <label key={time} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                  {expandedSections.daytime && (
+                    <div className="flex flex-col space-y-1.5 mt-2">
+                      {daytimeOptions.map(time => (
+                        <label key={time} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
                         <input
                           type="checkbox"
                           checked={selectedDaytimes.includes(time)}
@@ -487,7 +521,7 @@ const ActivitySearchResults = () => {
                   {expandedSections.recommended && (
                     <div className="space-y-1.5">
                       {dynamicRecommended.map(rec => (
-                        <label key={rec} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={rec} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedRecommended.includes(rec)}
@@ -510,9 +544,9 @@ const ActivitySearchResults = () => {
                     {expandedSections.supplier ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
                   </button>
                   {expandedSections.supplier && (
-                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                      {dynamicSuppliers.map(sup => (
-                        <label key={sup} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                    <div className="space-y-1.5">
+                      {(showMoreFilters.supplier ? dynamicSuppliers : dynamicSuppliers.slice(0, 5)).map(sup => (
+                        <label key={sup} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedSuppliers.includes(sup)}
@@ -522,6 +556,11 @@ const ActivitySearchResults = () => {
                           <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{sup}</span><span className="text-[11px] text-gray-400">{countSupplier(sup)}</span>
                         </label>
                       ))}
+                      {dynamicSuppliers.length > 5 && (
+                        <button type="button" onClick={() => setShowMoreFilters(prev => ({ ...prev, supplier: !prev.supplier }))} className="text-xs font-semibold text-blue-600 hover:text-blue-700 pt-1 cursor-pointer">
+                          {showMoreFilters.supplier ? 'Show less' : `Show more (${dynamicSuppliers.length - 5})`}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -537,7 +576,7 @@ const ActivitySearchResults = () => {
                   {expandedSections.voucherValidity && (
                     <div className="space-y-1.5">
                       {dynamicVoucherTypes.map(vt => (
-                        <label key={vt} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={vt} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedVoucherTypes.includes(vt)}
@@ -562,7 +601,7 @@ const ActivitySearchResults = () => {
                   {expandedSections.services && (
                     <div className="space-y-1.5">
                       {dynamicServices.map(svc => (
-                        <label key={svc} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={svc} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedServices.includes(svc)}
@@ -645,130 +684,32 @@ const ActivitySearchResults = () => {
                   </div>
                 )}
               </div>
+            </aside>
           </div>
-        </div>
 
-        {/* Sidebar Open Button (desktop) */}
-        {sidebarCollapsed && (
-          <button onClick={() => setSidebarCollapsed(false)} className="hidden lg:flex fixed top-20 left-2 z-50 items-center gap-1 px-2 py-1.5 bg-white border border-gray-200 rounded-lg shadow-sm hover:bg-gray-50 text-[12px] text-gray-600">
-            <Filter className="w-3.5 h-3.5" /><ChevronRight className="w-3 h-3" />
-          </button>
-        )}
-
-        {/* Mobile Filter FAB */}
-        <button
-          onClick={() => setShowMobileFilters(true)}
-          style={{
-            position: 'fixed', bottom: 80, right: 16, zIndex: 115,
-            alignItems: 'center', gap: 8,
-            backgroundColor: '#2563eb', color: '#fff',
-            padding: '10px 18px', borderRadius: 99,
-            boxShadow: '0 4px 16px rgba(37,99,235,0.4)',
-            border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 14,
-          }}
-          className="lg:hidden flex"
-        >
-          <Filter className="w-4 h-4" />
-          <span>Filters</span>
-          {(selectedCategories.length + selectedDaytimes.length + selectedRecommended.length + selectedSuppliers.length + selectedVoucherTypes.length + selectedServices.length + (priceMin ? 1 : 0) + (priceMax ? 1 : 0) + (nameSearch ? 1 : 0)) > 0 && (
-            <span style={{
-              backgroundColor: '#fff', color: '#2563eb', fontSize: 11,
-              fontWeight: 700, borderRadius: 99, width: 20, height: 20,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}>
-              {selectedCategories.length + selectedDaytimes.length + selectedRecommended.length + selectedSuppliers.length + selectedVoucherTypes.length + selectedServices.length + (priceMin ? 1 : 0) + (priceMax ? 1 : 0) + (nameSearch ? 1 : 0)}
-            </span>
-          )}
-        </button>
-
-        {/* Mobile Filters Sheet */}
-        <MobileFilters
-          isOpen={showMobileFilters}
-          onClose={() => setShowMobileFilters(false)}
-          onReset={clearFilters}
-          activeCount={selectedCategories.length + selectedDaytimes.length + selectedRecommended.length + selectedSuppliers.length + selectedVoucherTypes.length + selectedServices.length + (priceMin ? 1 : 0) + (priceMax ? 1 : 0) + (nameSearch ? 1 : 0)}
-          sections={[
-            {
-              key: 'name', label: 'Activity Name', type: 'search',
-              placeholder: 'Search activity...',
-              value: nameSearch, onChange: setNameSearch,
-            },
-            ...(dynamicCategories.length > 0 ? [{
-              key: 'categories', label: 'Categories', type: 'checkbox',
-              value: selectedCategories, onChange: setSelectedCategories,
-              options: dynamicCategories.map(c => ({ value: c, label: c, count: countCat(c) })),
-            }] : []),
-            {
-              key: 'daytime', label: 'Daytime', type: 'checkbox',
-              value: selectedDaytimes, onChange: setSelectedDaytimes,
-              options: daytimeOptions.map(d => ({ value: d, label: d, count: countDaytime(d) })),
-            },
-            ...(dynamicRecommended.length > 0 ? [{
-              key: 'recommended', label: 'Recommended For', type: 'checkbox',
-              value: selectedRecommended, onChange: setSelectedRecommended,
-              options: dynamicRecommended.map(r => ({ value: r, label: r, count: countRec(r) })),
-            }] : []),
-            ...(dynamicSuppliers.length > 0 ? [{
-              key: 'supplier', label: 'Supplier', type: 'checkbox',
-              value: selectedSuppliers, onChange: setSelectedSuppliers,
-              options: dynamicSuppliers.map(s => ({ value: s, label: s, count: countSupplier(s) })),
-            }] : []),
-            ...(dynamicVoucherTypes.length > 0 ? [{
-              key: 'voucher', label: 'Voucher Validity', type: 'checkbox',
-              value: selectedVoucherTypes, onChange: setSelectedVoucherTypes,
-              options: dynamicVoucherTypes.map(v => ({ value: v, label: v, count: countVoucher(v) })),
-            }] : []),
-            ...(dynamicServices.length > 0 ? [{
-              key: 'services', label: 'Services', type: 'checkbox',
-              value: selectedServices, onChange: setSelectedServices,
-              options: dynamicServices.map(s => ({ value: s, label: s, count: countService(s) })),
-            }] : []),
-            {
-              key: 'price', label: 'Price Range (PKR)', type: 'range',
-              valueMin: priceMin, onChangeMin: setPriceMin,
-              valueMax: priceMax, onChangeMax: setPriceMax,
-              placeholderMin: String(priceBounds.min),
-              placeholderMax: String(priceBounds.max),
-            },
-          ]}
-        />
-
-        <div className={`flex-1 min-w-0 flex flex-col ${sidebarCollapsed ? '' : 'lg:ml-[300px]'} transition-all duration-200`}>
-          {/* Sort bar — pill design, extension of header */}
-          <div className="fixed top-16 sm:top-20 left-0 right-0 z-[99] flex justify-center px-3 sm:px-6 pt-1.5 sm:pt-2 pointer-events-none">
-            <div className="pointer-events-auto w-full max-w-4xl" style={{ background: 'rgba(255,255,255,0.78)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: 40, border: '1px solid rgba(255,255,255,0.5)', boxShadow: '0 2px 16px rgba(0,0,0,0.07)' }}>
-            <div className="px-4 sm:px-5 py-2 flex items-center gap-2">
-              <h1 className="text-[13px] sm:text-base font-semibold text-gray-900 truncate flex-1 min-w-0">{sortedActivities.length} Activities in {destination}</h1>
-              <select value={sortOption} onChange={(e) => setSortOption(e.target.value)} className="text-[12px] px-2 py-1.5 border border-gray-200 rounded-lg bg-white text-gray-600 outline-none flex-shrink-0" style={{minHeight:'unset'}}>
-                <option value="default">Recommended</option>
-                <option value="priceLow">Price ↑</option>
-                <option value="priceHigh">Price ↓</option>
-                <option value="name">Name A→Z</option>
-              </select>
-              <button onClick={() => setShowModifySearch(s => !s)} className="text-[12px] text-blue-600 font-medium whitespace-nowrap cursor-pointer flex-shrink-0 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50" style={{minHeight:'unset'}}>
-                {showModifySearch ? 'Close' : 'Modify'}
-              </button>
-            </div>
-            {showModifySearch && (
-              <div className="px-4 sm:px-5 pb-3 pt-2 border-t border-gray-100/50">
-                <HotelSearchForm defaultTab="experiences" variant="light" onSearch={() => setShowModifySearch(false)} />
+          {/* Right Column: Sort Bar & Activity Results */}
+          <div className="lg:col-span-8 xl:col-span-9 space-y-4 min-w-0">
+            <div className="flex items-center justify-between gap-2.5 py-1.5 px-0.5 sm:px-1 bg-slate-50/95 backdrop-blur-xs sticky top-20 z-30">
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-xs font-bold text-slate-500 hidden sm:inline">Sort:</span>
+                <select value={sortOption} onChange={(e) => setSortOption(e.target.value)} className="px-3 py-1.5 text-xs font-bold bg-white border border-slate-200/90 rounded-xl text-slate-700 shadow-2xs hover:border-blue-500 cursor-pointer outline-none">
+                  <option value="default">Recommended</option>
+                  <option value="priceLow">Price: Low to High</option>
+                  <option value="priceHigh">Price: High to Low</option>
+                  <option value="name">Name A → Z</option>
+                </select>
               </div>
-            )}
+              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200/80 shadow-2xs shrink-0">
+                <button type="button" onClick={() => setViewMode('list')} className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${viewMode === 'list' ? 'bg-blue-600 text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'}`}>
+                  <List className="w-3.5 h-3.5" /><span>List</span>
+                </button>
+                <button type="button" onClick={() => setViewMode('grid')} className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${viewMode === 'grid' ? 'bg-blue-600 text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'}`}>
+                  <LayoutGrid className="w-3.5 h-3.5" /><span>Grid</span>
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="max-w-[980px] mx-auto px-3 sm:px-6 w-full pt-16 sm:pt-12">
-            {error && (<div className="flex flex-col items-center bg-red-50 border border-red-200 rounded-lg p-6 mt-4 mb-2 text-center"><img src={logo} alt="Telitrip" className="h-10 mb-4 opacity-80" /><p className="text-red-800 font-medium mb-1">Something went wrong</p><p className="text-red-600 text-sm">{error}</p></div>)}
-            <div className="flex items-center gap-2 text-[12px] text-gray-500 py-2.5 flex-wrap border-b border-gray-50 mb-1">
-              <MapPin className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
-              <span className="font-medium text-gray-700">{destination}{country ? `, ${country}` : ''}</span>
-              <span className="text-gray-300">|</span>
-              <Calendar className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>{from} → {to}</span>
-              <span className="text-gray-300">|</span>
-              <Users className="w-3.5 h-3.5 flex-shrink-0" />
-              <span>{adults} adult{parseInt(adults) !== 1 ? 's' : ''}</span>
-            </div>
+            {error && (<div className="flex flex-col items-center bg-red-50 border border-red-200 rounded-2xl p-6 text-center"><img src={logo} alt="Telitrip" className="h-10 mb-4 opacity-80" /><p className="text-red-800 font-medium mb-1">Something went wrong</p><p className="text-red-600 text-sm">{error}</p></div>)}
 
             {sortedActivities.length === 0 ? (
               <div className="text-center py-16">
@@ -780,132 +721,387 @@ const ActivitySearchResults = () => {
                 <button onClick={clearFilters} className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium">Clear All Filters</button>
               </div>
             ) : (
-              <div className="space-y-3">
-                {sortedActivities.map((activity) => (
-                  <div key={activity.code} className="bento-card bg-white rounded-2xl overflow-hidden hover:shadow-xl transition-all duration-300 flex flex-col sm:flex-row group">
-                    {/* Image */}
-                    <div className="sm:w-56 lg:w-64 relative overflow-hidden flex-shrink-0">
-                      <img src={activity.images?.[0] || 'https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'} alt={activity.name} className="w-full h-40 sm:h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => e.target.src = 'https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'} />
-                      {activity.activityFactsheetType && (<div className="absolute top-2 left-2 bg-blue-600/90 text-white px-2 py-0.5 rounded text-[10px] font-medium">{activity.activityFactsheetType}</div>)}
+              <div className={viewMode === 'grid' ? 'grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 pb-6' : 'space-y-4 pb-6'}>
+                {sortedActivities.map((activity) => {
+                  const unitPkr = activity.pricing?.amount
+                    ? (convert ? Math.round(convert(activity.pricing.amount, activity.pricing.currency || 'EUR') || activity.pricing.amount) : Math.round(activity.pricing.amount))
+                    : 0;
+                  const crossout = unitPkr > 0 && dummyDiscountPercentage > 0 ? getCrossoutPrice(unitPkr, { ...activity, destinationName: activity.destination || destination }) : null;
+
+                  if (viewMode === 'grid') {
+                    return (
+                      <div
+                        key={activity.code}
+                        onClick={() => setSelectedActivity(activity)}
+                        className="bento-card bg-white rounded-2xl overflow-hidden flex flex-col justify-between group h-full cursor-pointer border border-slate-200/80 shadow-2xs hover:shadow-md transition-shadow text-left"
+                      >
+                        <div>
+                          <div className="relative aspect-[16/10] overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200 flex items-center justify-center">
+                            <div className="flex flex-col items-center justify-center text-slate-400 gap-1 select-none">
+                              <div className="w-9 h-9 rounded-xl bg-white/80 border border-slate-200/80 flex items-center justify-center shadow-2xs">
+                                <ImageIcon className="w-4 h-4 text-slate-400" />
+                              </div>
+                              <span className="text-[9px] font-semibold tracking-wide uppercase text-slate-400">No Image</span>
+                            </div>
+                            {activity.images?.[0] && (
+                              <img src={activity.images[0]} alt={activity.name} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
+                            {activity.activityFactsheetType && (
+                              <div className="absolute top-2 left-2 z-10 bg-black/75 backdrop-blur-md text-white px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-bold">
+                                {activity.activityFactsheetType}
+                              </div>
+                            )}
+                          </div>
+                          <div className="p-2.5 sm:p-4 space-y-1 sm:space-y-1.5">
+                            <h2 className="text-xs sm:text-[15px] font-bold text-gray-900 leading-snug line-clamp-2 group-hover:text-blue-600 transition-colors">{activity.name}</h2>
+                            <div className="flex items-center text-gray-500 text-[10px] sm:text-xs gap-1.5 flex-wrap">
+                              {activity.destination && <span className="flex items-center gap-1 truncate"><MapPin className="w-3 h-3 text-gray-400 shrink-0" />{activity.destination}</span>}
+                              {activity.scheduling?.duration?.value && <span className="flex items-center gap-1 shrink-0"><Clock className="w-3 h-3 text-gray-400" />{activity.scheduling.duration.value}h</span>}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="p-2.5 sm:p-4 pt-2 border-t border-slate-100 bg-slate-50/70 space-y-2">
+                          <div>
+                            <span className="text-[9px] uppercase font-bold text-gray-400 block tracking-wider">Per Person</span>
+                            {crossout && (
+                              <div className="flex items-center gap-1 mt-0.5">
+                                <span className="text-[9px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                                <span className="text-[10px] text-gray-400 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
+                              </div>
+                            )}
+                            {unitPkr > 0 ? (
+                              <div className="text-sm sm:text-xl font-black text-slate-900 leading-tight">PKR {unitPkr.toLocaleString()}</div>
+                            ) : (
+                              <span className="text-xs text-gray-400">On request</span>
+                            )}
+                            <div className="text-[9px] sm:text-[10px] text-emerald-600 font-semibold truncate">Taxes & fees included</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setSelectedActivity(activity); }}
+                            className="w-full py-1.5 sm:py-2 px-2 sm:px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
+                          >
+                            <Compass className="w-3.5 h-3.5" />
+                            <span>View Options</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                  <div
+                    key={activity.code}
+                    onClick={() => setSelectedActivity(activity)}
+                    className="bento-card bg-white rounded-2xl overflow-hidden flex flex-row group border border-slate-200/80 shadow-2xs hover:shadow-md transition-shadow cursor-pointer text-left"
+                  >
+                    {/* Left: Thumbnail (matches HotelSearchResults mobile horizontal card) */}
+                    <div className="w-32 min-[420px]:w-36 sm:w-48 md:w-72 relative shrink-0 overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200 self-stretch min-h-[160px] sm:min-h-[180px] md:min-h-0 flex items-center justify-center">
+                      <div className="flex flex-col items-center justify-center text-slate-400 gap-1.5 select-none">
+                        <div className="w-10 h-10 rounded-xl bg-white/80 border border-slate-200/80 flex items-center justify-center shadow-2xs">
+                          <ImageIcon className="w-5 h-5 text-slate-400" />
+                        </div>
+                        <span className="text-[10px] font-semibold tracking-wide uppercase text-slate-400">No Image</span>
+                      </div>
+                      {activity.images?.[0] && (
+                        <img src={activity.images[0]} alt={activity.name} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent md:hidden pointer-events-none" />
+                      {activity.activityFactsheetType && (<div className="absolute top-1.5 sm:top-2.5 left-1.5 sm:left-2.5 z-10 bg-black/75 backdrop-blur-md text-white px-1.5 sm:px-2.5 py-0.5 rounded-md sm:rounded-lg text-[8px] sm:text-[10px] font-bold">{activity.activityFactsheetType}</div>)}
                     </div>
-                    {/* Content */}
-                    <div className="flex-1 p-3 sm:p-4 min-w-0 flex flex-col justify-between">
-                      <div>
-                        {/* Name + Price row */}
-                        <div className="flex justify-between items-start gap-2 mb-1">
-                          <div className="min-w-0 flex-1">
-                            <h2 className="text-[14px] font-semibold text-gray-900 leading-tight line-clamp-2 sm:truncate">{activity.name}</h2>
-                          </div>
-                          <div className="text-right flex-shrink-0">
-                            {activity.pricing?.amount
-                              ? <div className="text-base sm:text-lg font-bold text-blue-600 leading-tight whitespace-nowrap">{formatPKR(activity.pricing.amount, activity.pricing.currency) || `${activity.pricing.currency} ${parseFloat(activity.pricing.amount).toFixed(0)}`}</div>
-                              : <span className="text-[11px] text-gray-400">On request</span>}
-                            <div className="text-[10px] text-gray-400">per person</div>
-                          </div>
+
+                    {/* Center Details */}
+                    <div className="p-3 sm:p-4 md:p-5 flex-1 min-w-0 flex flex-col justify-between">
+                      <div className="space-y-1 sm:space-y-1.5">
+                        <h2 className="text-sm sm:text-base md:text-lg font-bold text-gray-900 leading-snug line-clamp-2 group-hover:text-blue-600 transition-colors">{activity.name}</h2>
+                        <div className="flex items-center text-gray-500 text-[10px] sm:text-xs gap-2 flex-wrap">
+                          {activity.destination && <span className="flex items-center gap-1 truncate"><MapPin className="w-3 sm:w-3.5 h-3 sm:h-3.5 text-gray-400 shrink-0" />{activity.destination}{activity.country ? `, ${activity.country}` : ''}</span>}
+                          {activity.scheduling?.duration?.value && <span className="flex items-center gap-1 shrink-0"><Clock className="w-3 sm:w-3.5 h-3 sm:h-3.5 text-gray-400" />{activity.scheduling.duration.value}h</span>}
                         </div>
-                        {/* Location + Duration */}
-                        <div className="flex items-center text-gray-400 text-[12px] mb-2 overflow-hidden">
-                          {activity.destination && <><MapPin className="w-3 h-3 mr-0.5 flex-shrink-0" /><span className="truncate">{activity.destination}</span></>}
-                          {activity.scheduling?.duration?.value && <span className="ml-2 flex items-center gap-0.5 flex-shrink-0"><Clock className="w-3 h-3" />{activity.scheduling.duration.value}h</span>}
-                        </div>
-                        {/* Tags — hidden on very small screens to prevent overlap */}
-                        <div className="hidden sm:flex gap-1 flex-wrap mb-1.5">
-                          {activity.supplier && <span className="text-[10px] px-1.5 py-0.5 bg-gray-50 text-gray-500 rounded">{activity.supplier}</span>}
-                          {activity.voucherType && <span className="text-[10px] px-1.5 py-0.5 bg-gray-50 text-gray-500 rounded">{activity.voucherType}</span>}
+                        {(activity.summary || activity.description) && (
+                          <p className="hidden sm:line-clamp-2 text-xs text-gray-500 leading-relaxed">
+                            {String(activity.summary || activity.description).replace(/<[^>]+>/g, ' ').trim()}
+                          </p>
+                        )}
+                        <div className="flex gap-1 sm:gap-1.5 flex-wrap pt-0.5 sm:pt-1">
+                          {activity.supplier && <span className="text-[9px] sm:text-[10px] px-1.5 sm:px-2 py-0.5 bg-blue-50 text-blue-700 rounded-md font-semibold">{activity.supplier}</span>}
+                          {activity.voucherType && <span className="text-[9px] sm:text-[10px] px-1.5 sm:px-2 py-0.5 bg-gray-100 text-gray-600 rounded-md font-medium">{activity.voucherType}</span>}
                           {activity.services && activity.services.filter(Boolean).slice(0, 2).map((s, i) => (
-                            <span key={`svc-${i}`} className="text-[10px] px-1.5 py-0.5 bg-green-50 text-green-600 rounded">{s}</span>
+                            <span key={`svc-${i}`} className="hidden sm:inline-flex text-[10px] px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md font-medium">{s}</span>
                           ))}
                         </div>
                       </div>
-                      {/* CTA */}
-                      <div className="flex items-center justify-end mt-2 pt-2 border-t border-gray-50">
-                        <button onClick={() => setSelectedActivity(activity)} className="w-full sm:w-auto px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors text-[12px] font-medium inline-flex items-center justify-center gap-1" style={{ minHeight: '40px' }}>
-                          <Compass className="w-3 h-3" />View Options
+
+                      {/* Mobile-Only Bottom Row (matches HotelSearchResults) */}
+                      <div className="flex md:hidden flex-col items-end pt-2 mt-1.5 border-t border-gray-100 w-full">
+                        {crossout && (
+                          <div className="flex items-center gap-1.5 justify-end">
+                            <span className="text-[9px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                            <span className="text-red-600 line-through text-xs font-bold">PKR {Math.round(crossout).toLocaleString()}</span>
+                          </div>
+                        )}
+                        {unitPkr > 0 ? (
+                          <span className="text-base sm:text-lg font-black text-slate-900 leading-tight">
+                            PKR {unitPkr.toLocaleString()}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-gray-400">On request</span>
+                        )}
+                        <div className="text-[10px] text-emerald-600 font-semibold">Taxes & fees included</div>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); setSelectedActivity(activity); }}
+                          className="mt-2 w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Compass className="w-3.5 h-3.5" />
+                          <span>View Options</span>
                         </button>
                       </div>
                     </div>
+
+                    {/* Right: Desktop Pricing & CTA Column (matches HotelSearchResults) */}
+                    <div className="hidden md:flex p-4 sm:p-5 md:w-60 bg-slate-50/70 border-l border-gray-100 flex-col justify-between shrink-0 text-right">
+                      <div className="space-y-1">
+                        <span className="text-[10px] uppercase font-bold text-gray-400 block tracking-wider">Per Person</span>
+                        {crossout && (
+                          <div className="flex items-center justify-end gap-1.5 whitespace-nowrap mt-0.5">
+                            <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                            <span className="text-xs text-gray-400 line-through whitespace-nowrap">PKR {Math.round(crossout).toLocaleString()}</span>
+                          </div>
+                        )}
+                        {unitPkr > 0 ? (
+                          <div className="text-xl font-black text-slate-900 leading-tight whitespace-nowrap">
+                            PKR {unitPkr.toLocaleString()}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-gray-400">On request</span>
+                        )}
+                        <div className="text-[10px] text-emerald-600 font-semibold">Taxes & fees included</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); setSelectedActivity(activity); }}
+                        className="w-full px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs shadow-sm transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <Compass className="w-3.5 h-3.5" />View Options
+                      </button>
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
-      </div>
+      </main>
+
+      {/* Floating Mobile Filter FAB (matches HotelSearchResults) */}
+      {(() => {
+        const activeFilterCount = selectedCategories.length + selectedDaytimes.length + selectedRecommended.length + selectedSuppliers.length + selectedVoucherTypes.length + selectedServices.length + (nameSearch ? 1 : 0) + (priceMin ? 1 : 0) + (priceMax ? 1 : 0);
+        return (
+          <>
+            <button
+              type="button"
+              onClick={() => setShowMobileFilters(true)}
+              style={{
+                position: 'fixed', bottom: 'calc(76px + env(safe-area-inset-bottom, 12px))', right: 16, zIndex: 120,
+                alignItems: 'center', gap: 8,
+                backgroundColor: '#2563eb', color: '#fff',
+                padding: '10px 18px', borderRadius: 99,
+                boxShadow: '0 4px 16px rgba(37,99,235,0.4)',
+                border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 13,
+              }}
+              className="lg:hidden flex items-center"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+              <span>Filters</span>
+              {activeFilterCount > 0 && (
+                <span className="bg-white text-blue-600 text-[11px] font-black rounded-full w-5 h-5 flex items-center justify-center">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+
+            <MobileFilters
+              isOpen={showMobileFilters}
+              onClose={() => setShowMobileFilters(false)}
+              onReset={clearFilters}
+              activeCount={activeFilterCount}
+              quickFilters={
+                <>
+                  {['Morning', 'Evening', 'Full day'].map((dt) => (
+                    <button
+                      key={dt}
+                      type="button"
+                      onClick={() => setSelectedDaytimes(prev => prev.includes(dt) ? prev.filter(x => x !== dt) : [...prev, dt])}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${selectedDaytimes.includes(dt)
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-white text-gray-700 border border-gray-200'
+                      }`}
+                    >
+                      <Clock className="w-3 h-3" />
+                      <span>{dt}</span>
+                    </button>
+                  ))}
+                  {dynamicServices.includes('Private') && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedServices(prev => prev.includes('Private') ? prev.filter(x => x !== 'Private') : [...prev, 'Private'])}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${selectedServices.includes('Private')
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-white text-gray-700 border border-gray-200'
+                      }`}
+                    >
+                      <span>Private</span>
+                    </button>
+                  )}
+                </>
+              }
+              sections={[
+                {
+                  key: 'name', label: 'Activity Name', type: 'search',
+                  placeholder: 'Search activity...',
+                  value: nameSearch, onChange: setNameSearch,
+                },
+                ...(dynamicCategories.length > 0 ? [{
+                  key: 'categories', label: 'Categories', type: 'checkbox',
+                  value: selectedCategories, onChange: setSelectedCategories,
+                  options: dynamicCategories.map(c => ({ value: c, label: c, count: countCat(c) })),
+                }] : []),
+                {
+                  key: 'daytime', label: 'Daytime', type: 'checkbox',
+                  value: selectedDaytimes, onChange: setSelectedDaytimes,
+                  options: daytimeOptions.map(d => ({ value: d, label: d, count: countDaytime(d) })),
+                },
+                ...(dynamicRecommended.length > 0 ? [{
+                  key: 'recommended', label: 'Recommended For', type: 'checkbox',
+                  value: selectedRecommended, onChange: setSelectedRecommended,
+                  options: dynamicRecommended.map(r => ({ value: r, label: r, count: countRec(r) })),
+                }] : []),
+                ...(dynamicServices.length > 0 ? [{
+                  key: 'services', label: 'Services', type: 'checkbox',
+                  value: selectedServices, onChange: setSelectedServices,
+                  options: dynamicServices.map(s => ({ value: s, label: s, count: countService(s) })),
+                }] : []),
+                ...(dynamicVoucherTypes.length > 0 ? [{
+                  key: 'voucher', label: 'Voucher Type', type: 'checkbox',
+                  value: selectedVoucherTypes, onChange: setSelectedVoucherTypes,
+                  options: dynamicVoucherTypes.map(v => ({ value: v, label: v, count: countVoucher(v) })),
+                }] : []),
+                ...(dynamicSuppliers.length > 0 ? [{
+                  key: 'supplier', label: 'Suppliers', type: 'checkbox',
+                  value: selectedSuppliers, onChange: setSelectedSuppliers,
+                  options: dynamicSuppliers.map(s => ({ value: s, label: s, count: countSupplier(s) })),
+                }] : []),
+                {
+                  key: 'price', label: 'Price Range (PKR)', type: 'range',
+                  valueMin: priceMin, onChangeMin: setPriceMin,
+                  valueMax: priceMax, onChangeMax: setPriceMax,
+                  placeholderMin: String(priceBounds.min),
+                  placeholderMax: String(priceBounds.max),
+                },
+              ]}
+            />
+          </>
+        );
+      })()}
 
       {/* Activity Detail Modal */}
       {selectedActivity && (
         <div className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center" onClick={() => setSelectedActivity(null)}>
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
-          <div className="relative bg-white w-full sm:max-w-3xl rounded-t-2xl sm:rounded-2xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            {/* ── Sticky Header (matches hotel modal) ── */}
-            <div className="flex-shrink-0 bg-white border-b border-gray-100 px-4 py-3">
-              <div className="flex items-start gap-3">
-                <div className="flex-1 min-w-0">
-                  <h2 className="text-[15px] font-bold text-gray-900 leading-tight line-clamp-2 pr-2">{selectedActivity.name}</h2>
-                  <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                    {selectedActivity.activityFactsheetType && <span className="text-[10px] px-2 py-0.5 bg-blue-50 text-blue-600 rounded-full font-medium">{selectedActivity.activityFactsheetType}</span>}
-                    {selectedActivity.destination && <><span className="text-[11px] text-gray-400">·</span><span className="text-[11px] text-gray-500 flex items-center gap-0.5 truncate"><MapPin className="w-3 h-3 flex-shrink-0" />{selectedActivity.destination}</span></>}
-                    {selectedActivity.scheduling?.duration?.value && <><span className="text-[11px] text-gray-400">·</span><span className="text-[11px] text-gray-500 flex items-center gap-0.5"><Clock className="w-3 h-3" />{selectedActivity.scheduling.duration.value}h</span></>}
-                  </div>
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+          <div className="relative bg-white w-full sm:max-w-4xl rounded-t-2xl sm:rounded-2xl max-h-[94vh] sm:max-h-[90vh] overflow-hidden flex flex-col shadow-2xl text-left" onClick={(e) => e.stopPropagation()}>
+            {/* ── Dark Hero Cover Header (matches HotelDetailModal) ── */}
+            <div className="relative flex-shrink-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
+              {selectedActivity.images?.[0] && (
+                <img
+                  src={selectedActivity.images[0]}
+                  alt={selectedActivity.name}
+                  className="absolute inset-0 w-full h-full object-cover select-none"
+                  onError={(e) => { e.target.style.display = 'none'; }}
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/60 to-black/40" />
+              <div className="relative z-10 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {selectedActivity.activityFactsheetType && (
+                    <span className="text-[10px] px-2.5 py-0.5 bg-blue-600/90 text-white rounded-full font-bold uppercase tracking-wider">
+                      {selectedActivity.activityFactsheetType}
+                    </span>
+                  )}
+                  {selectedActivity.scheduling?.duration?.value && (
+                    <span className="text-[11px] text-white/90 flex items-center gap-1 bg-black/40 px-2 py-0.5 rounded-full">
+                      <Clock className="w-3 h-3" />{selectedActivity.scheduling.duration.value}h
+                    </span>
+                  )}
                 </div>
-                <div className="flex flex-col items-end gap-2 flex-shrink-0">
-                  <button onClick={() => setSelectedActivity(null)} className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center transition-colors" aria-label="Close"><X className="w-4 h-4 text-gray-600" /></button>
-                  {selectedActivity.pricing?.amount && (
-                    <div className="text-right">
-                      <div className="text-[10px] text-gray-400">from</div>
-                      <div className="text-base font-bold text-blue-600 leading-tight">{formatPKR(selectedActivity.pricing.amount, selectedActivity.pricing.currency) || `${selectedActivity.pricing.currency} ${parseFloat(selectedActivity.pricing.amount).toFixed(0)}`}</div>
-                      <div className="text-[10px] text-gray-400">per person</div>
+                <div className="flex items-center gap-2">
+                  {selectedActivity.images?.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => { setGalleryImages(selectedActivity.images); setGalleryIndex(0); setGalleryOpen(true); }}
+                      className="px-2.5 py-1 rounded-full bg-black/50 hover:bg-black/70 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Camera className="w-3.5 h-3.5" />Photos ({selectedActivity.images.length})
+                    </button>
+                  )}
+                  <button onClick={() => setSelectedActivity(null)} className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/60 flex items-center justify-center text-white transition-colors cursor-pointer" aria-label="Close">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+              <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-2">
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow line-clamp-2">{selectedActivity.name}</h2>
+                  {selectedActivity.destination && (
+                    <div className="flex items-center gap-1 text-xs text-white/90 mt-1">
+                      <MapPin className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+                      <span>{selectedActivity.destination}{selectedActivity.country ? `, ${selectedActivity.country}` : ''}</span>
                     </div>
                   )}
                 </div>
+                {selectedActivity.pricing?.amount && (
+                  <div className="text-left sm:text-right flex-shrink-0">
+                    <span className="text-[10px] text-white/75 block uppercase tracking-wider font-semibold">from</span>
+                    <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">
+                      {formatPKR(selectedActivity.pricing.amount, selectedActivity.pricing.currency) || `${selectedActivity.pricing.currency} ${parseFloat(selectedActivity.pricing.amount).toFixed(0)}`}
+                    </div>
+                    <div className="text-[10px] text-white/70">per person</div>
+                  </div>
+                )}
               </div>
             </div>
-            {/* Scrollable body — gallery + info + details */}
-            <div className="overflow-y-auto flex-1" style={{scrollbarWidth:'thin'}}>
-            {/* Image collage */}
-            <div className="relative bg-gray-200 overflow-hidden">
-              {selectedActivity.images && selectedActivity.images.length >= 3 ? (
-                <>
-                  {/* Desktop: grid collage */}
-                  <div className="hidden sm:grid" style={{gridTemplateColumns:'2fr 1fr', gridTemplateRows:'1fr 1fr', gap:2, height:200, width:'100%'}}>
-                    <div style={{gridRow:'1/3', overflow:'hidden', cursor:'pointer'}} onClick={() => { setGalleryImages(selectedActivity.images); setGalleryIndex(0); setGalleryOpen(true); }}>
-                      <img src={selectedActivity.images[0]} alt="" style={{width:'100%',height:'100%',objectFit:'cover'}} onError={(e) => e.target.src='https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'} />
-                    </div>
-                    <div style={{overflow:'hidden', cursor:'pointer'}} onClick={() => { setGalleryImages(selectedActivity.images); setGalleryIndex(1); setGalleryOpen(true); }}>
-                      <img src={selectedActivity.images[1]} alt="" style={{width:'100%',height:'100%',objectFit:'cover'}} onError={(e) => e.target.src='https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'} />
-                    </div>
-                    <div style={{overflow:'hidden', cursor:'pointer', position:'relative'}} onClick={() => { setGalleryImages(selectedActivity.images); setGalleryIndex(2); setGalleryOpen(true); }}>
-                      <img src={selectedActivity.images[2]} alt="" style={{width:'100%',height:'100%',objectFit:'cover'}} onError={(e) => e.target.src='https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'} />
-                      {selectedActivity.images.length > 3 && (
-                        <div style={{position:'absolute',inset:0,backgroundColor:'rgba(0,0,0,0.5)',display:'flex',alignItems:'center',justifyContent:'center'}}>
-                          <span style={{color:'#fff',fontSize:13,fontWeight:600}}>+{selectedActivity.images.length - 3} photos</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  {/* Mobile: single hero image with photo count */}
-                  <div className="sm:hidden relative" style={{height:180, width:'100%', overflow:'hidden', cursor:'pointer'}} onClick={() => { setGalleryImages(selectedActivity.images); setGalleryIndex(0); setGalleryOpen(true); }}>
-                    <img src={selectedActivity.images[0]} alt="" style={{width:'100%',height:'100%',objectFit:'cover'}} onError={(e) => e.target.src='https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'} />
-                    {selectedActivity.images.length > 1 && (
-                      <div className="absolute bottom-2 right-2 bg-black/60 text-white px-2.5 py-1 rounded-lg text-[11px] font-medium">
-                        {selectedActivity.images.length} photos
-                      </div>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div style={{height:180, width:'100%', overflow:'hidden', cursor:'pointer'}} onClick={() => { setGalleryImages(selectedActivity.images || []); setGalleryIndex(0); setGalleryOpen(true); }}>
-                  <img src={selectedActivity.images?.[0] || 'https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'} alt="" style={{width:'100%',height:'100%',objectFit:'cover'}} />
-                </div>
-              )}
-              {selectedActivity.activityFactsheetType && (
-                <div className="absolute bottom-3 left-3 bg-blue-600/90 text-white px-2.5 py-1 rounded-lg text-[12px] font-medium">{selectedActivity.activityFactsheetType}</div>
-              )}
+            {/* ── Horizontal Tab Navigation Bar (matches HotelDetailModal) ── */}
+            <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 sm:px-6 flex items-center gap-1 sm:gap-2 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
+              {[
+                { id: 'packages', label: 'Packages & Rates' },
+                { id: 'overview', label: 'Overview & Inclusions' },
+                { id: 'policies', label: 'Policies & Info' }
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setModalTab(tab.id)}
+                  className={`px-2.5 sm:px-4 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                    modalTab === tab.id
+                      ? 'border-blue-600 text-blue-600 bg-blue-50/30'
+                      : 'border-transparent text-gray-500 hover:text-gray-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
-            {/* Info section — tags and context (title/price already in sticky header) */}
-            <div className="px-5 py-3 border-b border-gray-100">
+
+            {/* Scrollable Tab Content */}
+            <div className="overflow-y-auto flex-1 px-4 sm:px-6 py-4 space-y-4" style={{scrollbarWidth:'thin'}}>
+              {modalTab === 'packages' && (
+                <>
+            {/* Info tags & context */}
+            <div className="pb-3 border-b border-gray-100">
               <div className="flex items-center gap-2 text-[12px] text-gray-500 mb-2 flex-wrap">
-                <span>{from} → {to}</span><span>·</span><span>{adults} adults</span>
+                <span>{from} → {to}</span><span>·</span><span>{adults} adult{parseInt(adults) !== 1 ? 's' : ''}{childrenCount > 0 ? `, ${childrenCount} child${childrenCount !== 1 ? 'ren' : ''}` : ''}</span>
               </div>
               {/* Tags */}
               {(() => {
@@ -930,7 +1126,7 @@ const ActivitySearchResults = () => {
               })()}
             </div>
             {/* Scrollable details */}
-            <div className="px-5 py-4 space-y-4">
+            <div className="space-y-4">
               {/* Select Date */}
               <div>
                 <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Select Date</div>
@@ -1011,7 +1207,7 @@ const ActivitySearchResults = () => {
                               {mod.pricing.map((p, pi) => (
                                 <div key={pi} className="flex items-center justify-between text-[12px]">
                                   <span className="text-gray-500">{p.paxType === 'ADULT' ? 'Adult' : p.paxType === 'CHILD' ? 'Child' : p.paxType || 'Per person'}</span>
-                                  <span className="font-medium text-gray-700">{formatPKR(p.amount, p.currency) || `${p.currency} ${parseFloat(p.amount || 0).toFixed(2)}`}</span>
+                                  <span className="font-medium text-gray-700">{parseFloat(p.amount || 0) === 0 ? 'Free (PKR 0)' : (formatPKR(p.amount, p.currency) || `PKR ${Math.round(parseFloat(p.amount || 0)).toLocaleString()}`)}</span>
                                 </div>
                               ))}
                             </div>
@@ -1144,118 +1340,106 @@ const ActivitySearchResults = () => {
                   </div>
                 </div>
               )}
+                </div>
+                </>
+              )}
 
-              {/* Booking Summary */}
-              <div className="bg-blue-50 rounded-xl p-4 border border-blue-100">
-                <div className="text-[11px] font-semibold text-blue-600 uppercase tracking-wider mb-2">Booking Summary</div>
-                <div className="space-y-1.5 mb-3">
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-gray-500">Package</span>
-                    {selectedModality ? <span className="font-medium text-gray-800">{selectedModality.name}</span> : <span className="text-amber-500">Please select</span>}
-                  </div>
-                  {selectedActivity.scheduling?.opened?.length > 0 && (
-                    <div className="flex items-center justify-between text-[12px]">
-                      <span className="text-gray-500">Time</span>
-                      {selectedTime ? <span className="font-medium text-gray-800">{selectedTime}</span> : <span className="text-amber-500">Please select</span>}
+              {modalTab === 'overview' && (
+                <div className="space-y-4">
+                  {selectedActivity.scheduling?.duration?.value && (
+                    <div className="text-xs font-semibold text-gray-700 bg-slate-50 p-3 rounded-xl">
+                      Duration: {selectedActivity.scheduling.duration.value} {(selectedActivity.scheduling.duration.metric || 'HOURS').toLowerCase()}
                     </div>
                   )}
-                  {selectedModality?.duration && (
-                    <div className="flex items-center justify-between text-[12px]">
-                      <span className="text-gray-500">Duration</span>
-                      <span className="text-gray-700">{selectedModality.duration}</span>
+                  {selectedActivity.summary && (
+                    <div><div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Summary</div><p className="text-[13px] text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedActivity.summary) }} /></div>
+                  )}
+                  {selectedActivity.description && (
+                    <div><div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Description</div><p className="text-[13px] text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedActivity.description) }} /></div>
+                  )}
+                  {activityDetail?.fullDescription && activityDetail.fullDescription.length > 0 && (
+                    <div className="space-y-3">
+                      {activityDetail.fullDescription.map((group, gi) => (
+                        <div key={gi} className="bg-slate-50 p-3.5 rounded-xl">
+                          <div className="text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1.5">{group.title}</div>
+                          {group.included.length > 0 && (
+                            <ul className="space-y-1 mb-1">{group.included.map((item, ii) => <li key={ii} className="text-[12px] text-green-700 flex items-start gap-1.5"><AnimatedIcon name="check" size={12} className="text-green-500 mt-0.5 shrink-0" />{item}</li>)}</ul>
+                          )}
+                          {group.excluded.length > 0 && (
+                            <ul className="space-y-1">{group.excluded.map((item, ei) => <li key={ei} className="text-[12px] text-red-600 flex items-start gap-1.5"><AnimatedIcon name="close" size={12} className="text-red-400 mt-0.5 shrink-0" />{item}</li>)}</ul>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-gray-500">Date</span>
-                    <span className="font-medium text-gray-800">{new Date(selectedDate).toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-[12px]">
-                    <span className="text-gray-500">Guests</span>
-                    <span className="text-gray-700">{adults} adults</span>
-                  </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-blue-100">
-                    <span className="text-[13px] font-medium text-gray-700">Total</span>
-                    <span className="text-lg font-bold text-blue-600">
-                      {(() => {
-                        const { rawTotal, rawCurrency, pkrTotal } = getModalityPricingTotal(selectedActivity, selectedModality, null, adults);
-                        return formatPKR(rawTotal, rawCurrency) || `PKR ${pkrTotal.toLocaleString()}`;
-                      })()}
+                </div>
+              )}
+
+              {modalTab === 'policies' && (
+                <div className="space-y-4">
+                  {selectedActivity.voucherType && (
+                    <div className="bg-slate-50 p-3.5 rounded-xl">
+                      <div className="text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Voucher Information</div>
+                      <p className="text-[13px] text-gray-600">{selectedActivity.voucherType === 'PRINTED' ? 'Printed voucher required' : selectedActivity.voucherType === 'MOBILE' ? 'Mobile voucher accepted' : selectedActivity.voucherType}</p>
+                    </div>
+                  )}
+                  {activityDetail?.cancellationPolicies && activityDetail.cancellationPolicies.length > 0 && (
+                    <div className="bg-slate-50 p-3.5 rounded-xl">
+                      <div className="text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Cancellation Policy</div>
+                      {activityDetail.cancellationPolicies.map((cp, ci) => (
+                        <p key={ci} className="text-[12px] text-gray-600">{cp.dateFrom ? `From ${cp.dateFrom}: ` : ''}{cp.amount ? `${cp.amount}%` : 'Free cancellation'}</p>
+                      ))}
+                    </div>
+                  )}
+                  {selectedActivity.supplier && (
+                    <div className="bg-slate-50 p-3.5 rounded-xl">
+                      <div className="text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1">Supplier</div>
+                      <p className="text-[12px] text-gray-600">{selectedActivity.supplier} · Bookable and payable by Hotelbeds</p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* ── Sticky Bottom Dock (matches HotelDetailModal) ── */}
+            {(() => {
+              const { rawTotal, rawCurrency, pkrTotal } = getModalityPricingTotal(selectedActivity, selectedModality, null, adults);
+              const crossout = pkrTotal > 0 && dummyDiscountPercentage > 0 ? getCrossoutPrice(pkrTotal, { ...selectedActivity, destinationName: selectedActivity.destination || destination }) : null;
+              const missingQuestions = (selectedModality?.questions || []).some((q) => q.required !== false && !(questionAnswers[q.code] || '').trim());
+              const isDisabled = !selectedModality || (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime) || missingQuestions;
+              return (
+                <div className="flex-shrink-0 p-3 px-4 sm:p-4 sm:px-6 bg-white border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
+                  <div className="flex items-center justify-between sm:block w-full sm:w-auto text-left">
+                    <span className="text-[11px] sm:text-xs text-gray-500 block truncate max-w-[180px] sm:max-w-[260px]">
+                      {selectedModality ? `✓ ${selectedModality.name}` : 'Select a package'} · {new Date(selectedDate).toLocaleDateString('en', { month: 'short', day: 'numeric' })}
                     </span>
-                  </div>
-                </div>
-                {(() => {
-                  const missingQuestions = (selectedModality?.questions || []).some((q) => q.required !== false && !(questionAnswers[q.code] || '').trim());
-                  const isDisabled = !selectedModality || (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime) || missingQuestions;
-                  return (
-                    <>
-                      <button
-                        onClick={() => {
-                          const chosenPricing = selectedModality?.pricing?.find(p => p.paxType === 'ADULT') || selectedModality?.pricing?.[0];
-                          handleAddActivityToCart(selectedActivity, selectedModality, chosenPricing, selectedTime);
-                        }}
-                        disabled={isDisabled}
-                        className={`w-full py-2.5 rounded-lg font-semibold text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors ${isDisabled ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-blue-600 text-white hover:bg-blue-700 cursor-pointer'}`}
-                      >
-                        <ShoppingCart className="w-4 h-4" />Add to Cart
-                      </button>
-                      {isDisabled && (
-                        <p className="text-[11px] text-amber-600 text-center mt-1.5">
-                          {!selectedModality ? 'Select a package to continue' : missingQuestions ? 'Please answer all required questions above' : 'Select a time to continue'}
-                        </p>
+                    <div className="flex items-baseline gap-1.5 sm:gap-2 shrink-0">
+                      {crossout && (
+                        <>
+                          <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                          <span className="text-xs text-gray-400 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
+                        </>
                       )}
-                    </>
-                  );
-                })()}
-              </div>
-
-              {/* Duration info */}
-              {selectedActivity.scheduling?.duration?.value && !selectedActivity.scheduling?.opened?.length && (
-                <div className="text-[13px] text-gray-600">Duration: {selectedActivity.scheduling.duration.value} {(selectedActivity.scheduling.duration.metric || 'HOURS').toLowerCase()}</div>
-              )}
-
-              {selectedActivity.summary && (
-                <div><div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Summary</div><p className="text-[13px] text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedActivity.summary) }} /></div>
-              )}
-              {selectedActivity.description && (
-                <div><div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Description</div><p className="text-[13px] text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedActivity.description) }} /></div>
-              )}
-
-              {/* What's included/excluded */}
-              {activityDetail?.fullDescription && activityDetail.fullDescription.length > 0 && (
-                <div>
-                  {activityDetail.fullDescription.map((group, gi) => (
-                    <div key={gi} className="mb-3">
-                      <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">{group.title}</div>
-                      {group.included.length > 0 && (
-                        <ul className="space-y-0.5 mb-1">{group.included.map((item, ii) => <li key={ii} className="text-[12px] text-green-700 flex items-start gap-1.5"><AnimatedIcon name="check" size={12} className="text-green-500 mt-0.5 shrink-0" />{item}</li>)}</ul>
-                      )}
-                      {group.excluded.length > 0 && (
-                        <ul className="space-y-0.5">{group.excluded.map((item, ei) => <li key={ei} className="text-[12px] text-red-600 flex items-start gap-1.5"><AnimatedIcon name="close" size={12} className="text-red-400 mt-0.5 shrink-0" />{item}</li>)}</ul>
-                      )}
+                      <span className="text-lg sm:text-2xl font-black text-blue-600">
+                        {formatPKR(rawTotal, rawCurrency) || `PKR ${pkrTotal.toLocaleString()}`}
+                      </span>
                     </div>
-                  ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chosenPricing = selectedModality?.pricing?.find(p => p.paxType === 'ADULT') || selectedModality?.pricing?.[0];
+                      handleAddActivityToCart(selectedActivity, selectedModality, chosenPricing, selectedTime);
+                    }}
+                    disabled={isDisabled}
+                    className={`w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all inline-flex items-center justify-center gap-2 ${isDisabled ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'}`}
+                  >
+                    <ShoppingCart className="w-4 h-4" />
+                    {!selectedModality ? 'Select Package' : missingQuestions ? 'Answer Required Questions' : 'Add to Cart'}
+                  </button>
                 </div>
-              )}
-
-              {/* Voucher */}
-              {selectedActivity.voucherType && (
-                <div>
-                  <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Voucher</div>
-                  <p className="text-[13px] text-gray-600">{selectedActivity.voucherType === 'PRINTED' ? 'Printed voucher required' : selectedActivity.voucherType === 'MOBILE' ? 'Mobile voucher accepted' : selectedActivity.voucherType}</p>
-                </div>
-              )}
-
-              {/* Cancellation */}
-              {activityDetail?.cancellationPolicies && activityDetail.cancellationPolicies.length > 0 && (
-                <div>
-                  <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Cancellation Policy</div>
-                  {activityDetail.cancellationPolicies.map((cp, ci) => (
-                    <p key={ci} className="text-[12px] text-gray-600">{cp.dateFrom ? `From ${cp.dateFrom}: ` : ''}{cp.amount ? `${cp.amount}%` : 'Free cancellation'}</p>
-                  ))}
-                </div>
-              )}
-            </div>
-            </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -1269,14 +1453,14 @@ const ActivitySearchResults = () => {
           </div>
           <div className="flex-1 flex items-center justify-center px-4 relative min-h-0">
             <button onClick={() => setGalleryIndex(prev => prev > 0 ? prev - 1 : galleryImages.length - 1)} className="absolute left-2 sm:left-6 p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors z-10"><ChevronLeft className="w-5 h-5 text-white" /></button>
-            <img src={galleryImages[galleryIndex]} alt="" className="max-h-full max-w-full object-contain rounded-lg" onError={(e) => e.target.src = 'https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'} />
+            <img src={galleryImages[galleryIndex]} alt="" className="max-h-full max-w-full object-contain rounded-lg" onError={(e) => { e.target.style.display = 'none'; }} />
             <button onClick={() => setGalleryIndex(prev => prev < galleryImages.length - 1 ? prev + 1 : 0)} className="absolute right-2 sm:right-6 p-2.5 rounded-full bg-white/10 hover:bg-white/20 transition-colors z-10"><ChevronRight className="w-5 h-5 text-white" /></button>
           </div>
           <div className="flex-shrink-0 px-4 py-3 overflow-x-auto">
             <div className="flex gap-1.5 justify-center">
               {galleryImages.map((img, i) => (
                 <button key={i} onClick={() => setGalleryIndex(i)} className={`flex-shrink-0 w-16 h-12 rounded-md overflow-hidden border-2 transition-all ${i === galleryIndex ? 'border-white opacity-100' : 'border-transparent opacity-50 hover:opacity-80'}`}>
-                  <img src={img} alt="" className="w-full h-full object-cover" onError={(e) => e.target.src = 'https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'} />
+                  <img src={img} alt="" className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
                 </button>
               ))}
             </div>
@@ -1291,7 +1475,7 @@ const ActivitySearchResults = () => {
         </div>
       )}
       <Footer />
-    </>
+    </div>
   );
 };
 

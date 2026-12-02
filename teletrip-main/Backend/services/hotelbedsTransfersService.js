@@ -76,6 +76,9 @@ class HotelbedsTransfersService {
           category: service.category?.name,
           categoryCode: service.category?.code,
           pickupInformation: service.pickupInformation,
+          mustCheckPickupTime: Boolean(service.pickupInformation?.pickup?.checkPickup?.mustCheckPickupTime),
+          checkPickup: service.pickupInformation?.pickup?.checkPickup || null,
+          extras: service.extras || [],
           price: { amount: service.price?.totalAmount, currency: service.price?.currencyId },
           minPaxCapacity: service.minPaxCapacity,
           maxPaxCapacity: service.maxPaxCapacity,
@@ -160,8 +163,17 @@ class HotelbedsTransfersService {
       },
       transfers: (bookingData.transfers || []).map(t => ({
         rateKey: t.rateKey,
-        transferDetails: t.transferDetails || []
+        transferDetails: (t.transferDetails || []).map(td => ({
+          type: td.type || 'FLIGHT',
+          direction: td.direction || 'ARRIVAL',
+          code: td.code,
+          ...(td.companyName ? { companyName: td.companyName } : {})
+        })),
+        ...(Array.isArray(t.extras) && t.extras.length > 0
+          ? { extras: t.extras.map(ex => ({ type: ex.type || ex.code, unit: Number(ex.unit) || 1 })) }
+          : {})
       })),
+      ...(bookingData.remark ? { remark: String(bookingData.remark).slice(0, 500) } : {}),
       clientReference: bookingData.clientReference || `TRF_${Date.now()}`,
       welcomeMessage: bookingData.welcomeMessage || `Welcome ${bookingData.holder?.name || ''}`.trim()
     };
@@ -387,6 +399,12 @@ class HotelbedsTransfersService {
       totalAmount: totalPkr,
       currency: 'PKR'
     };
+  }
+
+  async getBookingList({ fromDate, toDate, language = 'en' }) {
+    this.assertCredentials();
+    const { data } = await this.client.get(`/bookings/${language}?fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}`);
+    return data;
   }
 
   async getBookingDetails(bookingReference, userId, isAdmin = false) {

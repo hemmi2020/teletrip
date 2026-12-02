@@ -738,6 +738,33 @@ const BookingVoucher = ({ booking, onClose }) => {
             </div>
           )}
 
+          {/* Transfer-specific Details (Transfers Certification 4.1 - 4.12) */}
+          {booking?.bookingType === 'transfer' && booking?.transferBooking?.transfers?.[0] && (
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 mb-4 space-y-2 text-xs">
+              <h3 className="text-[10px] font-semibold text-gray-600 uppercase tracking-wider">Transfer Service & Pickup Details</h3>
+              {booking.transferBooking.transfers.map((tr, ti) => (
+                <div key={ti} className="p-3 bg-slate-50 rounded-xl space-y-1.5 border border-slate-100">
+                  <div className="font-bold text-gray-900">{tr.vehicle || 'Transfer Vehicle'} ({tr.category || 'Standard'})</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-gray-700">
+                    <div><span className="text-gray-400">From:</span> <strong>{tr.pickupLocation?.description || tr.pickupLocation?.code || 'Origin'}</strong></div>
+                    <div><span className="text-gray-400">To:</span> <strong>{tr.dropoffLocation?.description || tr.dropoffLocation?.code || 'Destination'}</strong></div>
+                    <div><span className="text-gray-400">Pickup Date:</span> <strong>{tr.pickupDate ? new Date(tr.pickupDate).toLocaleDateString('en-GB') : '—'}</strong></div>
+                    <div><span className="text-gray-400">Pickup Time:</span> <strong className="text-blue-700">{tr.pickupTime || 'Check checkpickup.com'}</strong></div>
+                  </div>
+                  {tr.pickupLocation?.description && (
+                    <p className="text-[11px] text-gray-600"><span className="font-semibold">Pickup Instructions:</span> {tr.pickupLocation.description}</p>
+                  )}
+                </div>
+              ))}
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-900">
+                <strong>Pickup Reconfirmation:</strong> If your service requires pickup time verification, please check{' '}
+                <a href="https://www.checkpickup.com" target="_blank" rel="noopener noreferrer" className="underline font-bold">checkpickup.com</a>{' '}
+                24–48 hours before departure.
+              </div>
+              <p className="text-[11px] font-semibold text-blue-700 pt-1">Bookable and payable by Hotelbeds</p>
+            </div>
+          )}
+
           {/* Footer */}
           <div className="text-center pt-4 border-t border-gray-200">
             <p className="text-xs font-semibold text-gray-600">Telitrip — Your Travel Partner</p>

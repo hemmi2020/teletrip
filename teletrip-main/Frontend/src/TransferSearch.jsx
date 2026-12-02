@@ -7,8 +7,8 @@ import { useCart } from './components/CartSystem';
 import { useCurrency } from './context/CurrencyContext';
 import {
   MapPin, Calendar, Users, ArrowRight, AlertTriangle, SearchX, Car, Clock,
-  Filter, ChevronDown, ChevronRight, X, ShoppingCart, CheckCircle, Plane,
-  Briefcase, Shield, Info, ChevronLeft, Eye, Luggage
+  Filter, SlidersHorizontal, ChevronDown, ChevronRight, X, ShoppingCart, CheckCircle, Plane,
+  Briefcase, Shield, Info, ChevronLeft, Eye, Luggage, List, LayoutGrid, ImageIcon, Camera
 } from 'lucide-react';
 import MobileFilters from './components/MobileFilters';
 import logo from './images/Telitrip-Logo.png';
@@ -17,7 +17,7 @@ const TransferSearch = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { addToCart } = useCart();
-  const { formatPKR, convert } = useCurrency();
+  const { formatPKR, convert, dummyDiscountPercentage = 0, getCrossoutPrice } = useCurrency();
 
   const [results, setResults] = useState(null);
   const [error, setError] = useState(null);
@@ -26,6 +26,8 @@ const TransferSearch = () => {
   const [notification, setNotification] = useState({ show: false, message: '' });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sortOption, setSortOption] = useState('price_asc');
+  const [viewMode, setViewMode] = useState('list');
+  const [modalTab, setModalTab] = useState('vehicle');
   const [showModifySearch, setShowModifySearch] = useState(false);
 
   // Listen for Search tab press from BottomNavBar
@@ -37,10 +39,14 @@ const TransferSearch = () => {
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   // Modal booking fields
+  const [transportType, setTransportType] = useState('FLIGHT');
+  const [companyName, setCompanyName] = useState('');
   const [flightCode, setFlightCode] = useState('');
   const [flightTime, setFlightTime] = useState('');
   const [returnFlightCode, setReturnFlightCode] = useState('');
   const [returnFlightTime, setReturnFlightTime] = useState('');
+  const [selectedExtras, setSelectedExtras] = useState({});
+  const [clientRemark, setClientRemark] = useState('');
 
   // Filters
   const [selectedTypes, setSelectedTypes] = useState([]);
@@ -146,7 +152,14 @@ const TransferSearch = () => {
 
   const handleAddToCart = (transfer) => {
     if (!searchInfo) return;
-    const rawAmount = parseFloat(transfer.price?.amount ?? transfer.price?.totalAmount ?? 0);
+    const extrasList = Object.entries(selectedExtras)
+      .filter(([, unit]) => unit > 0)
+      .map(([type, unit]) => {
+        const found = (transfer.extras || []).find(ex => (ex.type || ex.code) === type);
+        return { type, unit, name: found?.name || type, price: parseFloat(found?.price?.totalAmount || found?.price?.amount || 0) };
+      });
+    const extrasRawSum = extrasList.reduce((s, ex) => s + (ex.price * ex.unit), 0);
+    const rawAmount = parseFloat(transfer.price?.amount ?? transfer.price?.totalAmount ?? 0) + extrasRawSum;
     const rawCurrency = (transfer.price?.currency || transfer.price?.currencyId || 'EUR').toUpperCase();
     const convertedPkr = rawCurrency === 'PKR'
       ? Math.round(rawAmount * 100) / 100
@@ -174,8 +187,13 @@ const TransferSearch = () => {
       cancellationPolicies: transfer.cancellationPolicies || [],
       thumbnail: transfer.images?.[0] || '',
       location: `${searchInfo.pickupName || searchInfo.fromCode} → ${searchInfo.dropoffName || searchInfo.toCode}`,
+      transportType, companyName,
       flightCode: flightCode || '', flightTime: flightTime || '',
       returnFlightCode: returnFlightCode || '', returnFlightTime: returnFlightTime || '',
+      extras: extrasList,
+      remark: clientRemark || '',
+      mustCheckPickupTime: Boolean(transfer.mustCheckPickupTime),
+      checkPickup: transfer.checkPickup || null,
       direction: transfer.direction, pickupInformation: transfer.pickupInformation,
       transferDetails: transfer.transferDetails || [], remarks: transfer.remarks || [],
       tripType: searchInfo.tripType || 'one_way',
@@ -198,61 +216,87 @@ const TransferSearch = () => {
         </div>
       )}
 
-      <div className="pt-16 sm:pt-20 min-h-screen bg-gray-50 flex items-start">
-        {/* Mobile overlay backdrop */}
-        {showMobileFilters && (
-          <div className="fixed inset-0 bg-black/40 z-[120] lg:hidden" onClick={() => setShowMobileFilters(false)} />
-        )}
-
-        {/* Sidebar — desktop only */}
-        <div className={`
-          hidden lg:block
-          fixed top-20 left-0 bottom-0 z-40 bg-white border-r border-gray-100
-          ${(sidebarCollapsed || transfers.length === 0) ? 'w-0 overflow-hidden border-0' : 'w-[300px]'}
-          transition-all duration-200
-        `}>
-          <div className="h-full overflow-y-auto px-4 py-4" style={{ scrollbarWidth: 'thin' }}>
-            <div className="flex items-center justify-between pb-3 mb-1 border-b border-gray-100">
-              <span className="text-xs font-semibold text-gray-900 tracking-wider uppercase">Filters</span>
-              <div className="flex items-center gap-2">
-                <button onClick={clearFilters} className="text-xs text-blue-600 hover:text-blue-700 font-medium cursor-pointer">Reset all</button>
-                <button onClick={() => setSidebarCollapsed(true)} className="p-1 rounded hover:bg-gray-100 flex cursor-pointer"><ChevronLeft className="w-3.5 h-3.5 text-gray-400" /></button>
+      <div className="min-h-screen bg-[#f8fafc] flex flex-col">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-20 sm:pt-24 pb-16 space-y-4">
+        {/* ── TOP SEARCH SUMMARY CAPSULE & MODIFIABLE SEARCH FORM (matches HotelSearchResults) ── */}
+        <div className="relative z-40 w-full">
+          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 font-bold shrink-0">
+                <Car className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 text-left">
+                <div className="text-sm font-extrabold text-gray-900 truncate">
+                  {searchInfo ? `${searchInfo.pickupName || searchInfo.fromCode} → ${searchInfo.dropoffName || searchInfo.toCode}` : 'Transfer Search'}
+                </div>
+                <div className="text-xs text-gray-500 truncate flex items-center gap-1.5 flex-wrap">
+                  {searchInfo?.outbound && <span>{fmtDT(searchInfo.outbound)}</span>}
+                  {searchInfo?.inbound && <><span>→</span><span>{fmtDT(searchInfo.inbound)}</span></>}
+                  {searchInfo && <><span>·</span><span>{searchInfo.adults || 1} Adult{(searchInfo.adults || 1) !== 1 ? 's' : ''}{searchInfo.children > 0 ? `, ${searchInfo.children} Child` : ''}{searchInfo.infants > 0 ? `, ${searchInfo.infants} Infant` : ''}</span></>}
+                </div>
+                <div className="text-[11px] sm:text-xs font-bold text-blue-600 mt-1 flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600 shrink-0"></span>
+                  <span>Showing {sortedTransfers.length} verified transfer options</span>
+                </div>
               </div>
             </div>
-            {dynamicTypes.length > 0 && (<div className="py-3 border-b border-gray-50"><button onClick={() => toggleSection('type')} className="flex items-center justify-between w-full cursor-pointer"><span className="text-[13px] font-semibold text-gray-800">Transfer Type</span><ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${expandedSections.type ? 'rotate-180' : ''}`} /></button>{expandedSections.type && (<div className="mt-2 space-y-1.5">{dynamicTypes.map(([t, c]) => (<label key={t} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group"><input type="checkbox" checked={selectedTypes.includes(t)} onChange={() => toggleFilter(selectedTypes, setSelectedTypes, t)} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 cursor-pointer" /><span className="text-[13px] text-gray-600 group-hover:text-gray-900 flex-1 text-left">{t}</span><span className="text-[11px] text-gray-400">{c}</span></label>))}</div>)}</div>)}
-            {dynamicCategories.length > 0 && (<div className="py-3 border-b border-gray-50"><button onClick={() => toggleSection('category')} className="flex items-center justify-between w-full cursor-pointer"><span className="text-[13px] font-semibold text-gray-800">Vehicle Category</span><ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${expandedSections.category ? 'rotate-180' : ''}`} /></button>{expandedSections.category && (<div className="mt-2 space-y-1.5">{dynamicCategories.map(([cat, c]) => (<label key={cat} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group"><input type="checkbox" checked={selectedCategories.includes(cat)} onChange={() => toggleFilter(selectedCategories, setSelectedCategories, cat)} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 cursor-pointer" /><span className="text-[13px] text-gray-600 group-hover:text-gray-900 flex-1 text-left">{cat}</span><span className="text-[11px] text-gray-400">{c}</span></label>))}</div>)}</div>)}
-            <div className="py-3 border-b border-gray-50"><button onClick={() => toggleSection('price')} className="flex items-center justify-between w-full cursor-pointer"><span className="text-[13px] font-semibold text-gray-800">Price Range (PKR)</span><ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${expandedSections.price ? 'rotate-180' : ''}`} /></button>{expandedSections.price && (<div className="mt-2 space-y-3"><div className="relative h-6 flex items-center"><div className="absolute left-0 right-0 h-1 bg-gray-200 rounded-full" /><div className="absolute h-1 bg-blue-500 rounded-full" style={{ left: `${((parseFloat(priceMin) || priceBounds.min) - priceBounds.min) / (priceBounds.max - priceBounds.min || 1) * 100}%`, right: `${100 - ((parseFloat(priceMax) || priceBounds.max) - priceBounds.min) / (priceBounds.max - priceBounds.min || 1) * 100}%` }} /><input type="range" min={priceBounds.min} max={priceBounds.max} value={parseFloat(priceMin) || priceBounds.min} onChange={(e) => { const v = parseFloat(e.target.value); setPriceMin(v >= (parseFloat(priceMax) || priceBounds.max) ? String((parseFloat(priceMax) || priceBounds.max) - 1) : String(v)); }} className="absolute w-full appearance-none bg-transparent pointer-events-none [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-blue-500 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:cursor-pointer [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-blue-500 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:cursor-pointer" style={{ zIndex: 3 }} /><input type="range" min={priceBounds.min} max={priceBounds.max} value={parseFloat(priceMax) || priceBounds.max} onChange={(e) => { const v = parseFloat(e.target.value); setPriceMax(v <= (parseFloat(priceMin) || priceBounds.min) ? String((parseFloat(priceMin) || priceBounds.min) + 1) : String(v)); }} className="absolute w-full appearance-none bg-transparent pointer-events-none [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-blue-500 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:cursor-pointer [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-blue-500 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:cursor-pointer" style={{ zIndex: 4 }} /></div><div className="flex items-center gap-2"><input type="number" value={priceMin} onChange={(e) => setPriceMin(e.target.value)} placeholder={String(priceBounds.min)} className="w-full px-2.5 py-1.5 text-[13px] border border-gray-200 rounded-md outline-none" /><span className="text-gray-300 text-xs">–</span><input type="number" value={priceMax} onChange={(e) => setPriceMax(e.target.value)} placeholder={String(priceBounds.max)} className="w-full px-2.5 py-1.5 text-[13px] border border-gray-200 rounded-md outline-none" /></div><div className="flex justify-between text-[10px] text-gray-400"><span>PKR {priceBounds.min.toLocaleString()}</span><span>PKR {priceBounds.max.toLocaleString()}</span></div></div>)}</div>
-            <div className="py-3"><button onClick={() => toggleSection('capacity')} className="flex items-center justify-between w-full cursor-pointer"><span className="text-[13px] font-semibold text-gray-800">Min Passengers</span><ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${expandedSections.capacity ? 'rotate-180' : ''}`} /></button>{expandedSections.capacity && (<div className="mt-2"><input type="number" min="1" max="50" value={minCapacity} onChange={(e) => setMinCapacity(e.target.value)} placeholder="Any" className="w-full px-2.5 py-1.5 text-[13px] border border-gray-200 rounded-md outline-none" /></div>)}</div>
+            <button
+              type="button"
+              onClick={() => setShowModifySearch(!showModifySearch)}
+              className={`px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center gap-1.5 select-none ${showModifySearch ? 'bg-blue-600 text-white shadow-xs' : 'bg-gray-100 hover:bg-gray-200 text-gray-800'}`}
+            >
+              <span>{showModifySearch ? 'Close' : 'Modify Search'}</span>
+            </button>
           </div>
+          {showModifySearch && (
+            <div className="mt-3 p-3 sm:p-5 bg-white rounded-3xl shadow-lg border border-slate-200/90">
+              <HotelSearchForm defaultTab="transfers" variant="light" onSearch={() => setShowModifySearch(false)} />
+            </div>
+          )}
         </div>
 
-        {sidebarCollapsed && (<button onClick={() => setSidebarCollapsed(false)} className="hidden lg:flex fixed top-20 left-2 z-50 items-center gap-1 px-2 py-1.5 bg-white border border-gray-200 rounded-lg shadow-sm hover:bg-gray-50 text-[12px] text-gray-600 cursor-pointer"><Filter className="w-3.5 h-3.5" /><ChevronRight className="w-3 h-3" /></button>)}
-
-        {/* Mobile Filter FAB */}
-        <button
-          onClick={() => setShowMobileFilters(true)}
-          style={{
-            position: 'fixed', bottom: 80, right: 16, zIndex: 115,
-            alignItems: 'center', gap: 8,
-            backgroundColor: '#2563eb', color: '#fff',
-            padding: '10px 18px', borderRadius: 99,
-            boxShadow: '0 4px 16px rgba(37,99,235,0.4)',
-            border: 'none', cursor: 'pointer', fontWeight: 600, fontSize: 14,
-          }}
-          className="lg:hidden flex"
-        >
-          <Filter className="w-4 h-4" />
-          <span>Filters</span>
-          {(selectedTypes.length + selectedCategories.length + (priceMin ? 1 : 0) + (priceMax ? 1 : 0) + (minCapacity ? 1 : 0)) > 0 && (
-            <span style={{
-              backgroundColor: '#fff', color: '#2563eb', fontSize: 11,
-              fontWeight: 700, borderRadius: 99, width: 20, height: 20,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}>
-              {selectedTypes.length + selectedCategories.length + (priceMin ? 1 : 0) + (priceMax ? 1 : 0) + (minCapacity ? 1 : 0)}
-            </span>
+        {/* ── MAIN 12-COLUMN RESPONSIVE GRID (matches HotelSearchResults) ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Left Column: Filter Sidebar (Desktop Sticky) */}
+          {transfers.length > 0 && (
+          <div className="hidden lg:block lg:col-span-4 xl:col-span-3 self-start sticky top-24 z-20">
+            <aside className="w-full bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 space-y-4 shadow-2xs text-left max-h-[calc(100vh-7rem)] overflow-y-auto" style={{ scrollbarWidth: 'thin' }}>
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+                <span className="text-sm font-extrabold text-gray-900">Filters</span>
+                <button onClick={clearFilters} className="text-xs text-blue-600 hover:text-blue-700 font-bold cursor-pointer">Reset all</button>
+              </div>
+              {dynamicTypes.length > 0 && (<div className="py-3 border-b border-gray-50"><button onClick={() => toggleSection('type')} className="flex items-center justify-between w-full cursor-pointer"><span className="text-[13px] font-semibold text-gray-800">Transfer Type</span><ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${expandedSections.type ? 'rotate-180' : ''}`} /></button>{expandedSections.type && (<div className="mt-2 flex flex-col space-y-1.5">{dynamicTypes.map(([t, c]) => (<label key={t} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group"><input type="checkbox" checked={selectedTypes.includes(t)} onChange={() => toggleFilter(selectedTypes, setSelectedTypes, t)} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 cursor-pointer" /><span className="text-[13px] text-gray-600 group-hover:text-gray-900 flex-1 text-left">{t}</span><span className="text-[11px] text-gray-400">{c}</span></label>))}</div>)}</div>)}
+              {dynamicCategories.length > 0 && (<div className="py-3 border-b border-gray-50"><button onClick={() => toggleSection('category')} className="flex items-center justify-between w-full cursor-pointer"><span className="text-[13px] font-semibold text-gray-800">Vehicle Category</span><ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${expandedSections.category ? 'rotate-180' : ''}`} /></button>{expandedSections.category && (<div className="mt-2 flex flex-col space-y-1.5">{dynamicCategories.map(([cat, c]) => (<label key={cat} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group"><input type="checkbox" checked={selectedCategories.includes(cat)} onChange={() => toggleFilter(selectedCategories, setSelectedCategories, cat)} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 cursor-pointer" /><span className="text-[13px] text-gray-600 group-hover:text-gray-900 flex-1 text-left">{cat}</span><span className="text-[11px] text-gray-400">{c}</span></label>))}</div>)}</div>)}
+              <div className="py-3 border-b border-gray-50"><button onClick={() => toggleSection('price')} className="flex items-center justify-between w-full cursor-pointer"><span className="text-[13px] font-semibold text-gray-800">Price Range (PKR)</span><ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${expandedSections.price ? 'rotate-180' : ''}`} /></button>{expandedSections.price && (<div className="mt-2 space-y-3"><div className="relative h-6 flex items-center"><div className="absolute left-0 right-0 h-1 bg-gray-200 rounded-full" /><div className="absolute h-1 bg-blue-500 rounded-full" style={{ left: `${((parseFloat(priceMin) || priceBounds.min) - priceBounds.min) / (priceBounds.max - priceBounds.min || 1) * 100}%`, right: `${100 - ((parseFloat(priceMax) || priceBounds.max) - priceBounds.min) / (priceBounds.max - priceBounds.min || 1) * 100}%` }} /><input type="range" min={priceBounds.min} max={priceBounds.max} value={parseFloat(priceMin) || priceBounds.min} onChange={(e) => { const v = parseFloat(e.target.value); setPriceMin(v >= (parseFloat(priceMax) || priceBounds.max) ? String((parseFloat(priceMax) || priceBounds.max) - 1) : String(v)); }} className="absolute w-full appearance-none bg-transparent pointer-events-none [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-blue-500 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:cursor-pointer [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-blue-500 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:cursor-pointer" style={{ zIndex: 3 }} /><input type="range" min={priceBounds.min} max={priceBounds.max} value={parseFloat(priceMax) || priceBounds.max} onChange={(e) => { const v = parseFloat(e.target.value); setPriceMax(v <= (parseFloat(priceMin) || priceBounds.min) ? String((parseFloat(priceMin) || priceBounds.min) + 1) : String(v)); }} className="absolute w-full appearance-none bg-transparent pointer-events-none [&::-webkit-slider-thumb]:pointer-events-auto [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-blue-500 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:cursor-pointer [&::-moz-range-thumb]:pointer-events-auto [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:bg-white [&::-moz-range-thumb]:border-2 [&::-moz-range-thumb]:border-blue-500 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:cursor-pointer" style={{ zIndex: 4 }} /></div><div className="flex items-center gap-2"><input type="number" value={priceMin} onChange={(e) => setPriceMin(e.target.value)} placeholder={String(priceBounds.min)} className="w-full px-2.5 py-1.5 text-[13px] border border-gray-200 rounded-md outline-none" /><span className="text-gray-300 text-xs">–</span><input type="number" value={priceMax} onChange={(e) => setPriceMax(e.target.value)} placeholder={String(priceBounds.max)} className="w-full px-2.5 py-1.5 text-[13px] border border-gray-200 rounded-md outline-none" /></div><div className="flex justify-between text-[10px] text-gray-400"><span>PKR {priceBounds.min.toLocaleString()}</span><span>PKR {priceBounds.max.toLocaleString()}</span></div></div>)}</div>
+              <div className="py-3"><button onClick={() => toggleSection('capacity')} className="flex items-center justify-between w-full cursor-pointer"><span className="text-[13px] font-semibold text-gray-800">Min Passengers</span><ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${expandedSections.capacity ? 'rotate-180' : ''}`} /></button>{expandedSections.capacity && (<div className="mt-2"><input type="number" min="1" max="50" value={minCapacity} onChange={(e) => setMinCapacity(e.target.value)} placeholder="Any" className="w-full px-2.5 py-1.5 text-[13px] border border-gray-200 rounded-md outline-none" /></div>)}</div>
+            </aside>
+          </div>
           )}
-        </button>
+
+        {/* Mobile Filter FAB (matches HotelSearchResults) */}
+        {transfers.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowMobileFilters(true)}
+            style={{
+              position: 'fixed', bottom: 'calc(76px + env(safe-area-inset-bottom, 12px))', right: 16, zIndex: 120,
+              alignItems: 'center', gap: 8,
+              backgroundColor: '#2563eb', color: '#fff',
+              padding: '10px 18px', borderRadius: 99,
+              boxShadow: '0 4px 16px rgba(37,99,235,0.4)',
+              border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 13,
+            }}
+            className="lg:hidden flex items-center"
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>Filters</span>
+            {(selectedTypes.length + selectedCategories.length + (priceMin ? 1 : 0) + (priceMax ? 1 : 0) + (minCapacity ? 1 : 0)) > 0 && (
+              <span className="bg-white text-blue-600 text-[11px] font-black rounded-full w-5 h-5 flex items-center justify-center">
+                {selectedTypes.length + selectedCategories.length + (priceMin ? 1 : 0) + (priceMax ? 1 : 0) + (minCapacity ? 1 : 0)}
+              </span>
+            )}
+          </button>
+        )}
 
         {/* Mobile Filters Sheet */}
         <MobileFilters
@@ -260,6 +304,24 @@ const TransferSearch = () => {
           onClose={() => setShowMobileFilters(false)}
           onReset={clearFilters}
           activeCount={selectedTypes.length + selectedCategories.length + (priceMin ? 1 : 0) + (priceMax ? 1 : 0) + (minCapacity ? 1 : 0)}
+          quickFilters={
+            <>
+              {dynamicTypes.map(([t]) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => toggleFilter(selectedTypes, setSelectedTypes, t)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${selectedTypes.includes(t)
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-white text-gray-700 border border-gray-200'
+                  }`}
+                >
+                  <Car className="w-3 h-3" />
+                  <span>{t}</span>
+                </button>
+              ))}
+            </>
+          }
           sections={[
             ...(dynamicTypes.length > 0 ? [{
               key: 'type', label: 'Transfer Type', type: 'checkbox',
@@ -286,46 +348,30 @@ const TransferSearch = () => {
           ]}
         />
 
-        {/* Main content — boxed */}
-        <div className={`flex-1 min-w-0 flex flex-col ${(sidebarCollapsed || transfers.length === 0) ? '' : 'lg:ml-[300px]'} transition-all duration-200`}>
-          {/* Sort bar — pill design, extension of header */}
-          <div className="fixed top-16 sm:top-20 left-0 right-0 z-[99] flex justify-center px-3 sm:px-6 pt-1.5 sm:pt-2 pointer-events-none">
-            <div className="pointer-events-auto w-full max-w-4xl" style={{ background: 'rgba(255,255,255,0.78)', backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)', borderRadius: 40, border: '1px solid rgba(255,255,255,0.5)', boxShadow: '0 2px 16px rgba(0,0,0,0.07)' }}>
-              <div className="px-4 sm:px-5 py-2 flex items-center gap-2">
-                {/* Mobile: count */}
-                <span className="text-[13px] font-semibold text-gray-900 md:hidden flex-1 min-w-0 truncate">
-                  {filteredTransfers.length} Transfers
-                </span>
-                {/* Desktop: route summary */}
-                <div className="flex-1 min-w-0 hidden md:flex items-center gap-2 text-[13px] text-gray-600">
-                  {searchInfo && (<>
-                    <span className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${searchInfo.tripType === 'round_trip' ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-600'}`}>
-                      {searchInfo.tripType === 'round_trip' ? 'Round Trip' : 'One Way'}
-                    </span>
-                    <MapPin className="w-3.5 h-3.5 text-blue-500" />
-                    <span className="font-medium truncate">{searchInfo.pickupName || searchInfo.fromCode}</span>
-                    <ArrowRight className="w-3 h-3 text-gray-300 flex-shrink-0" />
-                    <span className="font-medium truncate">{searchInfo.dropoffName || searchInfo.toCode}</span>
-                    <span className="text-gray-300 mx-1 hidden lg:block">|</span>
-                    <span className="hidden lg:block">{filteredTransfers.length} of {transfers.length}</span>
-                  </>)}
-                </div>
-                <select value={sortOption} onChange={(e) => setSortOption(e.target.value)} className="text-[12px] px-2 py-1.5 border border-gray-200 rounded-lg bg-white cursor-pointer outline-none flex-shrink-0" style={{ minHeight: 'unset' }}>
-                  <option value="price_asc">Price ↑</option>
-                  <option value="price_desc">Price ↓</option>
+        {/* Right Column: Sort Bar & Transfer Results */}
+        <div className={`${transfers.length > 0 ? 'lg:col-span-8 xl:col-span-9' : 'lg:col-span-12'} space-y-4 min-w-0`}>
+          {transfers.length > 0 && (
+            <div className="flex items-center justify-between gap-2.5 py-1.5 px-0.5 sm:px-1 bg-slate-50/95 backdrop-blur-xs sticky top-20 z-30">
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-xs font-bold text-slate-500 hidden sm:inline">Sort:</span>
+                <select value={sortOption} onChange={(e) => setSortOption(e.target.value)} className="px-3 py-1.5 text-xs font-bold bg-white border border-slate-200/90 rounded-xl text-slate-700 shadow-2xs hover:border-blue-500 cursor-pointer outline-none">
+                  <option value="price_asc">Price: Low to High</option>
+                  <option value="price_desc">Price: High to Low</option>
                   <option value="capacity">Capacity</option>
                 </select>
-                <button onClick={() => setShowModifySearch(!showModifySearch)} className="text-[12px] text-blue-600 font-medium cursor-pointer flex-shrink-0 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50" style={{ minHeight: 'unset' }}>{showModifySearch ? 'Close' : 'Modify'}</button>
               </div>
-              {showModifySearch && (
-                <div className="px-4 sm:px-5 pb-3 pt-2 border-t border-gray-100/50">
-                  <HotelSearchForm defaultTab="transfers" variant="light" onSearch={() => setShowModifySearch(false)} />
-                </div>
-              )}
+              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200/80 shadow-2xs shrink-0">
+                <button type="button" onClick={() => setViewMode('list')} className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${viewMode === 'list' ? 'bg-blue-600 text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'}`}>
+                  <List className="w-3.5 h-3.5" /><span>List</span>
+                </button>
+                <button type="button" onClick={() => setViewMode('grid')} className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all ${viewMode === 'grid' ? 'bg-blue-600 text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'}`}>
+                  <LayoutGrid className="w-3.5 h-3.5" /><span>Grid</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          <div className="w-full px-3 sm:px-4 max-w-[980px] sm:max-w-[1280px] mx-auto py-4 pt-16 sm:pt-12">
+          <div className="w-full space-y-4">
             {/* Error / Empty / No search states */}
             {hasSearched && !error && transfers.length === 0 && (
               <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-10 text-center">
@@ -353,84 +399,166 @@ const TransferSearch = () => {
 
             {/* Cards */}
             {!error && transfers.length > 0 && (
-              <div className="space-y-3">
+              <div className={viewMode === 'grid' ? 'grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 pb-6' : 'space-y-4 pb-6'}>
                 {filteredTransfers.length === 0 && (
-                  <div className="bg-white rounded-xl p-8 text-center border border-gray-100">
+                  <div className="bg-white rounded-2xl p-8 text-center border border-gray-100 col-span-full">
                     <p className="text-gray-500 text-sm">No transfers match your filters.</p>
                     <button onClick={clearFilters} className="mt-3 text-blue-600 text-sm font-medium cursor-pointer">Clear Filters</button>
                   </div>
                 )}
                 {sortedTransfers.map((t, idx) => {
-                  const price = parseFloat(t.price?.amount ?? t.price?.totalAmount ?? 0);
-                  const pkrPrice = formatPKR(price, t.price?.currency || t.price?.currencyId || 'EUR') || `PKR ${Math.round(getTransferPkr(t)).toLocaleString()}`;
+                  const pkrVal = Math.round(getTransferPkr(t));
+                  const crossout = pkrVal > 0 && dummyDiscountPercentage > 0 ? getCrossoutPrice(pkrVal, { destinationName: searchInfo?.dropoffName || searchInfo?.pickupName }) : null;
                   const typeLabel = t.transferType === 'PRIVATE' ? 'Private' : t.transferType === 'SHARED' ? 'Shared' : t.transferType || 'Transfer';
                   const details = t.transferDetails || [];
                   const durationInfo = details.find(d => /duration|journey|time|min/i.test(d.name || d.description || ''));
                   const luggageInfo = details.find(d => /luggage|suitcase|bag/i.test(d.name || d.description || ''));
+                  const openModal = () => {
+                    setSelectedTransfer(t);
+                    setModalTab('vehicle');
+                    setSelectedExtras({});
+                    setClientRemark('');
+                  };
+
+                  if (viewMode === 'grid') {
+                    return (
+                      <div key={idx} onClick={openModal} className="bento-card bg-white rounded-2xl overflow-hidden flex flex-col justify-between group h-full cursor-pointer border border-slate-200/80 shadow-2xs hover:shadow-md transition-shadow text-left">
+                        <div>
+                          <div className="relative aspect-[16/10] overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200 flex items-center justify-center">
+                            <div className="flex flex-col items-center justify-center text-slate-400 gap-1 select-none">
+                              <div className="w-9 h-9 rounded-xl bg-white/80 border border-slate-200/80 flex items-center justify-center shadow-2xs">
+                                <Car className="w-4 h-4 text-slate-400" />
+                              </div>
+                              <span className="text-[9px] font-semibold tracking-wide uppercase text-slate-400">{typeLabel}</span>
+                            </div>
+                            {t.images?.[0] && (
+                              <img src={t.images[0]} alt={t.vehicle} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
+                            )}
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
+                            <span className={`absolute top-2 left-2 z-10 text-[9px] sm:text-[10px] px-2 py-0.5 rounded-md font-bold ${t.transferType === 'PRIVATE' ? 'bg-blue-600/90 text-white' : 'bg-amber-500/90 text-white'}`}>{typeLabel}</span>
+                          </div>
+                          <div className="p-2.5 sm:p-4 space-y-1 sm:space-y-1.5">
+                            <h2 className="text-xs sm:text-[15px] font-bold text-gray-900 leading-snug line-clamp-2 group-hover:text-blue-600 transition-colors">{t.vehicle || 'Transfer Vehicle'}</h2>
+                            <div className="flex items-center text-gray-500 text-[10px] sm:text-xs gap-1.5 flex-wrap">
+                              <span className="text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">{t.category || 'Standard'}</span>
+                              <span>{t.minPaxCapacity || 1}–{t.maxPaxCapacity || '?'} pax</span>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="p-2.5 sm:p-4 pt-2 border-t border-slate-100 bg-slate-50/70 space-y-2">
+                          <div>
+                            <span className="text-[9px] uppercase font-bold text-gray-400 block tracking-wider">Total Transfer</span>
+                            {crossout && (
+                              <div className="flex items-center gap-1 mt-0.5">
+                                <span className="text-[9px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                                <span className="text-[10px] text-gray-400 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
+                              </div>
+                            )}
+                            <div className="text-sm sm:text-xl font-black text-slate-900 leading-tight">PKR {pkrVal.toLocaleString()}</div>
+                            <div className="text-[9px] sm:text-[10px] text-emerald-600 font-semibold truncate">Taxes & fees included</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); openModal(); }}
+                            className="w-full py-1.5 sm:py-2 px-2 sm:px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
+                          >
+                            <Car className="w-3.5 h-3.5" />
+                            <span>Select Transfer</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
 
                   return (
-                    <div key={idx} className="bg-white rounded-xl border border-gray-100 overflow-hidden hover:shadow-lg hover:border-gray-200 transition-all duration-200 flex flex-col sm:flex-row group">
-                      {/* Image — fixed height on mobile, cover properly */}
-                      <div className="sm:w-56 lg:w-64 relative overflow-hidden flex-shrink-0 bg-gradient-to-br from-blue-50 to-blue-100">
-                        {t.images?.[0] ? (
-                          <img src={t.images[0]} alt={t.vehicle} className="w-full h-40 sm:h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
-                        ) : (
-                          <div className="w-full h-40 sm:h-full flex items-center justify-center">
-                            <Car className="w-12 h-12 text-blue-200" />
+                    <div key={idx} onClick={openModal} className="bento-card bg-white rounded-2xl overflow-hidden flex flex-row group border border-slate-200/80 shadow-2xs hover:shadow-md transition-shadow cursor-pointer text-left">
+                      {/* Left: Thumbnail (matches HotelSearchResults mobile horizontal card) */}
+                      <div className="w-32 min-[420px]:w-36 sm:w-48 md:w-72 relative shrink-0 overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200 self-stretch min-h-[160px] sm:min-h-[180px] md:min-h-0 flex items-center justify-center">
+                        <div className="flex flex-col items-center justify-center text-slate-400 gap-1.5 select-none">
+                          <div className="w-10 h-10 rounded-xl bg-white/80 border border-slate-200/80 flex items-center justify-center shadow-2xs">
+                            <Car className="w-5 h-5 text-slate-400" />
                           </div>
+                          <span className="text-[10px] font-semibold tracking-wide uppercase text-slate-400">{typeLabel}</span>
+                        </div>
+                        {t.images?.[0] && (
+                          <img src={t.images[0]} alt={t.vehicle} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
                         )}
-                        <span className={`absolute top-2 left-2 text-[10px] px-2 py-0.5 rounded font-medium ${t.transferType === 'PRIVATE' ? 'bg-blue-600/90 text-white' : 'bg-amber-500/90 text-white'}`}>{typeLabel}</span>
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent md:hidden pointer-events-none" />
+                        <span className={`absolute top-1.5 sm:top-2.5 left-1.5 sm:left-2.5 z-10 text-[8px] sm:text-[10px] px-1.5 sm:px-2.5 py-0.5 rounded-md sm:rounded-lg font-bold ${t.transferType === 'PRIVATE' ? 'bg-blue-600/90 text-white' : 'bg-amber-500/90 text-white'}`}>{typeLabel}</span>
                         {t.cancellationPolicies?.[0]?.amount === 0 && (
-                          <div className="absolute top-2 right-2 bg-green-600/90 text-white px-2 py-0.5 rounded text-[10px] font-medium">Free cancel</div>
+                          <div className="hidden sm:block absolute top-2.5 right-2.5 z-10 bg-emerald-600/90 text-white px-2 py-0.5 rounded-full text-[10px] font-bold">Free cancel</div>
                         )}
                       </div>
 
-                      {/* Content */}
-                      <div className="flex-1 p-3 sm:p-4 flex flex-col justify-between min-w-0">
-                        <div>
-                          {/* Name + Price row */}
-                          <div className="flex justify-between items-start gap-2 mb-1">
-                            <div className="min-w-0 flex-1">
-                              <h2 className="text-[14px] font-semibold text-gray-900 leading-tight line-clamp-1">{t.vehicle || 'Transfer Vehicle'}</h2>
-                              <p className="text-[12px] text-gray-500">{t.category || 'Standard'}</p>
-                            </div>
-                            <div className="text-right flex-shrink-0">
-                              <div className="text-base sm:text-lg font-bold text-blue-600 leading-tight whitespace-nowrap">{pkrPrice || '...'}</div>
-                              <div className="text-[10px] text-gray-400">total</div>
-                            </div>
+                      {/* Center Details */}
+                      <div className="p-3 sm:p-4 md:p-5 flex-1 min-w-0 flex flex-col justify-between">
+                        <div className="space-y-1 sm:space-y-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded bg-blue-50 text-blue-700">{t.category || 'Standard'}</span>
+                            {t.mustCheckPickupTime && (
+                              <span className="text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded bg-amber-50 text-amber-700">Reconfirm Pickup</span>
+                            )}
                           </div>
-
-                          {/* Route */}
+                          <h2 className="text-sm sm:text-base md:text-lg font-bold text-gray-900 leading-snug line-clamp-2 group-hover:text-blue-600 transition-colors">{t.vehicle || 'Transfer Vehicle'}</h2>
                           {searchInfo && (
-                            <div className="flex items-center text-gray-400 text-[12px] mb-2">
-                              <MapPin className="w-3 h-3 mr-0.5 flex-shrink-0" />
+                            <div className="flex items-center text-gray-500 text-[10px] sm:text-xs truncate">
+                              <MapPin className="w-3 sm:w-3.5 h-3 sm:h-3.5 mr-1 text-gray-400 shrink-0" />
                               <span className="truncate">{searchInfo.pickupName || searchInfo.fromCode} → {searchInfo.dropoffName || searchInfo.toCode}</span>
                             </div>
                           )}
-
-                          {/* Tags row */}
-                          <div className="flex gap-1 flex-wrap mb-1.5">
-                            <span className="text-[10px] px-1.5 py-0.5 bg-blue-50 text-blue-600 rounded font-medium">{t.minPaxCapacity || 1}–{t.maxPaxCapacity || '?'} passengers</span>
-                            {durationInfo && <span className="text-[10px] px-1.5 py-0.5 bg-gray-50 text-gray-500 rounded">{durationInfo.name || durationInfo.description}</span>}
-                            {luggageInfo && <span className="text-[10px] px-1.5 py-0.5 bg-gray-50 text-gray-500 rounded">{luggageInfo.name || luggageInfo.description}</span>}
+                          <div className="flex gap-1 sm:gap-1.5 flex-wrap pt-0.5 sm:pt-1">
+                            <span className="text-[9px] sm:text-[10px] px-1.5 sm:px-2 py-0.5 bg-slate-100 text-slate-700 rounded-md font-medium">{t.minPaxCapacity || 1}–{t.maxPaxCapacity || '?'} pax</span>
+                            {durationInfo && <span className="hidden sm:inline-flex text-[10px] px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md">{durationInfo.name || durationInfo.description}</span>}
+                            {luggageInfo && <span className="hidden sm:inline-flex text-[10px] px-2 py-0.5 bg-slate-100 text-slate-600 rounded-md">{luggageInfo.name || luggageInfo.description}</span>}
+                            {t.extras?.length > 0 && <span className="text-[9px] sm:text-[10px] px-1.5 sm:px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-md font-medium">{t.extras.length} Extras</span>}
                           </div>
+                        </div>
 
-                          {/* Cancellation */}
-                          {t.cancellationPolicies?.length > 0 && (
-                            <div className="flex gap-1 flex-wrap">
-                              <span className={`text-[10px] px-1.5 py-0.5 rounded ${t.cancellationPolicies[0]?.amount === 0 ? 'bg-green-50 text-green-600' : 'bg-red-50 text-red-500'}`}>
-                                {t.cancellationPolicies[0]?.amount === 0 ? 'Free cancellation' : 'Cancellation fee applies'}
-                              </span>
+                        {/* Mobile-Only Bottom Row (matches HotelSearchResults) */}
+                        <div className="flex md:hidden flex-col items-end pt-2 mt-1.5 border-t border-gray-100 w-full">
+                          {crossout && (
+                            <div className="flex items-center gap-1.5 justify-end">
+                              <span className="text-[9px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                              <span className="text-red-600 line-through text-xs font-bold">PKR {Math.round(crossout).toLocaleString()}</span>
                             </div>
                           )}
-                        </div>
-
-                        {/* CTA — same as hotel card */}
-                        <div className="flex items-center justify-end mt-2 pt-2 border-t border-gray-50">
-                          <button onClick={() => setSelectedTransfer(t)} className="w-full sm:w-auto px-3 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors text-[12px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer" style={{ minHeight: '40px' }}>
-                            <Eye className="w-3 h-3" /> View Details
+                          <span className="text-base sm:text-lg font-black text-slate-900 leading-tight">
+                            PKR {pkrVal.toLocaleString()}
+                          </span>
+                          <div className="text-[10px] text-emerald-600 font-semibold">Taxes & fees included</div>
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); openModal(); }}
+                            className="mt-2 w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Car className="w-3.5 h-3.5" />
+                            <span>Select Transfer</span>
                           </button>
                         </div>
+                      </div>
+
+                      {/* Right: Desktop Pricing & CTA Column (matches HotelSearchResults) */}
+                      <div className="hidden md:flex p-4 sm:p-5 md:w-60 bg-slate-50/70 border-l border-gray-100 flex-col justify-between shrink-0 text-right">
+                        <div className="space-y-1">
+                          <span className="text-[10px] uppercase font-bold text-gray-400 block tracking-wider">Total Transfer</span>
+                          {crossout && (
+                            <div className="flex items-center justify-end gap-1.5 whitespace-nowrap mt-0.5">
+                              <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                              <span className="text-xs text-gray-400 line-through whitespace-nowrap">PKR {Math.round(crossout).toLocaleString()}</span>
+                            </div>
+                          )}
+                          <div className="text-xl font-black text-slate-900 leading-tight whitespace-nowrap">
+                            PKR {pkrVal.toLocaleString()}
+                          </div>
+                          <div className="text-[10px] text-emerald-600 font-semibold">Taxes & fees included</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); openModal(); }}
+                          className="w-full px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs shadow-sm transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        >
+                          <Car className="w-3.5 h-3.5" />Select Transfer
+                        </button>
                       </div>
                     </div>
                   );
@@ -439,176 +567,278 @@ const TransferSearch = () => {
             )}
           </div>
         </div>
-        {selectedTransfer && (
-          <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[120] flex items-end sm:items-center justify-center" onClick={() => setSelectedTransfer(null)}>
-            <div className="relative bg-white w-full sm:max-w-2xl sm:rounded-2xl rounded-t-2xl flex flex-col shadow-2xl" style={{ maxHeight: 'calc(92vh - env(safe-area-inset-bottom, 0px))' }} onClick={(e) => e.stopPropagation()}>
+        </div>
+      </main>
+        {/* ── Transfer Detail Modal (matches HotelDetailModal) ── */}
+        {selectedTransfer && (() => {
+          const baseRaw = parseFloat(selectedTransfer.price?.amount ?? selectedTransfer.price?.totalAmount ?? 0);
+          const rawCur = (selectedTransfer.price?.currency || selectedTransfer.price?.currencyId || 'EUR').toUpperCase();
+          const extrasRaw = Object.entries(selectedExtras).reduce((sum, [type, unit]) => {
+            if (!unit) return sum;
+            const found = (selectedTransfer.extras || []).find(ex => (ex.type || ex.code) === type);
+            return sum + (parseFloat(found?.price?.totalAmount || found?.price?.amount || 0) * unit);
+          }, 0);
+          const totalRaw = baseRaw + extrasRaw;
+          const totalPkr = rawCur === 'PKR' ? Math.round(totalRaw) : Math.round((convert ? convert(totalRaw, rawCur) : null) || totalRaw);
+          const crossout = totalPkr > 0 && dummyDiscountPercentage > 0 ? getCrossoutPrice(totalPkr, { destinationName: searchInfo?.dropoffName || searchInfo?.pickupName }) : null;
 
-              {/* ── Sticky Header ── */}
-              <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100" style={{ flexShrink: 0 }}>
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-[15px] font-bold text-gray-900 truncate">{selectedTransfer.vehicle || 'Transfer'}</h2>
-                  <p className="text-[12px] text-gray-500">{selectedTransfer.category} · {selectedTransfer.transferType}</p>
+          return (
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[150] flex items-end sm:items-center justify-center" onClick={() => setSelectedTransfer(null)}>
+            <div className="relative bg-white w-full sm:max-w-4xl sm:rounded-2xl rounded-t-2xl max-h-[94vh] sm:max-h-[90vh] overflow-hidden flex flex-col shadow-2xl text-left" onClick={(e) => e.stopPropagation()}>
+              {/* Dark Hero Header */}
+              <div className="relative flex-shrink-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
+                <div className="absolute inset-0 flex items-center justify-center opacity-10 pointer-events-none">
+                  <Car className="w-20 h-20 text-white" />
                 </div>
-                <button onClick={() => setSelectedTransfer(null)} className="ml-3 w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center flex-shrink-0 cursor-pointer"><X className="w-4 h-4 text-gray-600" /></button>
+                {selectedTransfer.images?.[0] && (
+                  <img src={selectedTransfer.images[0]} alt={selectedTransfer.vehicle} className="absolute inset-0 w-full h-full object-cover select-none" onError={(e) => { e.target.style.display = 'none'; }} />
+                )}
+                <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/60 to-black/40" />
+                <div className="relative z-10 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] px-2.5 py-0.5 bg-blue-600/90 text-white rounded-full font-bold uppercase">{selectedTransfer.transferType || 'TRANSFER'}</span>
+                    <span className="text-[10px] px-2.5 py-0.5 bg-black/45 text-white rounded-full font-semibold">{selectedTransfer.category || 'Standard'}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {selectedTransfer.images?.length > 0 && (
+                      <button type="button" onClick={() => { setGalleryImages(selectedTransfer.images); setGalleryIndex(0); setGalleryOpen(true); }} className="px-2.5 py-1 rounded-full bg-black/50 hover:bg-black/70 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+                        <Camera className="w-3.5 h-3.5" />Photos ({selectedTransfer.images.length})
+                      </button>
+                    )}
+                    <button onClick={() => setSelectedTransfer(null)} className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/60 flex items-center justify-center text-white cursor-pointer"><X className="w-4 h-4" /></button>
+                  </div>
+                </div>
+                <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-2">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow truncate">{selectedTransfer.vehicle || 'Transfer Vehicle'}</h2>
+                    {searchInfo && (
+                      <div className="flex items-center gap-1 text-xs text-white/90 mt-1">
+                        <MapPin className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+                        <span className="truncate">{searchInfo.pickupName || searchInfo.fromCode} → {searchInfo.dropoffName || searchInfo.toCode}</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-left sm:text-right flex-shrink-0">
+                    <span className="text-[10px] text-white/75 block uppercase tracking-wider font-semibold">Total</span>
+                    {crossout && (
+                      <div className="flex items-center sm:justify-end gap-1.5">
+                        <span className="text-[10px] font-bold bg-lime-500 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                        <span className="text-xs text-white/70 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
+                      </div>
+                    )}
+                    <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">PKR {totalPkr.toLocaleString()}</div>
+                  </div>
+                </div>
               </div>
 
-              {/* ── Scrollable body ── */}
-              <div className="overflow-y-auto px-4 py-3 space-y-3" style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', scrollbarWidth: 'thin' }}>
+              {/* Horizontal Tab Bar */}
+              <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 sm:px-6 flex items-center gap-1 sm:gap-2 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
+                {[
+                  { id: 'vehicle', label: 'Vehicle & Extras' },
+                  { id: 'route', label: 'Route & Pickup' },
+                  { id: 'policies', label: 'Policies & Remarks' }
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setModalTab(tab.id)}
+                    className={`px-2.5 sm:px-4 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${modalTab === tab.id ? 'border-blue-600 text-blue-600 bg-blue-50/30' : 'border-transparent text-gray-500 hover:text-gray-900'}`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
 
-                {/* Route */}
-                {searchInfo && (
-                  <div className="bg-blue-50 rounded-xl p-3">
-                    <div className="flex items-center gap-2 mb-1.5">
-                      <span className="text-[11px] text-blue-600 font-semibold">Transfer Route</span>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${searchInfo.tripType === 'round_trip' ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-600'}`}>
-                        {searchInfo.tripType === 'round_trip' ? 'Round Trip' : 'One Way'}
-                      </span>
-                    </div>
-                    <div className="flex items-start gap-2 text-[13px] text-gray-800 font-medium mb-1">
-                      <span className="flex-1 min-w-0">{searchInfo.pickupName || searchInfo.fromCode}</span>
-                      <ArrowRight className="w-4 h-4 text-gray-400 flex-shrink-0 mt-0.5" />
-                      <span className="flex-1 min-w-0 text-right">{searchInfo.dropoffName || searchInfo.toCode}</span>
-                    </div>
-                    <div className="text-[11px] text-gray-500 space-y-0.5">
-                      <div>Outbound: {fmtDT(searchInfo.outbound)}</div>
-                      {searchInfo.inbound && <div>Return: {fmtDT(searchInfo.inbound)}</div>}
-                      <div>{searchInfo.adults || 1} Adult{(searchInfo.adults || 1) > 1 ? 's' : ''}{searchInfo.children > 0 ? `, ${searchInfo.children} Children` : ''}</div>
-                    </div>
-                  </div>
-                )}
+              {/* Scrollable Tab Body */}
+              <div className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4" style={{ scrollbarWidth: 'thin' }}>
+                {modalTab === 'vehicle' && (
+                  <>
+                    {selectedTransfer.mustCheckPickupTime && (
+                      <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 space-y-1">
+                        <div className="font-bold flex items-center gap-1.5"><Clock className="w-4 h-4 text-amber-600" />Pickup Time Reconfirmation Required</div>
+                        <p>
+                          You must reconfirm your exact pickup time via{' '}
+                          <a href={selectedTransfer.checkPickup?.url || 'https://www.checkpickup.com'} target="_blank" rel="noopener noreferrer" className="underline font-bold">
+                            checkpickup.com
+                          </a>{' '}
+                          {selectedTransfer.checkPickup?.hoursBeforeConsultingMin
+                            ? `between ${selectedTransfer.checkPickup.hoursBeforeConsultingMin}h and ${selectedTransfer.checkPickup.hoursBeforeConsultingMax || 24}h before service.`
+                            : 'prior to departure.'}
+                        </p>
+                      </div>
+                    )}
 
-                {/* Stats — minimalist grid, 2 cols on mobile, 4 on desktop */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {[
-                    { icon: Users, color: '#3b82f6', value: `${selectedTransfer.minPaxCapacity || 1}–${selectedTransfer.maxPaxCapacity || '?'}`, label: 'Passengers' },
-                    { icon: Car, color: '#22c55e', value: selectedTransfer.transferType || '—', label: 'Type' },
-                    { icon: Shield, color: '#a855f7', value: selectedTransfer.cancellationPolicies?.[0]?.amount === 0 ? 'Free' : 'Fee', label: 'Cancellation' },
-                    { icon: Briefcase, color: '#f59e0b', value: selectedTransfer.direction || 'ONE WAY', label: 'Direction' },
-                  ].map((stat) => {
-                    const StatIcon = stat.icon;
-                    return (
-                    <div key={stat.label} className="bg-gray-50 rounded-xl p-2.5 flex flex-col items-center text-center gap-1">
-                      <StatIcon size={16} style={{ color: stat.color, flexShrink: 0 }} />
-                      <div className="text-[11px] font-semibold text-gray-800 leading-tight">{stat.value}</div>
-                      <div className="text-[9px] text-gray-400 leading-tight">{stat.label}</div>
-                    </div>
-                    );
-                  })}
-                </div>
+                    {Array.isArray(selectedTransfer.extras) && selectedTransfer.extras.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">Optional Extras</div>
+                        {selectedTransfer.extras.map((ex, ei) => {
+                          const exType = ex.type || ex.code || `EXTRA_${ei}`;
+                          const unit = selectedExtras[exType] || 0;
+                          const exAmt = parseFloat(ex.price?.totalAmount || ex.price?.amount || 0);
+                          const exPkr = formatPKR(exAmt, ex.price?.currencyId || rawCur) || `PKR ${Math.round(exAmt).toLocaleString()}`;
+                          return (
+                            <div key={exType} className="flex items-center justify-between p-3 rounded-xl border border-gray-200 bg-slate-50/70">
+                              <div className="min-w-0 pr-3">
+                                <div className="text-xs font-bold text-gray-800">{ex.name || exType}</div>
+                                {ex.description && <div className="text-[11px] text-gray-500 line-clamp-1">{ex.description}</div>}
+                                <div className="text-[11px] font-semibold text-blue-600 mt-0.5">{exPkr} / unit</div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button type="button" onClick={() => setSelectedExtras(p => ({ ...p, [exType]: Math.max(0, (p[exType] || 0) - 1) }))} className="w-7 h-7 rounded-lg border border-gray-300 bg-white text-gray-700 font-bold cursor-pointer">-</button>
+                                <span className="text-xs font-bold w-4 text-center">{unit}</span>
+                                <button type="button" onClick={() => setSelectedExtras(p => ({ ...p, [exType]: Math.min(ex.maxUnits || 10, (p[exType] || 0) + 1) }))} className="w-7 h-7 rounded-lg border border-gray-300 bg-white text-gray-700 font-bold cursor-pointer">+</button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
 
-                {/* Service Details */}
-                {selectedTransfer.transferDetails?.length > 0 && (
-                  <div>
-                    <p className="text-[12px] font-semibold text-gray-700 mb-1.5">Service Details</p>
-                    <div className="space-y-1">
-                      {selectedTransfer.transferDetails.map((d, i) => (
-                        <div key={i} className="flex items-start gap-2 text-[12px]">
-                          <CheckCircle className="w-3.5 h-3.5 text-green-500 mt-0.5 flex-shrink-0" />
-                          <span className="text-gray-600">{d.description || d.name}</span>
+                    <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Plane className="w-4 h-4 text-amber-600 shrink-0" />
+                          <p className="text-xs font-bold text-amber-900">Transport Details Required</p>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Remarks */}
-                {selectedTransfer.remarks?.length > 0 && (
-                  <div>
-                    <p className="text-[12px] font-semibold text-gray-700 mb-1.5">Important Notes</p>
-                    <div className="space-y-1">
-                      {selectedTransfer.remarks.map((r, i) => (
-                        <div key={i} className={`flex items-start gap-2 text-[11px] ${r.mandatory ? 'text-red-600' : 'text-gray-500'}`}>
-                          <Info className={`w-3 h-3 mt-0.5 flex-shrink-0 ${r.mandatory ? 'text-red-400' : 'text-gray-400'}`} />
-                          <span>{r.description}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Cancellation Policy */}
-                {selectedTransfer.cancellationPolicies?.length > 0 && (
-                  <div className="flex items-center gap-2 text-[12px]">
-                    <span className={`w-2 h-2 rounded-full flex-shrink-0 ${parseFloat(selectedTransfer.cancellationPolicies[0]?.amount) === 0 ? 'bg-green-500' : 'bg-red-500'}`} />
-                    <span className="text-gray-600 font-medium">
-                      {parseFloat(selectedTransfer.cancellationPolicies[0]?.amount) === 0 ? 'Free cancellation available' : `Cancellation fee applies`}
-                    </span>
-                  </div>
-                )}
-
-                {/* Flight Details */}
-                {isAirportRoute && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-3">
-                    <div className="flex items-center gap-2">
-                      <Plane className="w-4 h-4 text-amber-600 flex-shrink-0" />
-                      <p className="text-[12px] font-semibold text-amber-800">Flight Details Required</p>
-                    </div>
-                    {/* Outbound */}
-                    <div className="border-t border-amber-200 pt-2.5">
-                      <p className="text-[11px] font-medium text-gray-600 mb-2">{searchInfo?.pickupName || searchInfo?.fromCode} → {searchInfo?.dropoffName || searchInfo?.toCode}</p>
-                      <div className="grid grid-cols-2 gap-2">
+                        <select value={transportType} onChange={(e) => setTransportType(e.target.value)} className="text-xs font-bold px-2.5 py-1 rounded-lg border border-amber-300 bg-white text-gray-800">
+                          <option value="FLIGHT">Flight (IATA)</option>
+                          <option value="TRAIN">Train (Station)</option>
+                          <option value="CRUISE">Cruise (Port)</option>
+                        </select>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <div>
-                          <label className="block text-[10px] font-medium text-gray-600 mb-1">Flight Code *</label>
-                          <input type="text" value={flightCode} onChange={(e) => setFlightCode(e.target.value.toUpperCase().slice(0, 7))} placeholder="e.g. EK203" maxLength={7} className="w-full px-2.5 py-2 text-[12px] border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
+                          <label className="block text-[10px] font-semibold text-gray-600 mb-1">{transportType} Number *</label>
+                          <input type="text" value={flightCode} onChange={(e) => setFlightCode(e.target.value.toUpperCase().slice(0, 7))} placeholder="e.g. EK203" maxLength={7} className="w-full px-2.5 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
                         </div>
                         <div>
-                          <label className="block text-[10px] font-medium text-gray-600 mb-1">{isDeparture ? 'Departure' : 'Arrival'} Time *</label>
-                          <input type="time" value={flightTime} onChange={(e) => setFlightTime(e.target.value)} className="w-full px-2.5 py-2 text-[12px] border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
+                          <label className="block text-[10px] font-semibold text-gray-600 mb-1">{isDeparture ? 'Departure' : 'Arrival'} Time *</label>
+                          <input type="time" value={flightTime} onChange={(e) => setFlightTime(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-gray-600 mb-1">Company (Optional)</label>
+                          <input type="text" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="e.g. Emirates / MSC" className="w-full px-2.5 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
                         </div>
                       </div>
-                    </div>
-                    {searchInfo?.tripType === 'round_trip' && (
-                      <div className="border-t border-amber-200 pt-2.5">
-                        <p className="text-[11px] font-medium text-gray-600 mb-2">{searchInfo?.dropoffName || searchInfo?.toCode} → {searchInfo?.pickupName || searchInfo?.fromCode}</p>
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-[10px] font-medium text-gray-600 mb-1">Flight Code *</label>
-                            <input type="text" value={returnFlightCode} onChange={(e) => setReturnFlightCode(e.target.value.toUpperCase().slice(0, 7))} placeholder="e.g. EK204" maxLength={7} className="w-full px-2.5 py-2 text-[12px] border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-medium text-gray-600 mb-1">Departure Time *</label>
-                            <input type="time" value={returnFlightTime} onChange={(e) => setReturnFlightTime(e.target.value)} className="w-full px-2.5 py-2 text-[12px] border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
+                      {searchInfo?.tripType === 'round_trip' && (
+                        <div className="border-t border-amber-200 pt-2.5">
+                          <p className="text-[11px] font-semibold text-gray-700 mb-2">Return Leg: {searchInfo?.dropoffName || searchInfo?.toCode} → {searchInfo?.pickupName || searchInfo?.fromCode}</p>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] font-semibold text-gray-600 mb-1">Return {transportType} Number *</label>
+                              <input type="text" value={returnFlightCode} onChange={(e) => setReturnFlightCode(e.target.value.toUpperCase().slice(0, 7))} placeholder="e.g. EK204" maxLength={7} className="w-full px-2.5 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] font-semibold text-gray-600 mb-1">Return Time *</label>
+                              <input type="time" value={returnFlightTime} onChange={(e) => setReturnFlightTime(e.target.value)} className="w-full px-2.5 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
+                            </div>
                           </div>
                         </div>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-600 uppercase tracking-wider mb-1">Client Remarks (Optional)</label>
+                      <input type="text" value={clientRemark} onChange={(e) => setClientRemark(e.target.value)} placeholder="Special instructions for the driver..." className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500" />
+                    </div>
+                  </>
+                )}
+
+                {modalTab === 'route' && (
+                  <div className="space-y-3 text-xs">
+                    {selectedTransfer.pickupInformation && (
+                      <div className="bg-slate-50 p-3.5 rounded-xl space-y-1.5">
+                        <div className="font-bold text-gray-800">Pickup Information</div>
+                        <p className="text-gray-600">{selectedTransfer.pickupInformation?.pickup?.description || `${selectedTransfer.pickupInformation?.from?.description || ''} → ${selectedTransfer.pickupInformation?.to?.description || ''}`}</p>
+                        {selectedTransfer.pickupInformation?.pickup?.time && (
+                          <p className="text-blue-700 font-semibold">Pickup Time: {selectedTransfer.pickupInformation.pickup.time}</p>
+                        )}
+                      </div>
+                    )}
+                    {selectedTransfer.transferDetails?.length > 0 && (
+                      <div className="bg-slate-50 p-3.5 rounded-xl space-y-1.5">
+                        <div className="font-bold text-gray-800">Service Details</div>
+                        {selectedTransfer.transferDetails.map((d, i) => (
+                          <div key={i} className="flex items-start gap-2 text-gray-600">
+                            <CheckCircle className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                            <span>{d.description || d.name}</span>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>
                 )}
+
+                {modalTab === 'policies' && (
+                  <div className="space-y-3 text-xs">
+                    {selectedTransfer.cancellationPolicies?.length > 0 && (
+                      <div className="bg-slate-50 p-3.5 rounded-xl space-y-1">
+                        <div className="font-bold text-gray-800">Cancellation Policy</div>
+                        {selectedTransfer.cancellationPolicies.map((cp, ci) => (
+                          <p key={ci} className="text-gray-600">
+                            {parseFloat(cp.amount) === 0 ? 'Free cancellation available' : `Fee: ${cp.currencyId || rawCur} ${cp.amount}`}{cp.from ? ` (from ${cp.from})` : ''}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                    {selectedTransfer.remarks?.length > 0 && (
+                      <div className="bg-slate-50 p-3.5 rounded-xl space-y-1.5">
+                        <div className="font-bold text-gray-800">Transfer Remarks</div>
+                        {selectedTransfer.remarks.map((r, i) => (
+                          <p key={i} className={r.mandatory ? 'text-red-600 font-medium' : 'text-gray-600'}>• {r.description}</p>
+                        ))}
+                      </div>
+                    )}
+                    <div className="bg-slate-50 p-3.5 rounded-xl text-blue-700 font-semibold">
+                      Bookable and payable by Hotelbeds
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* ── Sticky Footer: Price + Add to Cart ── */}
-              <div style={{ flexShrink: 0, paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 60px)' }} className="border-t border-gray-100 px-4 py-3 bg-white sm:pb-3 flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-[10px] text-gray-400 uppercase tracking-wide">Total</div>
-                  <div className="text-[17px] font-bold text-blue-600 leading-tight">{formatPKR(parseFloat(selectedTransfer.price?.amount ?? selectedTransfer.price?.totalAmount ?? 0), selectedTransfer.price?.currency || selectedTransfer.price?.currencyId || 'EUR') || '...'}</div>
+              {/* Sticky Bottom Dock */}
+              <div className="flex-shrink-0 p-3 px-4 sm:p-4 sm:px-6 bg-white border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
+                <div className="flex items-center justify-between sm:block w-full sm:w-auto text-left">
+                  <span className="text-[11px] sm:text-xs text-gray-500 block truncate max-w-[180px] sm:max-w-[260px]">
+                    {selectedTransfer.vehicle} · {selectedTransfer.category || 'Standard'}
+                  </span>
+                  <div className="flex items-baseline gap-1.5 sm:gap-2 shrink-0">
+                    {crossout && (
+                      <>
+                        <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                        <span className="text-xs text-gray-400 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
+                      </>
+                    )}
+                    <span className="text-lg sm:text-2xl font-black text-blue-600">PKR {totalPkr.toLocaleString()}</span>
+                  </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => handleAddToCart(selectedTransfer)}
                   disabled={!flightCode.trim() || !flightTime || (searchInfo?.tripType === 'round_trip' && (!returnFlightCode.trim() || !returnFlightTime))}
-                  style={{ minHeight: 'unset' }}
-                  className="no-min-h flex-1 max-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 text-white rounded-xl hover:bg-blue-700 font-semibold text-[13px] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full sm:w-auto px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs shadow-md transition-all inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <ShoppingCart className="w-4 h-4" /> Add to Cart
                 </button>
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* Gallery */}
         {galleryOpen && galleryImages.length > 0 && (
-          <div className="fixed inset-0 bg-black/90 z-[200] flex items-center justify-center" onClick={() => setGalleryOpen(false)}>
-            <button onClick={() => setGalleryOpen(false)} className="absolute top-4 right-4 text-white/70 hover:text-white z-10 cursor-pointer"><X className="w-8 h-8" /></button>
-            <button onClick={(e) => { e.stopPropagation(); setGalleryIndex(i => (i - 1 + galleryImages.length) % galleryImages.length); }} className="absolute left-4 text-white/70 hover:text-white z-10 cursor-pointer"><ChevronLeft className="w-10 h-10" /></button>
-            <img src={galleryImages[galleryIndex]} alt="" className="max-h-[85vh] max-w-[90vw] object-contain rounded-lg" onClick={(e) => e.stopPropagation()} />
-            <button onClick={(e) => { e.stopPropagation(); setGalleryIndex(i => (i + 1) % galleryImages.length); }} className="absolute right-4 text-white/70 hover:text-white z-10 cursor-pointer"><ChevronRight className="w-10 h-10" /></button>
-            <div className="absolute bottom-4 text-white/60 text-sm">{galleryIndex + 1} / {galleryImages.length}</div>
+          <div className="fixed inset-0 bg-black/95 z-[200] flex items-center justify-center" onClick={() => setGalleryOpen(false)}>
+            <button onClick={() => setGalleryOpen(false)} className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white z-10 cursor-pointer"><X className="w-6 h-6" /></button>
+            <button onClick={(e) => { e.stopPropagation(); setGalleryIndex(i => (i - 1 + galleryImages.length) % galleryImages.length); }} className="absolute left-2 sm:left-4 p-2 rounded-full bg-black/50 hover:bg-black/70 text-white z-10 cursor-pointer"><ChevronLeft className="w-6 h-6 sm:w-8 sm:h-8" /></button>
+            <img src={galleryImages[galleryIndex]} alt="" className="max-h-[82vh] max-w-[92vw] object-contain rounded-lg" onClick={(e) => e.stopPropagation()} />
+            <button onClick={(e) => { e.stopPropagation(); setGalleryIndex(i => (i + 1) % galleryImages.length); }} className="absolute right-2 sm:right-4 p-2 rounded-full bg-black/50 hover:bg-black/70 text-white z-10 cursor-pointer"><ChevronRight className="w-6 h-6 sm:w-8 sm:h-8" /></button>
+            <div className="absolute bottom-4 text-white/70 text-sm">{galleryIndex + 1} / {galleryImages.length}</div>
           </div>
         )}
 
-      </div>
-
       <Footer />
+    </div>
     </>
   );
 };

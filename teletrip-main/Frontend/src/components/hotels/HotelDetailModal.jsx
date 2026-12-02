@@ -472,7 +472,11 @@ export const HotelDetailModal = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* ── HEADER WITH HOTEL PICTURE BACKGROUND ── */}
-        <div className="relative flex-shrink-0 bg-slate-900 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
+        <div className="relative flex-shrink-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
+          {/* Subtle frame pattern when image is missing */}
+          <div className="absolute inset-0 flex items-center justify-center opacity-10 pointer-events-none">
+            <ImageIcon className="w-20 h-20 text-white" />
+          </div>
           {/* Background Image */}
           {headerBg && (
             <img

@@ -37,7 +37,14 @@ const WhatsAppWidget = () => {
   if (!cleanPhone && !settings.chatUrl) return null;
 
   const isLeft = settings.position === 'bottom-left';
-  const posClass = isLeft ? 'left-5 bottom-5' : 'right-5 bottom-5';
+  const hasMobileFilterFab = ['/hotels', '/hotel-search-results', '/activities', '/activity-search-results', '/transfers'].some((p) =>
+    location.pathname.startsWith(p)
+  );
+  const posClass = isLeft
+    ? 'left-4 bottom-[calc(76px+env(safe-area-inset-bottom,12px))] md:left-5 md:bottom-5'
+    : hasMobileFilterFab
+      ? 'right-4 bottom-[calc(128px+env(safe-area-inset-bottom,12px))] lg:right-5 lg:bottom-5'
+      : 'right-4 bottom-[calc(76px+env(safe-area-inset-bottom,12px))] md:right-5 md:bottom-5';
 
   const handleOpenWhatsApp = () => {
     const text = encodeURIComponent(customMsg || settings.defaultMessage || 'Hello!');
@@ -50,9 +57,9 @@ const WhatsAppWidget = () => {
   };
 
   return (
-    <div className={`fixed ${posClass} z-50 flex flex-col ${isLeft ? 'items-start' : 'items-end'} gap-2`}>
+    <div className={`fixed ${posClass} z-[125] flex flex-col ${isLeft ? 'items-start' : 'items-end'} gap-2`}>
       {isOpen && (
-        <div className="w-80 bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-200">
+        <div className="w-[calc(100vw-2rem)] sm:w-80 max-w-xs bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-200">
           <div className="bg-[#075E54] text-white px-4 py-3 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-full bg-[#25D366] flex items-center justify-center">
@@ -95,7 +102,7 @@ const WhatsAppWidget = () => {
 
       <button
         onClick={() => setIsOpen((prev) => !prev)}
-        className="group flex items-center gap-2.5 bg-[#25D366] hover:bg-[#1ebe5d] text-white px-4 py-3 rounded-full shadow-lg hover:shadow-xl transition-all duration-200"
+        className="group flex items-center gap-2.5 bg-[#25D366] hover:bg-[#1ebe5d] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-lg hover:shadow-xl transition-all duration-200 cursor-pointer"
         aria-label="Chat on WhatsApp"
       >
         <MessageCircle className="w-6 h-6" />

@@ -192,7 +192,7 @@ router.post('/search', async (req, res) => {
         name: activity.name,
         description: contentDescription,
         summary,
-        images: images.length > 0 ? images : ['https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'],
+        images: images,
         pricing,
         country: activity.country?.name || country,
         destination: activity.destination?.name || destination,
@@ -308,7 +308,7 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
         .flatMap(img => img.urls?.map(u => u.resource) || [])
         .filter(Boolean);
     }
-    if (images.length === 0) images = ['https://images.pexels.com/photos/1659438/pexels-photo-1659438.jpeg'];
+    // Return only real Hotelbeds images without hardcoded stock fallback
 
     const structured = {
       code: activity.code,

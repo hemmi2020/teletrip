@@ -151,3 +151,16 @@ exports.listUserBookings = async (req, res) => {
     res.status(500).json({ success: false, message: 'Failed to get bookings', error: error.message });
   }
 };
+
+exports.listHbxBookings = async (req, res) => {
+  try {
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+    if (!isAdmin) return res.status(403).json({ success: false, error: 'Admin access required' });
+    const { fromDate, toDate, language = 'en' } = req.query;
+    if (!fromDate || !toDate) return res.status(400).json({ success: false, error: 'fromDate and toDate required' });
+    const result = await transfersService.getBookingList({ fromDate, toDate, language });
+    res.json({ success: true, data: result });
+  } catch (error) {
+    res.status(error.status || 500).json({ success: false, error: error.message });
+  }
+};
