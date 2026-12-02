@@ -148,6 +148,9 @@ async function getCurrencySettings() {
     exchangeRate: effective[settings?.primaryCurrency || 'AED'] || 75.39,
     commissionPercentage: settings?.commissionPercentage ?? 0,
     dummyDiscountPercentage: settings?.dummyDiscountPercentage ?? 0,
+    dummyDiscountScope: settings?.dummyDiscountScope || 'all',
+    dummyDiscountCities: settings?.dummyDiscountCities || [],
+    dummyDiscountHotels: settings?.dummyDiscountHotels || [],
     serviceChargePercentage: settings?.serviceChargePercentage ?? settings?.transactionFeePercentage ?? 1,
     transactionFeePercentage: settings?.serviceChargePercentage ?? settings?.transactionFeePercentage ?? 1,
     markupPerEuro: settings?.markupPerEuro || 0,
@@ -283,6 +286,15 @@ async function updateSettings(updates, adminId) {
   }
   if (updates.dummyDiscountPercentage !== undefined) {
     settings.dummyDiscountPercentage = Math.max(0, Math.min(90, parseFloat(updates.dummyDiscountPercentage) || 0));
+  }
+  if (updates.dummyDiscountScope && ['all', 'city', 'hotel'].includes(updates.dummyDiscountScope)) {
+    settings.dummyDiscountScope = updates.dummyDiscountScope;
+  }
+  if (Array.isArray(updates.dummyDiscountCities)) {
+    settings.dummyDiscountCities = updates.dummyDiscountCities.map((c) => String(c).trim()).filter(Boolean);
+  }
+  if (Array.isArray(updates.dummyDiscountHotels)) {
+    settings.dummyDiscountHotels = updates.dummyDiscountHotels.map((h) => String(h).trim()).filter(Boolean);
   }
   if (updates.serviceChargePercentage !== undefined) {
     settings.serviceChargePercentage = Math.max(0, Math.min(20, parseFloat(updates.serviceChargePercentage) || 0));

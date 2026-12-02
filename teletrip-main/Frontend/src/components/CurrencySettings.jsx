@@ -22,6 +22,9 @@ const CurrencySettings = ({ showToast }) => {
   const [autoFetchRates, setAutoFetchRates] = useState(true);
   const [commissionPercentage, setCommissionPercentage] = useState(0);
   const [dummyDiscountPercentage, setDummyDiscountPercentage] = useState(0);
+  const [dummyDiscountScope, setDummyDiscountScope] = useState('all');
+  const [dummyDiscountCities, setDummyDiscountCities] = useState('');
+  const [dummyDiscountHotels, setDummyDiscountHotels] = useState('');
   const [serviceChargePercentage, setServiceChargePercentage] = useState(1);
   const [primaryCurrency, setPrimaryCurrency] = useState('AED');
 
@@ -52,6 +55,9 @@ const CurrencySettings = ({ showToast }) => {
         if (d.rates) setRates(d.rates);
         setCommissionPercentage(d.commissionPercentage ?? 0);
         setDummyDiscountPercentage(d.dummyDiscountPercentage ?? 0);
+        setDummyDiscountScope(d.dummyDiscountScope || 'all');
+        setDummyDiscountCities(Array.isArray(d.dummyDiscountCities) ? d.dummyDiscountCities.join(', ') : '');
+        setDummyDiscountHotels(Array.isArray(d.dummyDiscountHotels) ? d.dummyDiscountHotels.join(', ') : '');
         setServiceChargePercentage(d.serviceChargePercentage ?? d.transactionFeePercentage ?? 1);
         setPrimaryCurrency(d.primaryCurrency || 'AED');
         setAutoFetchRates(d.autoFetchRates !== false);
@@ -90,6 +96,9 @@ const CurrencySettings = ({ showToast }) => {
       const payload = {
         commissionPercentage: parseFloat(commissionPercentage) || 0,
         dummyDiscountPercentage: parseFloat(dummyDiscountPercentage) || 0,
+        dummyDiscountScope,
+        dummyDiscountCities: dummyDiscountCities.split(',').map((s) => s.trim()).filter(Boolean),
+        dummyDiscountHotels: dummyDiscountHotels.split(',').map((s) => s.trim()).filter(Boolean),
         serviceChargePercentage: parseFloat(serviceChargePercentage) || 1,
         primaryCurrency,
         autoFetchRates,
@@ -331,6 +340,64 @@ const CurrencySettings = ({ showToast }) => {
                 0% = disabled (direct price).
               </span>
             </div>
+
+            {dummyDiscountPercentage > 0 && (
+              <div className="pt-2 space-y-2">
+                <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                  Apply Discount Scope
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: 'all', label: 'All Hotels (Sitewide)' },
+                    { id: 'city', label: 'City-wise' },
+                    { id: 'hotel', label: 'Hotel-wise' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setDummyDiscountScope(opt.id)}
+                      className={`px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer ${
+                        dummyDiscountScope === opt.id
+                          ? 'bg-amber-600 text-white border-amber-600'
+                          : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {dummyDiscountScope === 'city' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                      Target Cities / Destination Codes (comma-separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={dummyDiscountCities}
+                      onChange={(e) => setDummyDiscountCities(e.target.value)}
+                      placeholder="e.g. Dubai, DXB, Makkah, Istanbul"
+                      className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
+
+                {dummyDiscountScope === 'hotel' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                      Target Hotel Names or Codes (comma-separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={dummyDiscountHotels}
+                      onChange={(e) => setDummyDiscountHotels(e.target.value)}
+                      placeholder="e.g. Towers Rotana, Atlantis The Palm, 12345"
+                      className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="border-t border-gray-100" />

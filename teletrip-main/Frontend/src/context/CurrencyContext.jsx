@@ -13,6 +13,9 @@ export const CurrencyProvider = ({ children }) => {
   });
   const [commissionPercentage, setCommissionPercentage] = useState(0);
   const [dummyDiscountPercentage, setDummyDiscountPercentage] = useState(0);
+  const [dummyDiscountScope, setDummyDiscountScope] = useState('all');
+  const [dummyDiscountCities, setDummyDiscountCities] = useState([]);
+  const [dummyDiscountHotels, setDummyDiscountHotels] = useState([]);
   const [serviceChargePercentage, setServiceChargePercentage] = useState(1);
   const [primaryCurrency, setPrimaryCurrency] = useState('AED');
   const [rate, setRate] = useState(75.39);
@@ -36,6 +39,9 @@ export const CurrencyProvider = ({ children }) => {
           const prim = d.primaryCurrency || 'AED';
           setCommissionPercentage(comm);
           setDummyDiscountPercentage(dummyDisc);
+          setDummyDiscountScope(d.dummyDiscountScope || 'all');
+          setDummyDiscountCities(Array.isArray(d.dummyDiscountCities) ? d.dummyDiscountCities : []);
+          setDummyDiscountHotels(Array.isArray(d.dummyDiscountHotels) ? d.dummyDiscountHotels : []);
           setServiceChargePercentage(service);
           setPrimaryCurrency(prim);
           setRate(d.rates?.[prim] || d.exchangeRate || 75.39);
@@ -89,11 +95,25 @@ export const CurrencyProvider = ({ children }) => {
     return `PKR ${Math.round(pkr).toLocaleString('en-PK')}`;
   };
 
-  // Calculate higher crossed-out price when dummyDiscountPercentage > 0
-  const getCrossoutPrice = (actualPrice) => {
+  // Calculate higher crossed-out price when dummyDiscountPercentage > 0 (respecting scope)
+  const getCrossoutPrice = (actualPrice, hotel = null) => {
     const num = parseFloat(actualPrice);
     if (isNaN(num) || num <= 0 || !dummyDiscountPercentage || dummyDiscountPercentage <= 0 || dummyDiscountPercentage >= 100) {
       return null;
+    }
+    if (hotel && dummyDiscountScope === 'city') {
+      const targets = (dummyDiscountCities || []).map((c) => c.toLowerCase().trim()).filter(Boolean);
+      if (targets.length === 0) return null;
+      const hay = [hotel.destinationName, hotel.city, hotel.zone, hotel.zoneName, hotel.destinationCode]
+        .filter(Boolean).map((v) => String(v).toLowerCase().trim());
+      if (!hay.some((v) => targets.some((t) => v === t || v.includes(t)))) return null;
+    }
+    if (hotel && dummyDiscountScope === 'hotel') {
+      const targets = (dummyDiscountHotels || []).map((h) => h.toLowerCase().trim()).filter(Boolean);
+      if (targets.length === 0) return null;
+      const hay = [hotel.code, hotel.id, hotel.name]
+        .filter(Boolean).map((v) => String(v).toLowerCase().trim());
+      if (!hay.some((v) => targets.some((t) => v === t || v.includes(t)))) return null;
     }
     return Math.round((num / (1 - dummyDiscountPercentage / 100)) * 100) / 100;
   };
@@ -104,6 +124,9 @@ export const CurrencyProvider = ({ children }) => {
       rate,
       commissionPercentage,
       dummyDiscountPercentage,
+      dummyDiscountScope,
+      dummyDiscountCities,
+      dummyDiscountHotels,
       serviceChargePercentage,
       primaryCurrency,
       markup,

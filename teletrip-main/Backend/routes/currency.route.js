@@ -66,6 +66,9 @@ router.put('/settings', ...requireAdmin, async (req, res) => {
     const {
       commissionPercentage,
       dummyDiscountPercentage,
+      dummyDiscountScope,
+      dummyDiscountCities,
+      dummyDiscountHotels,
       serviceChargePercentage,
       primaryCurrency,
       manualRates,
@@ -76,6 +79,9 @@ router.put('/settings', ...requireAdmin, async (req, res) => {
     const updated = await currencyService.updateSettings({
       commissionPercentage,
       dummyDiscountPercentage,
+      dummyDiscountScope,
+      dummyDiscountCities,
+      dummyDiscountHotels,
       serviceChargePercentage,
       primaryCurrency,
       manualRates,

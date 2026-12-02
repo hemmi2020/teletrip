@@ -15,6 +15,19 @@ const currencySettingsSchema = new mongoose.Schema({
     min: 0,
     max: 90
   },
+  dummyDiscountScope: {
+    type: String,
+    enum: ['all', 'city', 'hotel'],
+    default: 'all'
+  },
+  dummyDiscountCities: {
+    type: [String],
+    default: []
+  },
+  dummyDiscountHotels: {
+    type: [String],
+    default: []
+  },
   // Service charge / transaction fee % applied to payment (e.g. 1%)
   serviceChargePercentage: {
     type: Number,

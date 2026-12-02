@@ -2467,10 +2467,10 @@ const HotelSearchResults = () => {
                             <span className="text-[9px] uppercase font-bold text-gray-400 block tracking-wider">
                               Total Stay
                             </span>
-                            {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice) && (
+                            {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice, hotel) && (
                               <div className="flex items-center gap-1.5 mt-0.5">
                                 <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                                <span className="text-[11px] text-gray-400 line-through">PKR {Math.round(getCrossoutPrice(totalPrice)).toLocaleString()}</span>
+                                <span className="text-[11px] text-gray-400 line-through">PKR {Math.round(getCrossoutPrice(totalPrice, hotel)).toLocaleString()}</span>
                               </div>
                             )}
                             <div className="text-sm sm:text-xl font-black text-slate-900 leading-tight">
@@ -2749,19 +2749,28 @@ const HotelSearchResults = () => {
                           <span className="text-[10px] uppercase font-bold text-gray-400 block tracking-wider">
                             Total Stay
                           </span>
-                          <div className="flex items-baseline justify-end gap-2">
+                          <div
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRoomSelections({});
+                              setActiveRoomTab(0);
+                              setSelectedHotel(hotel);
+                            }}
+                            className="cursor-pointer group/price flex flex-col items-end gap-0.5"
+                            title="Click to view pricing details"
+                          >
                             {genuineOriginalPrice && genuineOriginalPrice > totalPrice && (
-                              <span className="text-red-600 line-through text-xs font-semibold">
+                              <span className="text-red-600 line-through text-xs font-semibold whitespace-nowrap">
                                 PKR {genuineOriginalPrice.toLocaleString()}
                               </span>
                             )}
-                            {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice) && (
-                              <div className="flex items-center justify-end gap-1.5 w-full mb-0.5">
+                            {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice, hotel) && (
+                              <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                                 <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                                <span className="text-xs text-gray-400 line-through">PKR {Math.round(getCrossoutPrice(totalPrice)).toLocaleString()}</span>
+                                <span className="text-xs text-gray-400 line-through whitespace-nowrap">PKR {Math.round(getCrossoutPrice(totalPrice, hotel)).toLocaleString()}</span>
                               </div>
                             )}
-                            <span className="text-xl sm:text-2xl font-black text-slate-900 leading-tight">
+                            <span className="text-xl sm:text-2xl font-black text-slate-900 leading-tight whitespace-nowrap group-hover/price:text-blue-600 transition-colors">
                               PKR {totalPrice.toLocaleString()}
                             </span>
                           </div>
