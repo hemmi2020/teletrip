@@ -131,9 +131,11 @@ const Checkout = () => {
         method: 'POST',
         credentials: 'include',
         headers,
-        body: JSON.stringify({ code: promoCode.trim(), bookingAmount: initialTotal })
+        body: JSON.stringify({ code: promoCode.trim(), bookingAmount: totalAmount || initialTotal })
       });
-      const json = await res.json();
+      const text = await res.text();
+      let json = {};
+      try { json = JSON.parse(text); } catch { /* non-json */ }
       if (res.ok && json.success && json.data) {
         const discount = Math.round(parseFloat(json.data.discountAmount) || 0);
         setAppliedPromo({
@@ -142,12 +144,12 @@ const Checkout = () => {
           discountType: json.data.discountType,
           discountValue: json.data.discountValue
         });
-        setTotalAmount(Math.max(0, Math.round(initialTotal - discount)));
+        setTotalAmount(Math.max(0, Math.round((totalAmount || initialTotal) - discount)));
       } else {
-        setPromoError(json.message || json.error || 'Invalid or expired promo code');
+        setPromoError(json.message || json.error || `Unable to validate promo code (${res.status})`);
       }
-    } catch {
-      setPromoError('Unable to validate promo code right now');
+    } catch (err) {
+      setPromoError(err?.message || 'Unable to validate promo code right now');
     } finally {
       setPromoLoading(false);
     }
