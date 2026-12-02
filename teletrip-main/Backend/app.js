@@ -31,6 +31,7 @@ const emailRoutes = require('./routes/email.route');
 const siteAccessRoutes = require('./routes/siteAccess.route');
 const designLabRoutes = require('./routes/designLab.route');
 const { siteAccessGuard } = require('./middlewares/siteAccess.middleware');
+const { corsOriginValidator } = require('./config/cors.config');
 require('./models/blacklistToken.model');
 require('./models/notification.model');
 require('./models/review.model');
@@ -47,17 +48,7 @@ app.use(helmet());
 
 // CORS - Must be early in middleware chain
 app.use(cors({
-    origin: [
-        process.env.FRONTEND_URL,
-        'http://localhost:3000',
-        'http://localhost:5173',
-        'https://telitrip.onrender.com',
-        'https://www.telitrip.com',
-        'https://telitrip.com',
-        'https://telitrip-frontend.onrender.com',
-        'www.telitrip.com',
-        'telitrip.com'
-    ],
+    origin: corsOriginValidator,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
     allowedHeaders: [
@@ -103,8 +94,17 @@ const geocodeLimiter = rateLimit({
     message: 'Too many geocoding requests, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
-    // Skip rate limiting for health checks
-    skip: (req) => req.path === '/health' || req.path === '/'
+    // Check originalUrl because Express strips mount prefixes from req.path
+    skip: (req) => req.originalUrl === '/health' || req.originalUrl === '/'
+});
+
+// Rate limiting for location & city search endpoints (autocomplete + HBX/GeoNames)
+const locationSearchLimiter = rateLimit({
+    windowMs: 1 * 60 * 1000, // 1 minute
+    max: 30,
+    message: 'Too many location search requests, please try again later.',
+    standardHeaders: true,
+    legacyHeaders: false,
 });
 
 // Apply general rate limiter to all API routes
@@ -137,19 +137,35 @@ app.get('/health', (req, res) => {
 // Site Access Gate - Verification endpoint
 app.use('/api/site-access', siteAccessRoutes);
 
+// Public WhatsApp widget settings (no auth required)
+const SystemSettings = require('./models/systemsetting.model');
+app.get('/api/settings/whatsapp', async (req, res) => {
+  try {
+    const doc = await SystemSettings.findOne({ key: 'whatsapp_settings' }).lean();
+    res.json({
+      success: true,
+      data: doc?.value || { enabled: false, phoneNumber: '', defaultMessage: '', businessName: 'Telitrip Support', greetingText: 'Chat with us on WhatsApp', position: 'bottom-right' }
+    });
+  } catch (err) {
+    res.json({ success: true, data: { enabled: false } });
+  }
+});
+
 // Site Access Guard - restricts live routes when SITE_ACCESS_ENABLED=true
 app.use(siteAccessGuard);
 
 // Routes 
-app.use('/users', userRoutes);
+app.use('/users', generalLimiter, userRoutes);
+app.use('/api/geocode', geocodeLimiter);
+app.use('/api/locations/address', geocodeLimiter);
 app.use('/api', hotelRoutes);
 app.use('/api/activities', activityRoutes);
 app.use('/api/activity-content', activityContentRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/bookings', bookingRoutes);
 app.use('/api/transfers', transfersRoutes);
-app.use('/api/locations', locationsRoutes);
-app.use('/api/cities', citiesRoutes);
+app.use('/api/locations', locationSearchLimiter, locationsRoutes);
+app.use('/api/cities', locationSearchLimiter, citiesRoutes);
 app.use('/api/user', userDashboardRoutes);
 app.use('/api/admin', adminDashboardRoutes);
 app.use('/api/v1/admin', adminDashboardRoutes);

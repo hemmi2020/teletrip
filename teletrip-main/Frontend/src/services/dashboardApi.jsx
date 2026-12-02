@@ -2,15 +2,16 @@
 // Centralized API service for dashboard operations
 
 import axios from 'axios';
+import { getApiBaseUrl, attachSiteAccessInterceptor } from '../utils/apiConfig';
 
 // API Configuration
-const API_BASE_URL = import.meta.env.VITE_BASE_URL || 'http://localhost:3000';
+const API_BASE_URL = getApiBaseUrl();
 
 // Create axios instance with default config
-const apiClient = axios.create({ 
+const apiClient = attachSiteAccessInterceptor(axios.create({ 
   baseURL: API_BASE_URL,
   timeout: 10000,
-});
+}));
 
 // Request interceptor to add auth token
 apiClient.interceptors.request.use(
@@ -829,4 +830,5 @@ export const storage = {
   }
 };
 
+export { apiClient };
 export default DashboardAPIService;

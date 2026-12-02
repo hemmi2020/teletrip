@@ -2,6 +2,7 @@ import React, { useState, useContext } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { UserDataContext } from './components/CartSystem';
 import axios from 'axios';
+import { getApiBaseUrl } from './utils/apiConfig';
 
 const Signup = () => {
   const [email, setEmail] = useState("");
@@ -12,7 +13,7 @@ const Signup = () => {
   const [error, setError] = useState('');
 
   const navigate = useNavigate();
-  const { user, setUser } = useContext(UserDataContext);
+  const { setUser } = useContext(UserDataContext);
 
   const submitHandler = async (e) => {
     e.preventDefault();
@@ -26,11 +27,11 @@ const Signup = () => {
         lastname: lastName
       },
     };
-    console.log('Register URL:', `${import.meta.env.VITE_BASE_URL}/users/register`);
+    console.log('Register URL:', `${getApiBaseUrl()}/users/register`);
     console.log('Register payload:', newUser);
 
     try {
-      const response = await axios.post(`${import.meta.env.VITE_BASE_URL}/users/register`, newUser);
+      const response = await axios.post(`${getApiBaseUrl()}/users/register`, newUser);
       console.log("Registration response:", response.data);
 
       if (response.status === 200 || response.status === 201) {

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { MessageSquare, Send, User, Clock, Mail, Phone } from 'lucide-react';
+import { getApiUrl } from '../utils/apiConfig';
 
 const GuestCommunicationHistory = ({ bookingId }) => {
   const [messages, setMessages] = useState([]);
@@ -12,7 +13,7 @@ const GuestCommunicationHistory = ({ bookingId }) => {
 
   const fetchMessages = async () => {
     try {
-      const response = await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/messages`);
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/messages`);
       const data = await response.json();
       setMessages(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -34,7 +35,7 @@ const GuestCommunicationHistory = ({ bookingId }) => {
     };
 
     try {
-      await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/messages`, {
+      await fetch(`${getApiUrl()}/bookings/${bookingId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(message)

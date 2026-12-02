@@ -3,9 +3,10 @@ import { UserDataContext } from './context/UserContext'
 import { useNavigate } from 'react-router-dom'
 import { useContext, useEffect, useState } from 'react'
 import axios from 'axios'
+import { getApiBaseUrl } from './utils/apiConfig'
 
 const UserProtectedWrapper = ({children}) => {
-    const { user, setUser } = useContext(UserDataContext);
+    const { setUser } = useContext(UserDataContext);
     const token = localStorage.getItem('token');
     const navigate = useNavigate();
     const [isLoading, setIsLoading] = useState(true);
@@ -15,7 +16,7 @@ const UserProtectedWrapper = ({children}) => {
             navigate('/login');
             return;
         }
-        axios.get(`${import.meta.env.VITE_BASE_URL}/users/profile`, {
+        axios.get(`${getApiBaseUrl()}/users/profile`, {
             headers: {
                 Authorization: `Bearer ${token}`
             },

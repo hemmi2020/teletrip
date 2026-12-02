@@ -40,10 +40,10 @@ export default function FullWidthAuditTable({ showToast }) {
         setLogs(result.data.logs || []);
         setPagination(result.data.pagination || { total: 0, pages: 1, limit: 20 });
       } else {
-        showToast?.('error', result.error || 'Failed to fetch audit logs');
+        showToast?.(result.error || 'Failed to fetch audit logs', 'error');
       }
-    } catch (err) {
-      showToast?.('error', 'Error loading audit logs');
+    } catch {
+      showToast?.('Error loading audit logs', 'error');
     } finally {
       setLoading(false);
     }

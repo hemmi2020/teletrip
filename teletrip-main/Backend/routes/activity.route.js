@@ -2,7 +2,10 @@ const express = require('express');
 const router = express.Router();
 const activitiesService = require('../services/activities.service');
 const activityContentService = require('../services/activityContent.service');
+const paymentModel = require('../models/payment.model');
+const bookingModel = require('../models/booking.model');
 const { cacheMiddleware } = require('../utils/cache');
+const { authUser } = require('../middlewares/auth.middleware');
 
 // Search activities with validation
 router.post('/search', async (req, res) => {
@@ -41,16 +44,22 @@ router.post('/search', async (req, res) => {
       const opencageKey = process.env.GEOCODING_API_KEY;
       if (opencageKey) {
         const q = destination + (country ? ', ' + country : '');
-        const response = await fetch(
-          `https://api.opencagedata.com/geocode/v1/json?q=${encodeURIComponent(q)}&key=${opencageKey}&limit=1`,
-          { headers: { 'User-Agent': 'TeleTrip/1.0' } }
-        );
-        if (response.ok) {
-          const data = await response.json();
-          if (data.results?.[0]) {
-            lat = String(data.results[0].geometry.lat);
-            lon = String(data.results[0].geometry.lng);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        try {
+          const response = await fetch(
+            `https://api.opencagedata.com/geocode/v1/json?q=${encodeURIComponent(q)}&key=${encodeURIComponent(opencageKey)}&limit=1`,
+            { headers: { 'User-Agent': 'TeleTrip/1.0' }, signal: controller.signal }
+          );
+          if (response.ok) {
+            const data = await response.json();
+            if (data.results?.[0]) {
+              lat = String(data.results[0].geometry.lat);
+              lon = String(data.results[0].geometry.lng);
+            }
           }
+        } finally {
+          clearTimeout(timeout);
         }
       }
     } catch (err) { console.warn('OpenCage geocode failed:', err.message); }
@@ -61,14 +70,17 @@ router.post('/search', async (req, res) => {
         const q = destination + (country ? ', ' + country : '');
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 10000);
-        const response = await fetch(
-          `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1`,
-          { headers: { 'User-Agent': 'TeleTrip/1.0 (telitrip.com)' }, signal: controller.signal }
-        );
-        clearTimeout(timeout);
-        if (response.ok) {
-          const data = await response.json();
-          if (data?.[0]) { lat = data[0].lat; lon = data[0].lon; }
+        try {
+          const response = await fetch(
+            `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1`,
+            { headers: { 'User-Agent': 'TeleTrip/1.0 (telitrip.com)' }, signal: controller.signal }
+          );
+          if (response.ok) {
+            const data = await response.json();
+            if (data?.[0]) { lat = data[0].lat; lon = data[0].lon; }
+          }
+        } finally {
+          clearTimeout(timeout);
         }
       } catch (err) { console.warn('Nominatim geocode failed:', err.message); }
     }
@@ -94,7 +106,13 @@ router.post('/search', async (req, res) => {
       console.log('Sample activity structure:', JSON.stringify(result.activities[0], null, 2));
     }
     
-    const activities = await Promise.all((result.activities || []).map(async (activity) => {
+    const rawActivities = result.activities || [];
+    const activities = [];
+    const CONCURRENCY_LIMIT = 5;
+
+    for (let i = 0; i < rawActivities.length; i += CONCURRENCY_LIMIT) {
+      const batch = rawActivities.slice(i, i + CONCURRENCY_LIMIT);
+      const enrichedBatch = await Promise.all(batch.map(async (activity) => {
       let images = [];
       let contentDescription = activity.content?.description || '';
       let summary = null;
@@ -181,6 +199,8 @@ router.post('/search', async (req, res) => {
         services: contentServices || [],
       };
     }));
+      activities.push(...enrichedBatch);
+    }
     
     res.json({ 
       success: true, 
@@ -192,7 +212,8 @@ router.post('/search', async (req, res) => {
     });
   } catch (error) {
     console.error('Activities search error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    const status = error.statusCode || error.status || (error.name === 'AbortError' ? 504 : 500);
+    res.status(status).json({ success: false, error: error.message });
   }
 });
 
@@ -206,19 +227,43 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Missing: from, to' });
     }
 
+    let detailError = null;
     const [result, contentData] = await Promise.all([
-      activitiesService.getActivityDetails(activityCode, from, to, language).catch(() => null),
+      activitiesService.getActivityDetails(activityCode, from, to, language).catch((err) => {
+        detailError = err;
+        return null;
+      }),
       activityContentService.getActivityContentSimple(language, activityCode).catch(() => null)
     ]);
 
+    const isTransientDetailErr = Boolean(
+      detailError && (
+        detailError.statusCode === 429 ||
+        detailError.statusCode === 503 ||
+        detailError.statusCode === 504 ||
+        detailError.statusCode >= 500 ||
+        detailError.name === 'AbortError'
+      )
+    );
+
     if (!result && !contentData) {
+      if (isTransientDetailErr) {
+        const status = detailError.statusCode === 429
+          ? 429
+          : (detailError.name === 'AbortError' || detailError.statusCode === 504 ? 504 : 502);
+        return res.status(status).json({ success: false, error: detailError.message || 'Activity supplier temporarily unavailable' });
+      }
       return res.status(404).json({ success: false, error: 'Activity not available for selected dates' });
     }
 
     if (!result) {
       const content = contentData?.activitiesContent?.[0] || {};
+      if (!isTransientDetailErr) {
+        res.set('Cache-Control', 'public, max-age=3600');
+      }
       return res.json({
         success: true,
+        ...(isTransientDetailErr ? { partial: true } : {}),
         data: {
           code: activityCode,
           name: content.name || 'Activity',
@@ -319,7 +364,8 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
     res.json({ success: true, data: structured });
   } catch (error) {
     console.error('Activity details error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    const status = error.statusCode || error.status || (error.name === 'AbortError' ? 504 : 500);
+    res.status(status).json({ success: false, error: error.message });
   }
 });
 
@@ -384,7 +430,7 @@ router.post('/availability', async (req, res) => {
     console.error('Availability check error:', error);
     
     // Retry on rate limit
-    if (error.message.includes('429')) {
+    if (error.statusCode === 429 || String(error.message || '').includes('429')) {
       return res.status(429).json({ 
         success: false, 
         error: 'Rate limit exceeded. Please try again in a moment.',
@@ -392,33 +438,216 @@ router.post('/availability', async (req, res) => {
       });
     }
     
-    res.status(500).json({ success: false, error: error.message });
+    const status = error.statusCode || error.status || (error.name === 'AbortError' ? 504 : 500);
+    res.status(status).json({ success: false, error: error.message });
   }
 });
 
-// Create booking
-router.post('/booking', async (req, res) => {
+// Create booking (requires verified payment for non-admin users, persists Booking in MongoDB)
+router.post('/booking', authUser, async (req, res) => {
   try {
-    const { activityCode, modalityCode, from, to, paxes, holder, clientReference } = req.body;
+    const { activityCode, modalityCode, from, to, paxes, holder, clientReference, paymentId, bookingId } = req.body;
 
-    if (!activityCode || !modalityCode || !from || !to || !holder) {
-      return res.status(400).json({ success: false, error: 'Missing required fields' });
+    if (!activityCode || !modalityCode || !from || !to || !holder || !holder.name || !holder.surname || !holder.email || !holder.phone) {
+      return res.status(400).json({ success: false, error: 'Missing required activity booking or holder fields' });
+    }
+    if (!Array.isArray(paxes) || paxes.length === 0) {
+      return res.status(400).json({ success: false, error: 'paxes must be a non-empty array' });
     }
 
-    const data = await activitiesService.createBooking(req.body);
-    res.json({ success: true, data });
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+    let verifiedPayment = null;
+    let existingBooking = null;
+
+    if (!isAdmin) {
+      if (!paymentId && !bookingId) {
+        return res.status(402).json({ success: false, error: 'Verified paymentId or paid bookingId is required' });
+      }
+
+      if (paymentId) {
+        verifiedPayment = await paymentModel.findOne({ paymentId, userId: req.user._id });
+        if (!verifiedPayment) {
+          const otherPayment = await paymentModel.findOne({ paymentId });
+          if (otherPayment) {
+            return res.status(403).json({ success: false, error: 'Access denied for this payment' });
+          }
+          return res.status(404).json({ success: false, error: 'Payment not found' });
+        }
+        if (verifiedPayment.status !== 'completed') {
+          return res.status(402).json({ success: false, error: 'Payment must be completed before activity booking' });
+        }
+        if (verifiedPayment.metadata?.hotelbedsReference) {
+          return res.status(409).json({ success: false, error: 'Activity booking already confirmed for this payment' });
+        }
+      }
+
+      if (bookingId) {
+        existingBooking = await bookingModel.findOne({ _id: bookingId, user: req.user._id });
+        if (!existingBooking) {
+          const otherBooking = await bookingModel.findOne({ _id: bookingId });
+          if (otherBooking) {
+            return res.status(403).json({ success: false, error: 'Access denied for this booking' });
+          }
+          return res.status(404).json({ success: false, error: 'Booking not found' });
+        }
+        if (existingBooking.status === 'confirmed' || existingBooking.activityBooking?.confirmationNumber) {
+          return res.status(409).json({ success: false, error: 'Activity booking already confirmed' });
+        }
+        if (!verifiedPayment) {
+          verifiedPayment = await paymentModel.findOne({
+            bookingId: existingBooking._id,
+            userId: req.user._id,
+            status: 'completed'
+          });
+        }
+        if (existingBooking.payment?.status !== 'completed' && (!verifiedPayment || verifiedPayment.status !== 'completed')) {
+          return res.status(402).json({ success: false, error: 'Payment must be completed before activity booking' });
+        }
+      }
+    }
+
+    const sanitizedPayload = {
+      activityCode,
+      modalityCode,
+      from,
+      to,
+      paxes,
+      holder: {
+        name: holder.name,
+        surname: holder.surname,
+        email: holder.email,
+        phone: holder.phone
+      },
+      clientReference: clientReference || `ACT_${Date.now()}`
+    };
+
+    const data = await activitiesService.createBooking(sanitizedPayload);
+    const hbxRef = data?.booking?.reference || data?.reference || sanitizedPayload.clientReference;
+    const confirmedAt = new Date();
+
+    const activitySubdoc = {
+      holder: sanitizedPayload.holder,
+      activities: [{
+        code: activityCode,
+        modality: modalityCode,
+        modalityCode,
+        from,
+        to,
+        date: new Date(from),
+        paxes
+      }],
+      clientReference: sanitizedPayload.clientReference,
+      confirmationNumber: hbxRef,
+      voucher: data?.booking?.voucher || data?.voucher || null,
+      cancellationPolicies: data?.booking?.activities?.[0]?.cancellationPolicies || []
+    };
+
+    let savedBooking;
+    if (existingBooking) {
+      savedBooking = await bookingModel.findByIdAndUpdate(existingBooking._id, {
+        bookingType: 'activity',
+        bookingReference: hbxRef,
+        status: 'confirmed',
+        confirmedAt,
+        activityBooking: activitySubdoc,
+        'internal.supplier': 'hotelbeds',
+        'internal.supplierReference': hbxRef,
+        'backup.hotelbedsBookingData': data,
+        updatedAt: confirmedAt
+      }, { new: true });
+    } else {
+      const amount = verifiedPayment?.amount || 0;
+      savedBooking = await bookingModel.create({
+        user: req.user._id,
+        bookingType: 'activity',
+        bookingReference: hbxRef,
+        status: 'confirmed',
+        confirmedAt,
+        pricing: {
+          basePrice: amount,
+          totalAmount: amount,
+          currency: verifiedPayment?.currency || 'PKR'
+        },
+        payment: verifiedPayment ? {
+          status: 'completed',
+          method: verifiedPayment.paymentMethod || 'HBLPay',
+          paidAmount: verifiedPayment.amount,
+          paymentDate: verifiedPayment.paidAt || confirmedAt,
+          transactionId: verifiedPayment.transactionId
+        } : {
+          status: 'completed',
+          paidAmount: 0,
+          paymentDate: confirmedAt
+        },
+        activityBooking: activitySubdoc,
+        guestInfo: {
+          primaryGuest: {
+            firstName: holder.name,
+            lastName: holder.surname,
+            email: holder.email,
+            phone: holder.phone
+          },
+          totalGuests: { adults: paxes.length, children: 0, infants: 0 }
+        },
+        travelDates: {
+          departureDate: new Date(from),
+          returnDate: new Date(to),
+          duration: 1
+        },
+        internal: {
+          supplier: 'hotelbeds',
+          supplierReference: hbxRef
+        },
+        backup: {
+          hotelbedsBookingData: data
+        }
+      });
+    }
+
+    if (verifiedPayment) {
+      await verifiedPayment.updateOne({
+        'metadata.hotelbedsReference': hbxRef,
+        'metadata.hotelbedsBookingData': data,
+        updatedAt: confirmedAt
+      });
+    }
+
+    res.json({ success: true, data: { ...data, bookingId: savedBooking?._id, bookingReference: hbxRef } });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    const status = error.statusCode || error.status || (error.name === 'AbortError' ? 504 : 500);
+    res.status(status).json({ success: false, error: error.message });
   }
 });
 
-// Get booking
-router.get('/booking/:bookingReference', async (req, res) => {
+// Get booking (fail-closed MongoDB ownership check)
+router.get('/booking/:bookingReference', authUser, async (req, res) => {
   try {
-    const data = await activitiesService.getBooking(req.params.bookingReference);
+    const { bookingReference } = req.params;
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+
+    if (!isAdmin) {
+      const localBooking = await bookingModel.findOne({
+        $or: [
+          { bookingReference },
+          { 'activityBooking.confirmationNumber': bookingReference },
+          { 'internal.supplierReference': bookingReference }
+        ],
+        bookingType: 'activity'
+      });
+
+      if (!localBooking) {
+        return res.status(404).json({ success: false, error: 'Activity booking not found' });
+      }
+      if (!localBooking.user || String(localBooking.user) !== String(req.user?._id)) {
+        return res.status(403).json({ success: false, error: 'Access denied' });
+      }
+    }
+
+    const data = await activitiesService.getBooking(bookingReference);
     res.json({ success: true, data });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    const status = error.statusCode || error.status || (error.name === 'AbortError' ? 504 : 500);
+    res.status(status).json({ success: false, error: error.message });
   }
 });
 

@@ -1,5 +1,6 @@
 // Updated AccountDashboard.jsx with Complete API Integration
 import React, { useState, useContext, useEffect } from "react";
+import { getApiUrl } from "./utils/apiConfig";
 import { 
   User, 
   Mail, 
@@ -44,7 +45,7 @@ import Header from './components/Header';
 import Footer from './components/Footer';
 import BookingVoucher from './components/BookingVoucher';
 import logo from './images/Telitrip-Logo.png';
-import { DashboardAPIService, handleApiError, validateForm, formatCurrency, formatDate } from './services/dashboardApi';
+import { DashboardAPIService, handleApiError, formatCurrency, formatDate } from './services/dashboardApi';
 
 // Custom Hook for Dashboard Data
 const useDashboardData = () => {
@@ -466,7 +467,7 @@ const ProfileForm = ({ profile, onSave, onCancel, loading }) => {
 };
 
 // Booking Card Component
-const BookingCard = ({ booking, onCancel, onViewDetails, onPayNow, onVoucher, toPKR }) => {
+const BookingCard = ({ booking, onCancel, onPayNow, onVoucher, toPKR }) => {
   const bookingCurrency = (
     booking.currencyConversion?.originalCurrency ||
     booking.currencyConversion?.fromCurrency ||
@@ -488,7 +489,7 @@ const BookingCard = ({ booking, onCancel, onViewDetails, onPayNow, onVoucher, to
   
   React.useEffect(() => {
     if (booking.bookingReference?.startsWith('A')) {
-      fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/reference/${booking.bookingReference}`, {
+      fetch(`${getApiUrl()}/bookings/reference/${booking.bookingReference}`, {
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('token')}`
         }
@@ -791,143 +792,10 @@ const BookingCard = ({ booking, onCancel, onViewDetails, onPayNow, onVoucher, to
   );
 };
 
-// ─── Inline Auth Form (shown when not logged in on /account) ─────────────────
-const _InlineAuthForm = () => {
-  const { setUser } = useContext(UserDataContext);
-  const [tab, setTab] = useState('login');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [form, setForm] = useState({ email: '', password: '', firstName: '', lastName: '' });
-  const API = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    setError('');
-    try {
-      const endpoint = tab === 'login' ? `${API}/users/login` : `${API}/users/register`;
-      const body = tab === 'login'
-        ? { email: form.email, password: form.password }
-        : { fullname: { firstname: form.firstName, lastname: form.lastName }, email: form.email, password: form.password };
-      const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || data.error || 'Authentication failed');
-      const responseData = data.data || data;
-      const token = responseData.token || data.token;
-      const userData = responseData.user || data.user || responseData;
-      if (token) {
-        localStorage.setItem('token', token);
-        localStorage.setItem('userData', JSON.stringify(userData));
-        setUser(userData);
-      }
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleGoogle = () => {
-    window.location.href = `${API}/users/auth/google`;
-  };
-
-  return (
-    <div>
-      {/* Tab switcher — pill style */}
-      <div className="flex bg-gray-100 rounded-full p-1 mb-5">
-        {['login', 'signup'].map(t => (
-          <button key={t} onClick={() => { setTab(t); setError(''); }}
-            className={`flex-1 py-2 rounded-full text-sm font-semibold transition-all duration-300 ${tab === t ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-            style={{ minHeight: 'unset' }}>
-            {t === 'login' ? 'Sign In' : 'Sign Up'}
-          </button>
-        ))}
-      </div>
-
-      {/* Google login */}
-      <button onClick={handleGoogle}
-        className="w-full flex items-center justify-center gap-3 border border-gray-200 rounded-xl py-2.5 mb-4 hover:bg-gray-50 transition-colors text-sm font-medium text-gray-700">
-        <svg width="18" height="18" viewBox="0 0 18 18"><path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844c-.209 1.125-.843 2.078-1.796 2.717v2.258h2.908c1.702-1.567 2.684-3.875 2.684-6.615z"/><path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332z"/><path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 6.29C4.672 4.163 6.656 3.58 9 3.58z"/></svg>
-        Continue with Google
-      </button>
-
-      {/* Divider */}
-      <div className="relative my-5">
-        <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-gray-200" /></div>
-        <div className="relative flex justify-center text-xs"><span className="px-3 bg-white text-gray-400 uppercase tracking-wider font-medium">or</span></div>
-      </div>
-
-      {error && (
-        <div className="mb-4 p-3 bg-red-50 border border-red-100 text-red-600 rounded-xl text-sm flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
-          {error}
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {tab === 'signup' && (
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">First Name</label>
-              <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
-                <User className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                <input type="text" required value={form.firstName} onChange={e => setForm(f => ({ ...f, firstName: e.target.value }))}
-                  className="flex-1 min-w-0 outline-none bg-transparent text-sm text-gray-900 placeholder-gray-400" placeholder="First" disabled={loading} />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1.5">Last Name</label>
-              <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
-                <User className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                <input type="text" required value={form.lastName} onChange={e => setForm(f => ({ ...f, lastName: e.target.value }))}
-                  className="flex-1 min-w-0 outline-none bg-transparent text-sm text-gray-900 placeholder-gray-400" placeholder="Last" disabled={loading} />
-              </div>
-            </div>
-          </div>
-        )}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Email</label>
-          <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
-            <Mail className="w-4 h-4 text-gray-400 flex-shrink-0" />
-            <input type="email" required value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
-              className="flex-1 min-w-0 outline-none bg-transparent text-sm text-gray-900 placeholder-gray-400" placeholder="you@example.com" disabled={loading} />
-          </div>
-        </div>
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>
-          <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
-            <Shield className="w-4 h-4 text-gray-400 flex-shrink-0" />
-            <input type={showPassword ? 'text' : 'password'} required value={form.password} onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
-              className="flex-1 min-w-0 outline-none bg-transparent text-sm text-gray-900 placeholder-gray-400" placeholder={tab === 'login' ? 'Enter password' : 'Create password'} disabled={loading} />
-            <button type="button" onClick={() => setShowPassword(!showPassword)} className="text-gray-400 hover:text-gray-600 flex-shrink-0" style={{ minHeight: 'unset' }}>
-              {showPassword ? <Eye className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-            </button>
-          </div>
-        </div>
-        <button type="submit" disabled={loading}
-          className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors disabled:opacity-50" style={{ minHeight: 'unset' }}>
-          {loading ? 'Please wait...' : tab === 'login' ? 'Sign In' : 'Create Account'}
-        </button>
-      </form>
-
-      {/* Footer toggle */}
-      <div className="mt-5 text-center text-sm text-gray-500">
-        {tab === 'login' ? (
-          <p>Don't have an account? <button onClick={() => { setTab('signup'); setError(''); }} className="text-blue-600 hover:text-blue-700 font-semibold" style={{ minHeight: 'unset' }}>Sign up</button></p>
-        ) : (
-          <p>Already have an account? <button onClick={() => { setTab('login'); setError(''); }} className="text-blue-600 hover:text-blue-700 font-semibold" style={{ minHeight: 'unset' }}>Sign in</button></p>
-        )}
-      </div>
-    </div>
-  );
-};
-
 // Main AccountDashboard Component
 const AccountDashboard = () => {
-  const { user, setUser } = useContext(UserDataContext);
+  const { user } = useContext(UserDataContext);
   const [activeTab, setActiveTab] = useState("overview");
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { loading, error, success, setError, setSuccess, makeApiCall } = useDashboardData();
 
   // State management
@@ -938,8 +806,6 @@ const AccountDashboard = () => {
   const [pendingPayments, setPendingPayments] = useState([]);
   const [preferences, setPreferences] = useState({});
   const [notifications, setNotifications] = useState([]);
-  const [favorites, setFavorites] = useState({ docs: [] });
-  const [reviews, setReviews] = useState({ docs: [] });
 
   // PKR conversion rate
   const [pkrRate, setPkrRate] = useState(null);
@@ -947,7 +813,7 @@ const AccountDashboard = () => {
   useEffect(() => {
     const fetchRate = async () => {
       try {
-        const API = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
+        const API = getApiUrl();
         const res = await fetch(`${API}/currency/rate`);
         if (res.ok) {
           const data = await res.json();
@@ -961,7 +827,7 @@ const AccountDashboard = () => {
             });
           }
         }
-      } catch (e) { /* silent */ }
+      } catch { /* silent */ }
     };
     if (user?.email) fetchRate();
   }, [user]);
@@ -1221,7 +1087,7 @@ const AccountDashboard = () => {
 
       console.log('Payment data:', paymentData);
 
-      const response = await fetch(`${import.meta.env.VITE_BASE_URL}/api/payments/hblpay/initiate`, {
+      const response = await fetch(`${getApiUrl()}/payments/hblpay/initiate`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1392,39 +1258,45 @@ const AccountDashboard = () => {
           <div className="bg-white rounded-lg shadow-sm mb-8">
             {/* Mobile Horizontal Tab Bar */}
             <div className="flex lg:hidden overflow-x-auto border-b border-gray-200" style={{scrollbarWidth:'none'}}>
-              {tabs.map(({ id, label, icon: Icon }) => (
+              {tabs.map((tab) => {
+                const TabIcon = tab.icon;
+                return (
                 <button
-                  key={id}
-                  onClick={() => handleTabChange(id)}
+                  key={tab.id}
+                  onClick={() => handleTabChange(tab.id)}
                   className={`flex-shrink-0 flex flex-col items-center gap-1 min-w-[80px] min-h-[44px] px-3 py-2 border-b-2 font-medium text-xs transition-colors whitespace-nowrap ${
-                    activeTab === id
+                    activeTab === tab.id
                       ? 'border-blue-500 text-blue-600'
                       : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{label}</span>
+                  <TabIcon className="w-4 h-4" />
+                  <span>{tab.label}</span>
                 </button>
-              ))}
+                );
+              })}
             </div>
 
             {/* Desktop Tab Navigation */}
             <div className="hidden lg:block border-b border-gray-200">
               <nav className="flex space-x-8 px-6 overflow-x-auto">
-                {tabs.map(({ id, label, icon: Icon }) => (
+                {tabs.map((tab) => {
+                  const TabIcon = tab.icon;
+                  return (
                   <button
-                    key={id}
-                    onClick={() => handleTabChange(id)}
+                    key={tab.id}
+                    onClick={() => handleTabChange(tab.id)}
                     className={`flex items-center space-x-2 py-4 px-1 border-b-2 font-medium text-sm transition-colors whitespace-nowrap ${
-                      activeTab === id
+                      activeTab === tab.id
                         ? "border-blue-500 text-blue-600"
                         : "border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300"
                     }`}
                   >
-                    <Icon className="w-4 h-4" />
-                    <span>{label}</span>
+                    <TabIcon className="w-4 h-4" />
+                    <span>{tab.label}</span>
                   </button>
-                ))}
+                  );
+                })}
               </nav>
             </div>
 

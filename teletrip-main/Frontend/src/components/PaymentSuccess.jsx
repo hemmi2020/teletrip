@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useContext } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { UserDataContext, useCart } from './CartSystem';
+import { getApiUrl } from '../utils/apiConfig';
 import Header from './Header';
 import Footer from './Footer';
 import {
@@ -32,90 +33,165 @@ const PaymentSuccess = () => {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    console.log('\n🎯 ========== PAYMENT SUCCESS PAGE ==========');
-    console.log('🔍 Full URL:', window.location.href);
-    console.log('🔍 All URL Parameters:', Object.fromEntries(searchParams));
+    let cancelled = false;
 
-    // Enhanced parameter extraction to handle HBL response format
-    const extractHBLParameters = () => {
-      const params = {};
-      
-      // HBL standard parameters (from your successful decryption)
-      params.responseCode = searchParams.get('RESPONSE_CODE') || searchParams.get('code') || null;
-      params.responseMessage = decodeURIComponent(searchParams.get('RESPONSE_MESSAGE') || searchParams.get('message') || null);
-      params.orderRefNumber = searchParams.get('ORDER_REF_NUMBER') || searchParams.get('orderId') || searchParams.get('ref') || null;
-      params.paymentType = searchParams.get('PAYMENT_TYPE') || searchParams.get('type') || null;
-      params.cardMasked = searchParams.get('CARD_NUM_MASKED') || searchParams.get('card') || null;
-      params.transactionId = searchParams.get('GUID') || searchParams.get('transactionId') || searchParams.get('TRANSACTION_ID') || null;
-      params.discountedAmount = searchParams.get('DISCOUNTED_AMOUNT') || '0';
-      params.discountCampaignId = searchParams.get('DISCOUNT_CAMPAIGN_ID') || '0';
-      
-      // Additional standard parameters
-      params.amount = searchParams.get('amount') || '0';
-      params.currency = searchParams.get('currency') || 'PKR';
-      params.status = searchParams.get('status') || null;
-      
-      // Raw encrypted data (for debugging)
-      params.rawData = searchParams.get('data') || null;
-      
-      return params;
+    const verifyPaymentWithBackend = async () => {
+      setIsLoading(true);
+
+      const urlPaymentId = searchParams.get('paymentId');
+      const urlSessionId = searchParams.get('sessionId') || searchParams.get('GUID') || searchParams.get('transactionId') || searchParams.get('TRANSACTION_ID');
+      const orderRef = searchParams.get('ORDER_REF_NUMBER') || searchParams.get('orderId') || searchParams.get('ref') || null;
+      const responseCode = searchParams.get('RESPONSE_CODE') || searchParams.get('code') || null;
+      const rawMessage = searchParams.get('RESPONSE_MESSAGE') || searchParams.get('message');
+      let responseMessage = '';
+      if (rawMessage) {
+        try {
+          responseMessage = decodeURIComponent(rawMessage);
+        } catch {
+          responseMessage = rawMessage;
+        }
+      }
+
+      let storedPayment = null;
+      try {
+        storedPayment = JSON.parse(localStorage.getItem('currentPayment') || 'null');
+      } catch {
+        storedPayment = null;
+      }
+
+      const paymentId = urlPaymentId || storedPayment?.paymentId || null;
+      const sessionId = urlSessionId || storedPayment?.sessionId || null;
+      const token = localStorage.getItem('token');
+
+      const baseFailure = (status, msg, serverRecord = null) => ({
+        isSuccess: false,
+        status,
+        responseCode: responseCode || (status === 'completed' ? '0' : null),
+        responseMessage: msg,
+        orderRefNumber: serverRecord?.orderId || serverRecord?.orderRefNumber || orderRef || storedPayment?.bookingId || null,
+        paymentType: serverRecord?.paymentMethod || searchParams.get('PAYMENT_TYPE') || 'Credit/Debit Card',
+        cardMasked: searchParams.get('CARD_NUM_MASKED') || searchParams.get('card') || null,
+        transactionId: serverRecord?.transactionId || serverRecord?.paymentId || paymentId || sessionId || null,
+        amount: serverRecord?.amount !== undefined ? String(serverRecord.amount) : null,
+        currency: serverRecord?.currency || 'PKR',
+        discountedAmount: '0',
+        discountCampaignId: '0',
+        timestamp: serverRecord?.updatedAt || serverRecord?.createdAt || new Date().toISOString(),
+        displayAmount: serverRecord?.amount !== undefined
+          ? `${serverRecord.currency || 'PKR'} ${Number(serverRecord.amount).toLocaleString()}`
+          : 'Unverified',
+        paymentMethod: serverRecord?.paymentMethod || 'Credit/Debit Card'
+      });
+
+      if (!token) {
+        if (!cancelled) {
+          setPaymentData(baseFailure('verification_required', 'Authentication required to verify payment status. Please sign in to confirm your booking.'));
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      const apiUrl = getApiUrl();
+      const headers = {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json'
+      };
+
+      let verifiedRecord = null;
+      let verifyFailedMessage = null;
+
+      const endpoints = [];
+      if (paymentId) {
+        endpoints.push(`${apiUrl}/payments/verify/payment/${encodeURIComponent(paymentId)}`);
+      }
+      if (sessionId) {
+        endpoints.push(`${apiUrl}/payments/verify/${encodeURIComponent(sessionId)}`);
+      }
+
+      for (const endpoint of endpoints) {
+        try {
+          const res = await fetch(endpoint, { headers });
+          const json = await res.json().catch(() => ({}));
+          if (res.ok && json?.success !== false && json?.data) {
+            verifiedRecord = json.data;
+            break;
+          }
+          if (res.status === 401 || res.status === 403) {
+            verifyFailedMessage = json?.message || 'Session expired. Please sign in to verify your payment.';
+            break;
+          }
+          if (json?.message) {
+            verifyFailedMessage = json.message;
+          }
+        } catch {
+          verifyFailedMessage = 'Unable to contact payment verification server.';
+        }
+      }
+
+      if (!verifiedRecord && !verifyFailedMessage && orderRef) {
+        try {
+          const histRes = await fetch(`${apiUrl}/payments/history?limit=20`, { headers });
+          const histJson = await histRes.json().catch(() => ({}));
+          if (histRes.ok && histJson?.success !== false) {
+            const list = Array.isArray(histJson?.data?.payments)
+              ? histJson.data.payments
+              : (Array.isArray(histJson?.data) ? histJson.data : []);
+            verifiedRecord = list.find(
+              (p) =>
+                p.orderId === orderRef ||
+                p.orderRefNumber === orderRef ||
+                p.paymentId === orderRef ||
+                p.paymentId === paymentId
+            ) || null;
+          }
+        } catch {
+          verifyFailedMessage = 'Unable to verify payment history.';
+        }
+      }
+
+      if (cancelled) return;
+
+      if (verifiedRecord && verifiedRecord.status === 'completed') {
+        const serverAmount = verifiedRecord.amount ?? storedPayment?.amount ?? 0;
+        const serverCurrency = verifiedRecord.currency || 'PKR';
+        setPaymentData({
+          isSuccess: true,
+          status: 'completed',
+          responseCode: responseCode || '0',
+          responseMessage: 'Payment verified and confirmed!',
+          orderRefNumber: verifiedRecord.orderId || verifiedRecord.orderRefNumber || orderRef || verifiedRecord.paymentId,
+          paymentType: verifiedRecord.paymentMethod || searchParams.get('PAYMENT_TYPE') || 'Credit/Debit Card',
+          cardMasked: searchParams.get('CARD_NUM_MASKED') || searchParams.get('card') || null,
+          transactionId: verifiedRecord.transactionId || verifiedRecord.paymentId || paymentId || sessionId,
+          amount: String(serverAmount),
+          currency: serverCurrency,
+          discountedAmount: '0',
+          discountCampaignId: '0',
+          timestamp: verifiedRecord.completedAt || verifiedRecord.updatedAt || new Date().toISOString(),
+          displayAmount: `${serverCurrency} ${Number(serverAmount).toLocaleString()}`,
+          paymentMethod: verifiedRecord.paymentMethod || 'Credit/Debit Card'
+        });
+        clearCart();
+        try {
+          localStorage.removeItem('currentPayment');
+        } catch {
+          // ignore storage errors
+        }
+      } else {
+        const currentStatus = verifiedRecord?.status || (responseCode && responseCode !== '0' && responseCode !== '100' ? 'failed' : 'pending');
+        const msg = verifiedRecord?.status
+          ? `Payment status is currently "${verifiedRecord.status}". Your cart has been preserved until payment is confirmed.`
+          : (verifyFailedMessage || responseMessage || 'Payment could not be verified yet. Your cart has been preserved.');
+        setPaymentData(baseFailure(currentStatus, msg, verifiedRecord));
+      }
+
+      setIsLoading(false);
     };
 
-    const extractedParams = extractHBLParameters();
-    
-    console.log('📊 Extracted Parameters:', extractedParams);
-    
-    // Determine actual success status based on HBL response codes
-    // According to HBL docs: 0 = success, 100 = success, others = failed
-    const responseCode = extractedParams.responseCode;
-    const isActuallySuccessful = responseCode === '0' || responseCode === '100' || responseCode === 0 || responseCode === 100;
-    
-    // Enhanced payment data object
-    const processedPaymentData = {
-      // Status determination
-      isSuccess: isActuallySuccessful,
-      status: isActuallySuccessful ? 'success' : (responseCode ? 'failed' : 'pending'),
-      
-      // HBL Response Data
-      responseCode: responseCode,
-      responseMessage: extractedParams.responseMessage || (isActuallySuccessful ? 'Transaction completed successfully' : 'Transaction failed'),
-      orderRefNumber: extractedParams.orderRefNumber,
-      paymentType: extractedParams.paymentType || 'Credit/Debit Card',
-      cardMasked: extractedParams.cardMasked,
-      transactionId: extractedParams.transactionId,
-      
-      // Transaction Details
-      amount: extractedParams.amount,
-      currency: extractedParams.currency,
-      discountedAmount: extractedParams.discountedAmount,
-      discountCampaignId: extractedParams.discountCampaignId,
-      
-      // Metadata
-      timestamp: new Date().toISOString(),
-      rawData: extractedParams.rawData,
-      
-      // Derived fields
-      displayAmount: `${extractedParams.currency} ${extractedParams.amount}`,
-      paymentMethod: extractedParams.paymentType || 'Credit/Debit Card'
+    verifyPaymentWithBackend();
+    return () => {
+      cancelled = true;
     };
-    
-    console.log('🎊 Final Payment Data:', processedPaymentData);
-    console.log('✅ Transaction Status:', processedPaymentData.status);
-    console.log('🔍 Success Determination:', {
-      responseCode: responseCode,
-      isSuccess: isActuallySuccessful,
-      logic: 'responseCode === "0" || responseCode === "100"'
-    });
-    
-    setPaymentData(processedPaymentData);
-    setIsLoading(false);
-
-    // Clear cart on successful payment
-    if (processedPaymentData.isSuccess && processedPaymentData.orderRefNumber) {
-      clearCart();
-      console.log('🛒 Cart cleared after successful payment');
-    }
-
   }, [searchParams, clearCart]);
 
   const copyToClipboard = (text) => {
@@ -180,11 +256,13 @@ Response Code: ${paymentData.responseCode || 'N/A'}
 
   // Determine display elements based on status
   const isSuccess = paymentData.isSuccess;
-  const statusColor = isSuccess ? 'green' : (paymentData.responseCode ? 'red' : 'yellow');
-  const StatusIcon = isSuccess ? CheckCircle : (paymentData.responseCode ? XCircle : AlertCircle);
-  const statusTitle = isSuccess ? 'Payment Successful!' : 
-                     paymentData.responseCode ? 'Payment Failed' : 
-                     'Payment Status Update';
+  const isFailed = !isSuccess && (paymentData.status === 'failed' || paymentData.status === 'cancelled' || paymentData.status === 'expired');
+  const statusColor = isSuccess ? 'green' : (isFailed ? 'red' : 'yellow');
+  const StatusIcon = isSuccess ? CheckCircle : (isFailed ? XCircle : AlertCircle);
+  const statusTitle = isSuccess ? 'Payment Successful!' :
+                     isFailed ? 'Payment Failed' :
+                     paymentData.status === 'verification_required' ? 'Verification Required' :
+                     'Payment Verification Pending';
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -311,22 +389,31 @@ Response Code: ${paymentData.responseCode || 'N/A'}
           </button>
 
           {isSuccess && (
-            <button
-              onClick={handleDownloadReceipt}
-              className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
-            >
-              <Download className="w-5 h-5" />
-              <span>Download Receipt</span>
-            </button>
+            <>
+              <button
+                onClick={handleGoToDashboard}
+                className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+              >
+                <Receipt className="w-5 h-5" />
+                <span>View My Bookings</span>
+              </button>
+              <button
+                onClick={handleDownloadReceipt}
+                className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
+              >
+                <Download className="w-5 h-5" />
+                <span>Download Receipt</span>
+              </button>
+            </>
           )}
 
-          {!isSuccess && paymentData.responseCode && (
+          {!isSuccess && (
             <button
               onClick={handleRetry}
               className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
             >
               <RefreshCw className="w-5 h-5" />
-              <span>Try Again</span>
+              <span>Return to Checkout</span>
             </button>
           )}
         </div>

@@ -1,57 +1,43 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState } from 'react';
+import DOMPurify from 'dompurify';
 import {
-  Printer, Phone, Mail, Calendar, Users, CreditCard, AlertTriangle,
-  Building2, BedDouble, Clock, CheckCircle, Ban, ShieldCheck,
-  MapPin, BadgeCheck, ArrowRight
+  Printer, Phone, Users, AlertTriangle,
+  Building2, BedDouble, Clock, CheckCircle, ShieldCheck,
+  BadgeCheck, ArrowRight
 } from 'lucide-react';
+import { useCurrency } from '../context/CurrencyContext';
+
+const escapeHtml = (str) =>
+  String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 const BookingVoucher = ({ booking, onClose }) => {
   const voucherRef = useRef(null);
-  const [pkrRate, setPkrRate] = useState(null);
+  const currencyCtx = useCurrency();
   const [hidePrice, setHidePrice] = useState(false);
-
-  // Fetch PKR conversion rate
-  useEffect(() => {
-    const fetchRate = async () => {
-      try {
-        const API = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
-        const res = await fetch(`${API}/currency/rate`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success) setPkrRate(data.data);
-        }
-      } catch (e) { /* silent */ }
-    };
-    fetchRate();
-  }, []);
 
   const toPKR = (amount, currency = 'AED') => {
     if (!amount) return null;
     const cur = (currency || 'AED').toUpperCase();
-    const rate = pkrRate?.rates?.[cur] || (cur === 'AED' ? 75.39 : cur === 'EUR' ? 309.84 : cur === 'USD' ? 276.69 : 75.39);
-    const comm = pkrRate?.commissionPercentage || 0;
-    const feePct = pkrRate?.serviceChargePercentage ?? pkrRate?.transactionFeePercentage ?? 1;
+    const rate = currencyCtx?.rates?.[cur] || (cur === 'AED' ? 75.39 : cur === 'EUR' ? 309.84 : cur === 'USD' ? 276.69 : 75.39);
+    const comm = currencyCtx?.commissionPercentage || 0;
+    const feePct = currencyCtx?.serviceChargePercentage ?? 1;
     const retail = amount * (1 + comm / 100);
     const base = retail * rate;
     const fee = (base * feePct) / 100;
+    const totalPKR = cur === 'PKR' ? Math.round(amount) : Math.round(currencyCtx?.convert ? (currencyCtx.convert(amount, cur) || (base + fee)) : (base + fee));
     return {
       retailAmount: Math.round(retail * 100) / 100,
-      totalPKR: Math.round(base + fee),
+      totalPKR,
       exchangeRate: rate,
       commissionPercentage: comm,
       serviceChargePercentage: feePct,
       feePKR: Math.round(fee)
     };
-  };
-
-  const formatPKR = (amount, currency = 'AED') => {
-    const pkr = toPKR(amount, currency);
-    return pkr ? `PKR ${pkr.totalPKR.toLocaleString()}` : null;
-  };
-
-  const fmtDate = (d) => {
-    if (!d) return 'N/A';
-    return new Date(d).toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   };
 
   const fmtShortDate = (d) => {
@@ -60,12 +46,16 @@ const BookingVoucher = ({ booking, onClose }) => {
   };
 
   const handlePrint = () => {
-    const printContent = voucherRef.current.innerHTML;
+    if (!voucherRef.current) return;
+    const printContent = DOMPurify.sanitize(voucherRef.current.innerHTML);
     const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
+    printWindow.opener = null;
+    const safeTitle = escapeHtml(booking.hotelBooking?.confirmationNumber || booking.bookingReference || '');
     printWindow.document.write(`
       <html>
         <head>
-          <title>Booking Voucher - ${booking.hotelBooking?.confirmationNumber || booking.bookingReference}</title>
+          <title>Booking Voucher - ${safeTitle}</title>
           <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
           <style>
             @page { size: A4; margin: 12mm; }
@@ -278,11 +268,6 @@ const BookingVoucher = ({ booking, onClose }) => {
   ).toUpperCase();
 
   let customerPKR = null;
-  let customerRetailCurrency = rawCurrency;
-  let customerRetailAmount = rawTotal;
-  let exchangeRate = pkrRate?.rates?.[rawCurrency] || (rawCurrency === 'AED' ? 75.39 : rawCurrency === 'EUR' ? 309.84 : rawCurrency === 'USD' ? 276.69 : 75.39);
-  let serviceChargePct = pkrRate?.serviceChargePercentage ?? pkrRate?.transactionFeePercentage ?? 1;
-  let commissionPct = pkrRate?.commissionPercentage ?? 0;
 
   // Validate stored conversion: only use if currency matches the authoritative supplier currency
   const isStoredConversionValid = storedConversion &&
@@ -291,11 +276,6 @@ const BookingVoucher = ({ booking, onClose }) => {
 
   if (isStoredConversionValid) {
     customerPKR = Math.round(storedConversion.totalPKR);
-    customerRetailAmount = parseFloat(storedConversion.retailAmount || storedConversion.originalAmount || storedConversion.netAmount || rawTotal);
-    customerRetailCurrency = (storedConversion.originalCurrency || rawCurrency).toUpperCase();
-    exchangeRate = storedConversion.exchangeRate || exchangeRate;
-    serviceChargePct = storedConversion.serviceChargePercentage ?? storedConversion.transactionFeePercentage ?? serviceChargePct;
-    commissionPct = storedConversion.commissionPercentage ?? commissionPct;
   } else if (rawTotal > 0) {
     if (rawCurrency === 'PKR') {
       customerPKR = Math.round(rawTotal);
@@ -303,10 +283,6 @@ const BookingVoucher = ({ booking, onClose }) => {
       const conv = toPKR(rawTotal, rawCurrency);
       if (conv) {
         customerPKR = conv.totalPKR;
-        customerRetailAmount = conv.retailAmount;
-        exchangeRate = conv.exchangeRate;
-        serviceChargePct = conv.serviceChargePercentage;
-        commissionPct = conv.commissionPercentage;
       }
     }
   }
@@ -523,12 +499,10 @@ const BookingVoucher = ({ booking, onClose }) => {
               const adults = room.adults || 1;
               const children = room.children || 0;
               const childAges = room.childAges || [];
-              const netPrice = parseFloat(room.netPrice || room.sellingPrice || 0);
               const boardName = room.boardName || 'Room Only';
               const rateComments = room.rateComments || '';
               const taxes = room.taxes;
               const roomName = room.roomName || room.name || `Room ${idx + 1}`;
-              const perNight = nights > 0 && netPrice > 0 ? netPrice / nights : 0;
 
               return (
                 <div key={idx} className="bg-gray-50 border border-gray-100 rounded-xl p-4 mb-3 last:mb-0">

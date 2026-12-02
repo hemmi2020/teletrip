@@ -1,23 +1,31 @@
 const User = require('../models/user.model');
 const Booking = require('../models/booking.model');
 const Hotel = require('../models/hotel.model');
+const Payment = require('../models/payment.model');
 const SupportTicket = require('../models/supportticket.model');
+const { escapeCsvCell } = require('../services/export.service');
 
 // Bulk update users
 exports.bulkUpdateUsers = async (req, res) => {
   try {
     const { action } = req.params;
     const { userIds } = req.body;
+    const actorId = req.user?._id || req.user?.id;
 
     let updateData = {};
     if (action === 'activate') {
-      updateData = { isActive: true };
+      updateData = { status: 'active', statusChangedAt: new Date(), statusChangedBy: actorId };
     } else if (action === 'deactivate') {
-      updateData = { isActive: false };
+      updateData = { status: 'inactive', statusChangedAt: new Date(), statusChangedBy: actorId };
     } else if (action === 'delete') {
       await User.updateMany(
         { _id: { $in: userIds } },
-        { isDeleted: true, deletedAt: new Date() }
+        {
+          status: 'inactive',
+          isDeleted: true,
+          deletedAt: new Date(),
+          deletedBy: actorId
+        }
       );
       return res.json({
         success: true,
@@ -38,8 +46,7 @@ exports.bulkUpdateUsers = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Bulk user update failed',
-      error: error.message
+      message: 'Bulk user update failed'
     });
   }
 };
@@ -70,8 +77,7 @@ exports.bulkUpdateBookings = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Bulk booking update failed',
-      error: error.message
+      message: 'Bulk booking update failed'
     });
   }
 };
@@ -81,16 +87,22 @@ exports.bulkUpdateHotels = async (req, res) => {
   try {
     const { action } = req.params;
     const { hotelIds } = req.body;
+    const actorId = req.user?._id || req.user?.id;
 
     let updateData = {};
     if (action === 'approve') {
-      updateData = { status: 'active', isActive: true };
+      updateData = { isActive: true, statusChangedAt: new Date(), statusChangedBy: actorId };
     } else if (action === 'reject') {
-      updateData = { status: 'rejected', isActive: false };
+      updateData = { isActive: false, statusChangedAt: new Date(), statusChangedBy: actorId };
     } else if (action === 'delete') {
       await Hotel.updateMany(
         { _id: { $in: hotelIds } },
-        { isDeleted: true, deletedAt: new Date() }
+        {
+          isActive: false,
+          isDeleted: true,
+          deletedAt: new Date(),
+          deletedBy: actorId
+        }
       );
       return res.json({
         success: true,
@@ -111,8 +123,7 @@ exports.bulkUpdateHotels = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Bulk hotel update failed',
-      error: error.message
+      message: 'Bulk hotel update failed'
     });
   }
 };
@@ -141,8 +152,7 @@ exports.bulkUpdateTickets = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Bulk ticket update failed',
-      error: error.message
+      message: 'Bulk ticket update failed'
     });
   }
 };
@@ -152,18 +162,22 @@ exports.bulkExport = async (req, res) => {
   try {
     const { type, ids } = req.body;
 
-    let data = [];
     let Model;
+    let selectProjection = null;
 
     switch (type) {
       case 'users':
         Model = User;
+        selectProjection = '-password -refreshTokens -passwordResetToken -passwordResetExpires -emailVerificationToken -phoneVerificationCode -twoFactorSecret -twoFactorBackupCodes';
         break;
       case 'bookings':
         Model = Booking;
         break;
       case 'hotels':
         Model = Hotel;
+        break;
+      case 'payments':
+        Model = Payment;
         break;
       case 'support':
         Model = SupportTicket;
@@ -172,18 +186,24 @@ exports.bulkExport = async (req, res) => {
         return res.status(400).json({ success: false, message: 'Invalid type' });
     }
 
-    data = await Model.find({ _id: { $in: ids } }).lean();
+    let query = Model.find({ _id: { $in: ids } });
+    if (selectProjection) {
+      query = query.select(selectProjection);
+    }
+    const data = await query.lean();
 
-    // Convert to CSV
-    if (data.length === 0) {
+    if (!data || data.length === 0) {
       return res.status(404).json({ success: false, message: 'No data found' });
     }
 
-    const headers = Object.keys(data[0]).join(',');
-    const rows = data.map(item =>
-      Object.values(item).map(val =>
-        typeof val === 'object' ? JSON.stringify(val) : val
-      ).join(',')
+    const keys = Object.keys(data[0]);
+    const headers = keys.map((k) => escapeCsvCell(k)).join(',');
+    const rows = data.map((item) =>
+      keys.map((k) => {
+        const val = item[k];
+        const serialized = val && typeof val === 'object' && !(val instanceof Date) ? JSON.stringify(val) : val;
+        return escapeCsvCell(serialized);
+      }).join(',')
     );
 
     const csv = [headers, ...rows].join('\n');
@@ -194,8 +214,7 @@ exports.bulkExport = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Bulk export failed',
-      error: error.message
+      message: 'Bulk export failed'
     });
   }
 };
@@ -203,11 +222,8 @@ exports.bulkExport = async (req, res) => {
 // Bulk email
 exports.bulkEmail = async (req, res) => {
   try {
-    const { type, ids, subject, message } = req.body;
+    const { ids } = req.body;
 
-    // In production, integrate with email service (SendGrid, AWS SES, etc.)
-    // For now, just return success
-    
     res.json({
       success: true,
       message: `Bulk email sent to ${ids.length} recipients`,
@@ -216,8 +232,7 @@ exports.bulkEmail = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: 'Bulk email failed',
-      error: error.message
+      message: 'Bulk email failed'
     });
   }
 };

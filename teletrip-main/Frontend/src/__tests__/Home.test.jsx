@@ -1,11 +1,10 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import Home from "../Home";
 
-// Mock Header, Footer, Slider to avoid context/dependency issues
 vi.mock("../components/Header", () => ({
   default: () => <div data-testid="mock-header">Header</div>,
 }));
@@ -14,28 +13,59 @@ vi.mock("../components/Footer", () => ({
   default: () => <div data-testid="mock-footer">Footer</div>,
 }));
 
+vi.mock("../components/HeroSection", () => ({
+  default: () => <div data-testid="mock-hero-section">HeroSection</div>,
+}));
+
+vi.mock("../components/WhyTeliTripSlider", () => ({
+  default: () => <div data-testid="mock-why-telitrip">WhyTeliTripSlider</div>,
+}));
+
 vi.mock("../components/Slider", () => ({
   default: () => <div data-testid="mock-slider">Slider</div>,
 }));
 
-// Mock framer-motion to avoid animation issues in tests
-vi.mock("framer-motion", () => ({
-  motion: {
-    div: ({ children, ...props }) => {
-      // Filter out framer-motion specific props
-      const { initial, whileInView, viewport, transition, animate, exit, ...domProps } = props;
-      return <div {...domProps}>{children}</div>;
-    },
-  },
-  AnimatePresence: ({ children }) => <>{children}</>,
-}));
+vi.mock("framer-motion", () => {
+  const MOTION_PROPS = new Set([
+    "initial",
+    "whileInView",
+    "whileHover",
+    "whileTap",
+    "viewport",
+    "transition",
+    "animate",
+    "exit",
+    "layout",
+    "layoutId",
+    "variants",
+  ]);
+  const motion = new Proxy(
+    {},
+    {
+      get: (_target, tag) => {
+        const MotionTag = ({ children, ...props }) => {
+          const domProps = {};
+          for (const [k, v] of Object.entries(props)) {
+            if (!MOTION_PROPS.has(k)) domProps[k] = v;
+          }
+          return React.createElement(String(tag), domProps, children);
+        };
+        return MotionTag;
+      },
+    }
+  );
+  return {
+    motion,
+    AnimatePresence: ({ children }) => <>{children}</>,
+  };
+});
 
 const mockDestinations = [
-  { _id: "1", name: "Paris", country: "France", image: "https://example.com/paris.jpg", tag: "Popular" },
-  { _id: "2", name: "Bali", country: "Indonesia", image: "https://example.com/bali.jpg", tag: "Trending" },
-  { _id: "3", name: "New York", country: "USA", image: "https://example.com/ny.jpg", tag: "Top Rated" },
-  { _id: "4", name: "Dubai", country: "UAE", image: "https://example.com/dubai.jpg", tag: "Luxury" },
-  { _id: "5", name: "Tokyo", country: "Japan", image: "https://example.com/tokyo.jpg", tag: "Culture" },
+  { _id: "dest-1", name: "Paris", country: "France", image: "https://example.com/paris.jpg", tag: "Popular" },
+  { _id: "dest-2", name: "Bali", country: "Indonesia", image: "https://example.com/bali.jpg", tag: "Trending" },
+  { _id: "dest-3", name: "New York", country: "USA", image: "https://example.com/ny.jpg", tag: "Top Rated" },
+  { _id: "dest-4", name: "Dubai", country: "UAE", image: "https://example.com/dubai.jpg", tag: "Luxury" },
+  { _id: "dest-5", name: "Tokyo", country: "Japan", image: "https://example.com/tokyo.jpg", tag: "Culture" },
 ];
 
 function renderHome() {
@@ -48,72 +78,81 @@ function renderHome() {
   );
 }
 
-describe("Home page modifications", () => {
+describe("Home page", () => {
+  let fetchMock;
+
   beforeEach(() => {
     vi.clearAllMocks();
-    // Mock fetch to return destination data
-    global.fetch = vi.fn(() =>
+    window.scrollTo = vi.fn();
+    fetchMock = vi.fn(() =>
       Promise.resolve({
+        ok: true,
         json: () => Promise.resolve({ success: true, data: mockDestinations }),
       })
     );
+    vi.stubGlobal("fetch", fetchMock);
   });
 
-  describe("View All button - Requirements 5.1, 5.2", () => {
-    it('renders "View All" link that navigates to /destinations', async () => {
-      renderHome();
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
-      await waitFor(() => {
-        const viewAllLinks = screen.getAllByTestId("view-all-destinations");
-        expect(viewAllLinks.length).toBeGreaterThan(0);
-        // Check that at least one link points to /destinations
-        const link = viewAllLinks[0];
-        expect(link.closest("a")).toHaveAttribute("href", "/destinations");
-      });
-    });
+  it("renders Popular destinations section with destination cards", async () => {
+    renderHome();
 
-    it('"View All" link contains correct text', async () => {
-      renderHome();
-
-      await waitFor(() => {
-        const viewAllLinks = screen.getAllByTestId("view-all-destinations");
-        expect(viewAllLinks[0]).toHaveTextContent("View All");
-      });
+    expect(screen.getByText(/Popular destinations/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText("Dubai")).toBeInTheDocument();
+      expect(screen.getByText("Paris")).toBeInTheDocument();
+      expect(screen.getByText("1,420+ hotels")).toBeInTheDocument();
     });
   });
 
-  describe("Carousel in destinations section - Requirements 6.1", () => {
-    it("renders Carousel component in the destinations section", async () => {
-      renderHome();
+  it("dispatches selectHeroDestination when a destination card is clicked", async () => {
+    const dispatchSpy = vi.spyOn(window, "dispatchEvent");
+    renderHome();
 
-      await waitFor(() => {
-        const carousels = screen.getAllByTestId("carousel-container");
-        // At least one carousel should be present for destinations
-        expect(carousels.length).toBeGreaterThanOrEqual(1);
-      });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
     });
+    const dubaiHeading = await screen.findByText("Dubai");
+    const dubaiCard = dubaiHeading.closest('[class*="cursor-pointer"]') || dubaiHeading;
+    fireEvent.click(dubaiCard);
 
-    it("fetches destinations from the API", async () => {
-      renderHome();
+    const matchingCall = dispatchSpy.mock.calls.find(
+      ([evt]) => evt?.type === "selectHeroDestination"
+    );
+    expect(matchingCall).toBeTruthy();
+    expect(matchingCall[0].detail.destination).toEqual(expect.objectContaining({ name: "Dubai" }));
+    dispatchSpy.mockRestore();
+  });
 
-      await waitFor(() => {
-        expect(global.fetch).toHaveBeenCalledWith(
-          expect.stringContaining("/api/destinations")
-        );
-      });
+  it("renders WhyTeliTripSlider and HeroSection", async () => {
+    renderHome();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    expect(screen.getByTestId("mock-hero-section")).toBeInTheDocument();
+    expect(screen.getByTestId("mock-why-telitrip")).toBeInTheDocument();
+  });
+
+  it("fetches destinations from the API", async () => {
+    renderHome();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/destinations")
+      );
     });
   });
 
-  describe("Carousel in testimonials section - Requirements 7.1", () => {
-    it("renders multiple Carousel components (destinations + testimonials)", async () => {
-      renderHome();
+  it("renders Carousel components for mobile and desktop testimonials", async () => {
+    renderHome();
 
-      await waitFor(() => {
-        const carousels = screen.getAllByTestId("carousel-container");
-        // Should have at least 2 carousels: one for destinations (mobile), one for testimonials (mobile)
-        // or desktop equivalents
-        expect(carousels.length).toBeGreaterThanOrEqual(2);
-      });
+    await waitFor(() => {
+      const carousels = screen.getAllByTestId("carousel-container");
+      expect(carousels.length).toBe(2);
     });
   });
 });

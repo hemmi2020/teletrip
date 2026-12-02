@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RefreshCw, CheckCircle, Clock, Calendar, Search } from 'lucide-react';
 import axios from 'axios';
+import { getApiUrl } from '../utils/apiConfig';
 
 const BookingReconfirmation = ({ showToast }) => {
   const [loading, setLoading] = useState(false);
@@ -27,7 +28,7 @@ const BookingReconfirmation = ({ showToast }) => {
       });
 
       const response = await axios.get(
-        `${import.meta.env.VITE_BASE_URL}/api/hotels/bookings/reconfirmations?${params}`,
+        `${getApiUrl()}/hotels/bookings/reconfirmations?${params}`,
         { headers: { 'Authorization': `Bearer ${token}` } }
       );
 

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Star, CheckCircle, XCircle, Clock, AlertCircle } from 'lucide-react';
+import { getApiUrl } from '../utils/apiConfig';
 
 const SpecialRequestHandling = ({ bookingId }) => {
   const [requests, setRequests] = useState([]);
@@ -11,7 +12,7 @@ const SpecialRequestHandling = ({ bookingId }) => {
 
   const fetchRequests = async () => {
     try {
-      const response = await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/special-requests`);
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/special-requests`);
       const data = await response.json();
       setRequests(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -24,7 +25,7 @@ const SpecialRequestHandling = ({ bookingId }) => {
 
   const handleUpdateStatus = async (id, status) => {
     try {
-      await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/special-requests/${id}`, {
+      await fetch(`${getApiUrl()}/bookings/${bookingId}/special-requests/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status })

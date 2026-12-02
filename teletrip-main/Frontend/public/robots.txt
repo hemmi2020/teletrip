@@ -1,3 +1,9 @@
-# Disallow all web crawlers during private preview
 User-agent: *
-Disallow: /
+Allow: /
+Disallow: /admin/
+Disallow: /account
+Disallow: /checkout
+Disallow: /payment/
+Disallow: /api/
+
+Sitemap: https://www.telitrip.com/sitemap.xml

@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { body, param, query } = require('express-validator');
 const userDashboardController = require('../controllers/userdashboard.controller');
-const { authUser } = require('../middlewares/auth.middleware');
+const { authUser, requireAdmin } = require('../middlewares/auth.middleware');
 const { validateRequest } = require('../middlewares/validation.middleware');
 const upload = require('../middlewares/upload.middleware');
 
@@ -66,8 +66,8 @@ const bookingValidation = [
     .isInt({ min: 1, max: 10 })
     .withMessage('Number of rooms must be between 1 and 10'),
   body('totalAmount')
-    .isFloat({ min: 0 })
-    .withMessage('Total amount must be a positive number')
+    .isFloat({ gt: 0 })
+    .withMessage('Total amount must be greater than 0')
 ];
 
 const reviewValidation = [
@@ -428,7 +428,9 @@ router.get('/insights/travel',
 );
 
 
-router.get('/test-queries', authUser, userDashboardController.testQueries); 
+if (process.env.NODE_ENV !== 'production') {
+  router.get('/test-queries', ...requireAdmin, userDashboardController.testQueries);
+}
 router.get('/payments/pending', 
   authUser, 
   userDashboardController.getPendingPayments

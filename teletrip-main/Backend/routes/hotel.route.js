@@ -1,6 +1,6 @@
 const express = require('express');
 const crypto = require('crypto');
-const { authUser } = require('../middlewares/auth.middleware');
+const { authUser, requireAdmin } = require('../middlewares/auth.middleware');
 const router = express.Router();
 const fetch = require('node-fetch');
 const { addLog } = require('../services/certificationLogger');
@@ -19,6 +19,94 @@ const HOTELBEDS_ENV = (process.env.HOTELBEDS_ENV || 'test').toLowerCase();
 const HOTELBEDS_BASE_URL = process.env.HOTELBEDS_BASE_URL || (
     HOTELBEDS_ENV === 'live' ? 'https://api-mtls.hotelbeds.com' : 'https://api-mtls.test.hotelbeds.com'
 );
+
+function getHotelbedsCredentials() {
+    const apiKey = process.env.HOTELBEDS_API_KEY || HOTELBEDS_API_KEY;
+    const secret = process.env.HOTELBEDS_SECRET || HOTELBEDS_SECRET;
+    if (!apiKey || !secret) {
+        return null;
+    }
+    return { apiKey, secret };
+}
+
+function getHotelbedsBaseUrl() {
+    const env = (process.env.HOTELBEDS_ENV || HOTELBEDS_ENV || 'test').toLowerCase();
+    return process.env.HOTELBEDS_BASE_URL || (
+        env === 'live' ? 'https://api-mtls.hotelbeds.com' : 'https://api-mtls.test.hotelbeds.com'
+    );
+}
+
+function safeJsonParse(text) {
+    if (!text || typeof text !== 'string') return null;
+    try {
+        return JSON.parse(text);
+    } catch {
+        return null;
+    }
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+        return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+function mapHbxHttpError(status, responseText, fallbackMessage = 'Hotel supplier request failed') {
+    const parsed = safeJsonParse(responseText);
+    const rawMsg = parsed?.error?.message || '';
+    if (status === 401 || status === 403) {
+        return { statusCode: 502, error: 'Hotel supplier authentication error' };
+    }
+    if (status === 429) {
+        return { statusCode: 429, error: 'Too many requests to hotel supplier. Please retry shortly.' };
+    }
+    if (status >= 500) {
+        return { statusCode: 502, error: 'Hotel supplier service temporarily unavailable' };
+    }
+    if (rawMsg) {
+        if (rawMsg === 'Insufficient allotment') {
+            return { statusCode: 409, error: 'This room is no longer available. Please search again for updated availability.' };
+        }
+        if (rawMsg.includes('Price has changed') || rawMsg.includes('price difference') || rawMsg.includes('Please do not retry')) {
+            return { statusCode: 409, error: 'Room price or availability has changed. Please search again for updated options.' };
+        }
+        return { statusCode: status || 400, error: rawMsg };
+    }
+    return { statusCode: status || 502, error: fallbackMessage };
+}
+
+function sendHbxHttpError(res, status, responseText, fallbackMessage) {
+    const mapped = mapHbxHttpError(status, responseText, fallbackMessage);
+    return res.status(mapped.statusCode).json({
+        success: false,
+        error: mapped.error,
+        details: responseText
+    });
+}
+
+function handleHbxCatchError(res, error, fallbackMessage = 'Internal server error') {
+    if (error.name === 'AbortError' || error.type === 'request-timeout') {
+        return res.status(504).json({
+            success: false,
+            error: 'Hotel supplier request timed out. Please try again.'
+        });
+    }
+    if (error.statusCode) {
+        return res.status(error.statusCode).json({
+            success: false,
+            error: error.message
+        });
+    }
+    return res.status(500).json({
+        success: false,
+        error: fallbackMessage,
+        message: error.message
+    });
+}
 
 // Warn if MTLS is configured but BASE_URL points to the non-MTLS endpoint
 if ((process.env.HOTELBEDS_MTLS_CERT || process.env.HOTELBEDS_MTLS_CERT_PATH) && HOTELBEDS_BASE_URL.includes('api.test.hotelbeds.com') && !HOTELBEDS_BASE_URL.includes('api-mtls')) {
@@ -43,7 +131,12 @@ function getNormalizedContentUrl(rawUrl, isLive) {
     return url;
 }
 
-const HOTELBEDS_CONTENT_URL = getNormalizedContentUrl(process.env.HOTELBEDS_CONTENT_URL, HOTELBEDS_ENV === 'live');
+function getHotelbedsContentUrl() {
+    const env = (process.env.HOTELBEDS_ENV || HOTELBEDS_ENV || 'test').toLowerCase();
+    return getNormalizedContentUrl(process.env.HOTELBEDS_CONTENT_URL, env === 'live');
+}
+
+const HOTELBEDS_CONTENT_URL = getHotelbedsContentUrl();
 console.log('[Config] Hotelbeds content URL:', HOTELBEDS_CONTENT_URL);
 const TRIPADVISOR_API_KEY = process.env.TRIPADVISOR_API_KEY;
 
@@ -56,34 +149,35 @@ function generateHotelbedsSignature(apiKey, secret, timestamp) {
 // Bedsonline APITUDE Live Health & Connection Monitor
 router.get('/hotels/apitude-status', authUser, async (req, res) => {
     const startTime = Date.now();
+    const baseUrl = getHotelbedsBaseUrl();
     try {
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
         const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
         const agent = getMTLSAgent();
 
-        const response = await fetch(`${HOTELBEDS_BASE_URL}/hotel-api/1.0/status`, {
+        const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/status`, {
             method: 'GET',
             headers: {
-                'Api-key': HOTELBEDS_API_KEY,
+                'Api-key': creds.apiKey,
                 'X-Signature': signature,
                 'Accept': 'application/json'
             },
             ...(agent && { agent }),
             timeout: 8000
-        });
+        }, 8000);
 
         const latencyMs = Date.now() - startTime;
-        let responseData = null;
-        try {
-            responseData = await response.json();
-        } catch (_) {
-            responseData = { rawStatus: response.statusText };
-        }
+        const responseText = await response.text();
+        const responseData = safeJsonParse(responseText) || { rawStatus: response.statusText };
 
         res.json({
             success: response.ok,
-            environment: HOTELBEDS_ENV,
-            baseUrl: HOTELBEDS_BASE_URL,
+            environment: (process.env.HOTELBEDS_ENV || HOTELBEDS_ENV || 'test').toLowerCase(),
+            baseUrl,
             mtlsActive: !!agent,
             statusCode: response.status,
             latencyMs,
@@ -91,12 +185,13 @@ router.get('/hotels/apitude-status', authUser, async (req, res) => {
             apitudeResponse: responseData
         });
     } catch (error) {
-        res.status(502).json({
+        const isTimeout = error.name === 'AbortError' || error.type === 'request-timeout';
+        res.status(isTimeout ? 504 : 502).json({
             success: false,
-            environment: HOTELBEDS_ENV,
-            baseUrl: HOTELBEDS_BASE_URL,
+            environment: (process.env.HOTELBEDS_ENV || HOTELBEDS_ENV || 'test').toLowerCase(),
+            baseUrl,
             latencyMs: Date.now() - startTime,
-            error: error.message
+            error: isTimeout ? 'Hotel supplier request timed out. Please try again.' : error.message
         });
     }
 });
@@ -169,7 +264,7 @@ router.post('/search-suggestions', async (req, res) => {
 
     try {
         // Use CountriesNow API as fallback (free, no auth required)
-        const response = await fetch('https://countriesnow.space/api/v0.1/countries');
+        const response = await fetchWithTimeout('https://countriesnow.space/api/v0.1/countries', {}, 10000);
 
         if (!response.ok) {
             throw new Error('Failed to fetch countries data');
@@ -225,22 +320,58 @@ router.post('/search-suggestions', async (req, res) => {
     }
 });
 
-// In-memory cache for hotel images & basic content to keep responses sub-second
+// Bounded LRU in-memory cache for hotel images & basic content
 const hotelContentCache = new Map();
+const MAX_HOTEL_CONTENT_CACHE = 2000;
+const HOTEL_CONTENT_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+function getCachedHotelContent(code) {
+    const entry = hotelContentCache.get(code);
+    if (!entry) return null;
+    if (Date.now() - entry.cachedAt >= HOTEL_CONTENT_TTL_MS) {
+        hotelContentCache.delete(code);
+        return null;
+    }
+    hotelContentCache.delete(code);
+    hotelContentCache.set(code, entry);
+    return entry.data;
+}
+
+function setCachedHotelContent(code, data) {
+    const now = Date.now();
+    if (hotelContentCache.size >= MAX_HOTEL_CONTENT_CACHE) {
+        for (const [k, v] of hotelContentCache.entries()) {
+            if (now - v.cachedAt >= HOTEL_CONTENT_TTL_MS) {
+                hotelContentCache.delete(k);
+            }
+        }
+        while (hotelContentCache.size >= MAX_HOTEL_CONTENT_CACHE) {
+            const oldestKey = hotelContentCache.keys().next().value;
+            if (oldestKey === undefined) break;
+            hotelContentCache.delete(oldestKey);
+        }
+    }
+    hotelContentCache.delete(code);
+    hotelContentCache.set(code, { data, cachedAt: now });
+}
 
 // Function to fetch hotel images and details in safe batches (max 50 codes per URL to prevent HTTP 414)
 async function fetchHotelContent(hotelCodes) {
     try {
+        const creds = getHotelbedsCredentials();
+        if (!creds) return {};
+
         const cleanCodes = [...new Set((Array.isArray(hotelCodes) ? hotelCodes : [hotelCodes]).map(c => parseInt(c)).filter(Boolean))];
         if (cleanCodes.length === 0) return {};
 
         const contentMap = {};
         const missingCodes = [];
 
-        // Check in-memory cache first
+        // Check bounded TTL cache first
         for (const code of cleanCodes) {
-            if (hotelContentCache.has(code)) {
-                contentMap[code] = hotelContentCache.get(code);
+            const cached = getCachedHotelContent(code);
+            if (cached) {
+                contentMap[code] = cached;
             } else {
                 missingCodes.push(code);
             }
@@ -258,29 +389,29 @@ async function fetchHotelContent(hotelCodes) {
             await Promise.all(chunks.map(async (chunk) => {
                 try {
                     const timestamp = Math.floor(Date.now() / 1000);
-                    const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+                    const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
                     const codesParam = chunk.join(',');
-                    const contentUrl = `${HOTELBEDS_CONTENT_URL}/hotels?fields=images,facilities,amenities,accommodationTypeCode,chainCode,segmentCodes&language=ENG&from=1&to=100&codes=${codesParam}`;
+                    const contentUrl = `${getHotelbedsContentUrl()}/hotels?fields=images,facilities,amenities,accommodationTypeCode,chainCode,segmentCodes&language=ENG&from=1&to=100&codes=${codesParam}`;
 
-                    const response = await fetch(contentUrl, {
+                    const response = await fetchWithTimeout(contentUrl, {
                         method: 'GET',
                         headers: {
                             'Accept': 'application/json',
                             'Accept-Encoding': 'gzip',
-                            'Api-key': HOTELBEDS_API_KEY,
+                            'Api-key': creds.apiKey,
                             'X-Signature': signature,
                             'X-Timestamp': timestamp.toString()
                         },
                         timeout: 15000
-                    });
+                    }, 15000);
 
                     if (!response.ok) {
                         console.error(`Hotel Content API Error (status ${response.status}) for chunk of ${chunk.length} hotels`);
                         return;
                     }
 
-                    const data = await response.json();
-                    if (data.hotels && Array.isArray(data.hotels)) {
+                    const data = safeJsonParse(await response.text());
+                    if (data?.hotels && Array.isArray(data.hotels)) {
                         data.hotels.forEach(hotel => {
                             const entry = {
                                 images: hotel.images || [],
@@ -291,7 +422,7 @@ async function fetchHotelContent(hotelCodes) {
                                 segmentCodes: hotel.segmentCodes || [],
                             };
                             contentMap[hotel.code] = entry;
-                            hotelContentCache.set(hotel.code, entry);
+                            setCachedHotelContent(hotel.code, entry);
                         });
                     }
                 } catch (chunkErr) {
@@ -309,35 +440,50 @@ async function fetchHotelContent(hotelCodes) {
 
 // Function to get hotel details for a single hotel
 async function fetchHotelDetails(hotelCode) {
-    try {
-        const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+    const creds = getHotelbedsCredentials();
+    if (!creds) {
+        const err = new Error('Hotelbeds credentials not configured');
+        err.statusCode = 503;
+        throw err;
+    }
 
-        const detailsUrl = `${HOTELBEDS_CONTENT_URL}/hotels/${hotelCode}/details`;
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
+    const detailsUrl = `${getHotelbedsContentUrl()}/hotels/${hotelCode}/details`;
+    const agent = getMTLSAgent();
 
-        const agent = getMTLSAgent();
-        const response = await fetch(detailsUrl, {
-            method: 'GET',
-            headers: {
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip',
-                'Api-key': HOTELBEDS_API_KEY,
-                'X-Signature': signature,
-                'X-Timestamp': timestamp.toString()
-            },
-            ...(agent && { agent })
-        });
+    const response = await fetchWithTimeout(detailsUrl, {
+        method: 'GET',
+        headers: {
+            'Accept': 'application/json',
+            'Accept-Encoding': 'gzip',
+            'Api-key': creds.apiKey,
+            'X-Signature': signature,
+            'X-Timestamp': timestamp.toString()
+        },
+        timeout: 15000,
+        ...(agent && { agent })
+    }, 15000);
 
-        if (!response.ok) {
-            console.error('Hotel Details API Error:', response.status);
+    if (!response.ok) {
+        const errorText = await response.text();
+        console.error('Hotel Details API Error:', response.status);
+        if (response.status === 404 || response.status === 400) {
             return null;
         }
-
-        return await response.json();
-    } catch (error) {
-        console.error('Error fetching hotel details:', error);
-        return null;
+        const mapped = mapHbxHttpError(response.status, errorText, 'Failed to fetch hotel details');
+        const err = new Error(mapped.error);
+        err.statusCode = mapped.statusCode;
+        throw err;
     }
+
+    const parsed = safeJsonParse(await response.text());
+    if (!parsed) {
+        const err = new Error('Invalid response received from hotel supplier');
+        err.statusCode = 502;
+        throw err;
+    }
+    return parsed;
 }
 
 // Enhanced hotel search with images and content
@@ -410,15 +556,20 @@ router.get('/hotels/content/:hotelCode', async (req, res) => {
 
         res.json({ success: true, data: content });
     } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
+        res.status(error.status || 500).json({ success: false, error: error.message });
     }
 });
 
 // Public hotel search route (enhanced with images)
 router.post('/hotels/search', async (req, res) => {
     try {
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
         const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
 
         const searchBody = {
             ...req.body,
@@ -443,38 +594,38 @@ router.post('/hotels/search', async (req, res) => {
         }
 
         const agent = getMTLSAgent();
-        const response = await fetch(`${HOTELBEDS_BASE_URL}/hotel-api/1.0/hotels`, {
+        const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/hotels`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Api-key': HOTELBEDS_API_KEY,
+                'Api-key': creds.apiKey,
                 'X-Signature': signature,
                 'Accept': 'application/json',
                 'Accept-Encoding': 'gzip'
             },
             body: JSON.stringify(searchBody),
+            timeout: 30000,
             ...(agent && { agent })
-        });
+        }, 30000);
 
+        const responseText = await response.text();
         if (!response.ok) {
-            const errorText = await response.text();
-            console.error('Hotelbeds API Error:', response.status, errorText);
-            return res.status(response.status).json({
-                success: false,
-                error: 'Failed to fetch hotels',
-                details: errorText
-            });
+            console.error('Hotelbeds API Error:', response.status, responseText);
+            return sendHbxHttpError(res, response.status, responseText, 'Failed to fetch hotels');
         }
 
-        const data = await response.json();
+        const data = safeJsonParse(responseText);
+        if (!data) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
 
         // Log for certification
         addLog({
             step: 'Availability',
             request: {
                 method: 'POST',
-                url: `${HOTELBEDS_BASE_URL}/hotel-api/1.0/hotels`,
-                headers: { 'Content-Type': 'application/json', 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
+                url: `${baseUrl}/hotel-api/1.0/hotels`,
+                headers: { 'Content-Type': 'application/json', 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
                 body: searchBody
             },
             response: {
@@ -493,11 +644,11 @@ router.post('/hotels/search', async (req, res) => {
 
         if (data.hotels && data.hotels.hotels) {
             data.hotels.hotels = await enhanceHotelsWithContent(data.hotels.hotels);
-            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.code || req.body.destination?.name || '');
+            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '');
         }
 
         if (data && data.hotel) {
-            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.code || req.body.destination?.name || '');
+            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '');
         }
 
         res.json({
@@ -507,21 +658,20 @@ router.post('/hotels/search', async (req, res) => {
 
     } catch (error) {
         console.error('Hotel Search Error:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Internal server error',
-            message: error.message
-        });
+        return handleHbxCatchError(res, error, 'Internal server error');
     }
 });
 
 // Protected hotel search route (enhanced with images)
-router.post('/hotels/search-auth', async (req, res) => {
+router.post('/hotels/search-auth', authUser, async (req, res) => {
     try {
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
         const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
-
-        console.log('Hotel search (no auth required)');
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
 
         const searchBody = {
             ...req.body,
@@ -545,32 +695,32 @@ router.post('/hotels/search-auth', async (req, res) => {
             }
         }
 
-        const url = `${HOTELBEDS_BASE_URL}/hotel-api/1.0/hotels`;
+        const url = `${baseUrl}/hotel-api/1.0/hotels`;
         const agent = getMTLSAgent();
-        const response = await fetch(url, {
+        const response = await fetchWithTimeout(url, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Api-key': HOTELBEDS_API_KEY,
+                'Api-key': creds.apiKey,
                 'X-Signature': signature,
                 'Accept': 'application/json',
                 'Accept-Encoding': 'gzip'
             },
             body: JSON.stringify(searchBody),
+            timeout: 30000,
             ...(agent && { agent })
-        });
+        }, 30000);
 
+        const responseText = await response.text();
         if (!response.ok) {
-            const errorText = await response.text();
-            console.error('Hotelbeds API Error:', response.status, errorText);
-            return res.status(response.status).json({
-                success: false,
-                error: 'Failed to fetch hotels',
-                details: errorText
-            });
+            console.error('Hotelbeds API Error:', response.status, responseText);
+            return sendHbxHttpError(res, response.status, responseText, 'Failed to fetch hotels');
         }
 
-        const data = await response.json();
+        const data = safeJsonParse(responseText);
+        if (!data) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
 
         // Log for certification (store first 3 hotels with full details for certification)
         addLog({
@@ -578,7 +728,7 @@ router.post('/hotels/search-auth', async (req, res) => {
             request: {
                 method: 'POST',
                 url,
-                headers: { 'Content-Type': 'application/json', 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
+                headers: { 'Content-Type': 'application/json', 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
                 body: searchBody
             },
             response: {
@@ -597,11 +747,11 @@ router.post('/hotels/search-auth', async (req, res) => {
 
         if (data.hotels && data.hotels.hotels) {
             data.hotels.hotels = await enhanceHotelsWithContent(data.hotels.hotels);
-            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.code || req.body.destination?.name || '');
+            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '');
         }
 
         if (data && data.hotel) {
-            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.code || req.body.destination?.name || '');
+            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '');
         }
 
         res.json({
@@ -611,11 +761,7 @@ router.post('/hotels/search-auth', async (req, res) => {
 
     } catch (error) {
         console.error('Hotel Search Error:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Internal server error',
-            message: error.message
-        });
+        return handleHbxCatchError(res, error, 'Internal server error');
     }
 });
 
@@ -638,19 +784,20 @@ router.get('/hotels/details/:hotelCode', async (req, res) => {
         });
     } catch (error) {
         console.error('Hotel Details Error:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Failed to fetch hotel details',
-            message: error.message
-        });
+        return handleHbxCatchError(res, error, 'Failed to fetch hotel details');
     }
 });
 
-// Hotelbeds Booking Confirmation endpoint
-router.post('/hotels/book', authUser, async (req, res) => {
+// Hotelbeds Booking Confirmation endpoint (Admin only — users must pay via Checkout / HBLPay or Pay-on-Site)
+router.post('/hotels/book', ...requireAdmin, async (req, res) => {
     try {
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
         const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
 
         // Hotelbeds requirement: sourceMarket must ONLY be in availability requests, NOT in booking requests
         const bookingPayload = { ...req.body };
@@ -666,52 +813,38 @@ router.post('/hotels/book', authUser, async (req, res) => {
         }
 
         const agent = getMTLSAgent();
-        const response = await fetch(`${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings`, {
+        const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/bookings`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Api-key': HOTELBEDS_API_KEY,
+                'Api-key': creds.apiKey,
                 'X-Signature': signature,
                 'Accept': 'application/json',
                 'Accept-Encoding': 'gzip'
             },
             body: JSON.stringify(bookingPayload),
+            timeout: 65000,
             ...(agent && { agent })
-        });
+        }, 65000);
 
+        const responseText = await response.text();
         if (!response.ok) {
-            const errorText = await response.text();
-            console.error('Hotelbeds Booking Error:', response.status, errorText);
-
-            let errorMessage = 'Failed to create booking';
-            try {
-                const errorData = JSON.parse(errorText);
-                if (errorData.error?.message) {
-                    errorMessage = errorData.error.message;
-                    if (errorMessage === 'Insufficient allotment') {
-                        errorMessage = 'This room is no longer available. Please search again for updated availability.';
-                    } else if (errorMessage.includes('Price has changed') || errorMessage.includes('price difference exceeds') || errorMessage.includes('Please do not retry')) {
-                        errorMessage = 'Room price or availability has changed. Please search again for updated options.';
-                    }
-                }
-            } catch (e) { }
-
-            return res.status(response.status).json({
-                success: false,
-                error: errorMessage,
-                details: errorText
-            });
+            console.error('Hotelbeds Booking Error:', response.status, responseText);
+            return sendHbxHttpError(res, response.status, responseText, 'Failed to create booking');
         }
 
-        const data = await response.json();
+        const data = safeJsonParse(responseText);
+        if (!data) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
 
         // Log for certification
         addLog({
             step: 'Booking',
             request: {
                 method: 'POST',
-                url: `${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings`,
-                headers: { 'Content-Type': 'application/json', 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
+                url: `${baseUrl}/hotel-api/1.0/bookings`,
+                headers: { 'Content-Type': 'application/json', 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
                 body: req.body
             },
             response: {
@@ -745,21 +878,22 @@ router.post('/hotels/book', authUser, async (req, res) => {
 
     } catch (error) {
         console.error('Booking Error:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Internal server error',
-            message: error.message
-        });
+        return handleHbxCatchError(res, error, 'Internal server error');
     }
 });
 
 // CheckRate endpoint - Re-validate pricing before booking
 router.post('/hotels/checkrate', async (req, res) => {
     try {
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
         const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
 
-        const url = `${HOTELBEDS_BASE_URL}/hotel-api/1.0/checkrates`;
+        const url = `${baseUrl}/hotel-api/1.0/checkrates`;
         const checkrateAgent = getMTLSAgent();
         const checkrateBody = { ...req.body };
         delete checkrateBody.sourceMarket;
@@ -772,30 +906,30 @@ router.post('/hotels/checkrate', async (req, res) => {
             deviceInfo: 'TeleTrip Web Application'
         };
 
-        const response = await fetch(url, {
+        const response = await fetchWithTimeout(url, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Api-key': HOTELBEDS_API_KEY,
+                'Api-key': creds.apiKey,
                 'X-Signature': signature,
                 'Accept': 'application/json',
                 'Accept-Encoding': 'gzip'
             },
             body: JSON.stringify(checkrateBody),
+            timeout: 30000,
             ...(checkrateAgent && { agent: checkrateAgent })
-        });
+        }, 30000);
 
+        const responseText = await response.text();
         if (!response.ok) {
-            const errorText = await response.text();
-            console.error('Hotelbeds CheckRate Error:', response.status, errorText);
-            return res.status(response.status).json({
-                success: false,
-                error: 'Failed to check rate',
-                details: errorText
-            });
+            console.error('Hotelbeds CheckRate Error:', response.status, responseText);
+            return sendHbxHttpError(res, response.status, responseText, 'Failed to check rate');
         }
 
-        const data = await response.json();
+        const data = safeJsonParse(responseText);
+        if (!data) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
 
         // Log for certification
         addLog({
@@ -803,7 +937,7 @@ router.post('/hotels/checkrate', async (req, res) => {
             request: {
                 method: 'POST',
                 url,
-                headers: { 'Content-Type': 'application/json', 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
+                headers: { 'Content-Type': 'application/json', 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
                 body: req.body
             },
             response: {
@@ -837,11 +971,7 @@ router.post('/hotels/checkrate', async (req, res) => {
 
     } catch (error) {
         console.error('CheckRate Error:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Internal server error',
-            message: error.message
-        });
+        return handleHbxCatchError(res, error, 'Internal server error');
     }
 });
 
@@ -851,12 +981,12 @@ async function searchTripAdvisorLocation(hotelName, city) {
         const searchQuery = `${hotelName} ${city}`;
         const url = `https://api.content.tripadvisor.com/api/v1/location/search?searchQuery=${encodeURIComponent(searchQuery)}&category=hotels&language=en&key=${TRIPADVISOR_API_KEY}`;
 
-        const response = await fetch(url, {
+        const response = await fetchWithTimeout(url, {
             method: 'GET',
             headers: {
                 'accept': 'application/json'
             }
-        });
+        }, 10000);
 
         const data = await response.json();
 
@@ -876,12 +1006,12 @@ async function getTripAdvisorDetails(locationId) {
     try {
         const url = `https://api.content.tripadvisor.com/api/v1/location/${locationId}/details?language=en&key=${TRIPADVISOR_API_KEY}`;
 
-        const response = await fetch(url, {
+        const response = await fetchWithTimeout(url, {
             method: 'GET',
             headers: {
                 'accept': 'application/json'
             }
-        });
+        }, 10000);
 
         return await response.json();
     } catch (error) {
@@ -895,12 +1025,12 @@ async function getTripAdvisorReviews(locationId) {
     try {
         const url = `https://api.content.tripadvisor.com/api/v1/location/${locationId}/reviews?language=en&key=${TRIPADVISOR_API_KEY}`;
 
-        const response = await fetch(url, {
+        const response = await fetchWithTimeout(url, {
             method: 'GET',
             headers: {
                 'accept': 'application/json'
             }
-        });
+        }, 10000);
 
         return await response.json();
     } catch (error) {
@@ -1043,13 +1173,14 @@ router.get('/geocode', async (req, res) => {
         try {
             const opencageKey = process.env.GEOCODING_API_KEY;
             if (opencageKey) {
-                const response = await fetch(
+                const response = await fetchWithTimeout(
                     `https://api.opencagedata.com/geocode/v1/json?q=${encodeURIComponent(q)}&key=${opencageKey}&limit=5`,
-                    { headers: { 'User-Agent': 'TeleTrip/1.0' } }
+                    { headers: { 'User-Agent': 'TeleTrip/1.0' } },
+                    10000
                 );
                 if (response.ok) {
-                    const data = await response.json();
-                    if (data.results && data.results.length > 0) {
+                    const data = safeJsonParse(await response.text());
+                    if (data?.results && data.results.length > 0) {
                         const results = data.results.map(r => ({
                             lat: String(r.geometry.lat),
                             lon: String(r.geometry.lng),
@@ -1065,16 +1196,14 @@ router.get('/geocode', async (req, res) => {
 
         // Fallback to Nominatim
         try {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), 10000);
-            const response = await fetch(
+            const response = await fetchWithTimeout(
                 `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=5`,
-                { headers: { 'User-Agent': 'TeleTrip/1.0 (telitrip.com)' }, signal: controller.signal }
+                { headers: { 'User-Agent': 'TeleTrip/1.0 (telitrip.com)' } },
+                10000
             );
-            clearTimeout(timeout);
 
             if (response.ok) {
-                const data = await response.json();
+                const data = safeJsonParse(await response.text());
                 if (data && Array.isArray(data) && data.length > 0) {
                     return res.json({ success: true, data: data });
                 }
@@ -1096,11 +1225,16 @@ router.get('/geocode', async (req, res) => {
     }
 });
 
-// Booking List - Get all bookings with filters
-router.get('/hotels/bookings', authUser, async (req, res) => {
+// Booking List - Get all agency bookings with filters (Admin only)
+router.get('/hotels/bookings', ...requireAdmin, async (req, res) => {
     try {
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
         const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
 
         const { filterType, status, from, to, start, end, clientReference, creationUser, country, destination, hotel } = req.query;
 
@@ -1118,187 +1252,43 @@ router.get('/hotels/bookings', authUser, async (req, res) => {
         if (hotel) params.append('hotel', hotel);
 
         const agent = getMTLSAgent();
-        const response = await fetch(`${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings?${params}`, {
+        const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/bookings?${params}`, {
             method: 'GET',
             headers: {
-                'Api-key': HOTELBEDS_API_KEY,
+                'Api-key': creds.apiKey,
                 'X-Signature': signature,
                 'Accept': 'application/json',
                 'Accept-Encoding': 'gzip'
             },
+            timeout: 30000,
             ...(agent && { agent })
-        });
-
-        if (!response.ok) {
-            const errorText = await response.text();
-            return res.status(response.status).json({ success: false, error: 'Failed to fetch bookings', details: errorText });
-        }
-
-        const data = await response.json();
-        res.json({ success: true, data });
-    } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
-    }
-});
-
-// Booking Detail - Get specific booking by reference
-router.get('/hotels/bookings/:bookingId', authUser, async (req, res) => {
-    try {
-        const { bookingId } = req.params;
-        // RBAC & IDOR Verification: Ensure user is admin OR owns this booking in MongoDB
-        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
-        if (!isAdmin) {
-            const userBooking = await bookingModel.findOne({
-                $or: [{ bookingReference: bookingId }, { bookingId: bookingId }, { 'hotelBooking.reference': bookingId }],
-                user: req.user._id
-            });
-            if (!userBooking) {
-                return res.status(403).json({ success: false, error: 'Access denied. You do not own this booking.' });
-            }
-        }
-
-        const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
-        const { language } = req.query;
-
-        const url = `${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings/${bookingId}${language ? `?language=${language}` : ''}`;
-
-        const agent = getMTLSAgent();
-        const response = await fetch(url, {
-            method: 'GET',
-            headers: {
-                'Api-key': HOTELBEDS_API_KEY,
-                'X-Signature': signature,
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip'
-            },
-            ...(agent && { agent })
-        });
-
-        if (!response.ok) {
-            const errorText = await response.text();
-            return res.status(response.status).json({ success: false, error: 'Failed to fetch booking', details: errorText });
-        }
-
-        const data = await response.json();
-        res.json({ success: true, data });
-    } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
-    }
-});
-
-// Booking Change/Modification
-router.put('/hotels/bookings/:bookingId', authUser, async (req, res) => {
-    try {
-        const { bookingId } = req.params;
-        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
-        if (!isAdmin) {
-            const userBooking = await bookingModel.findOne({
-                $or: [{ bookingReference: bookingId }, { bookingId: bookingId }, { 'hotelBooking.reference': bookingId }],
-                user: req.user._id
-            });
-            if (!userBooking) {
-                return res.status(403).json({ success: false, error: 'Access denied. You do not own this booking.' });
-            }
-        }
-
-        const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
-
-        const agent = getMTLSAgent();
-        const response = await fetch(`${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings/${bookingId}`, {
-            method: 'PUT',
-            headers: {
-                'Content-Type': 'application/json',
-                'Api-key': HOTELBEDS_API_KEY,
-                'X-Signature': signature,
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip'
-            },
-            body: JSON.stringify(req.body),
-            ...(agent && { agent })
-        });
-
-        if (!response.ok) {
-            const errorText = await response.text();
-            return res.status(response.status).json({ success: false, error: 'Failed to modify booking', details: errorText });
-        }
-
-        const data = await response.json();
-        res.json({ success: true, data });
-    } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
-    }
-});
-
-// Booking Cancellation
-router.delete('/hotels/bookings/:bookingId', authUser, async (req, res) => {
-    try {
-        const { bookingId } = req.params;
-        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
-        if (!isAdmin) {
-            const userBooking = await bookingModel.findOne({
-                $or: [{ bookingReference: bookingId }, { bookingId: bookingId }, { 'hotelBooking.reference': bookingId }],
-                user: req.user._id
-            });
-            if (!userBooking) {
-                return res.status(403).json({ success: false, error: 'Access denied. You do not own this booking.' });
-            }
-        }
-
-        const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
-        const { cancellationFlag, language } = req.query;
-
-        const params = new URLSearchParams();
-        if (cancellationFlag) params.append('cancellationFlag', cancellationFlag);
-        if (language) params.append('language', language);
-
-        const url = `${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings/${bookingId}?${params}`;
-        const cancelAgent = getMTLSAgent();
-        const response = await fetch(url, {
-            method: 'DELETE',
-            headers: {
-                'Api-key': HOTELBEDS_API_KEY,
-                'X-Signature': signature,
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip'
-            },
-            ...(cancelAgent && { agent: cancelAgent })
-        });
+        }, 30000);
 
         const responseText = await response.text();
-        const responseData = responseText ? JSON.parse(responseText) : null;
-
-        // Log for certification
-        addLog({
-            step: 'Cancellation',
-            request: {
-                method: 'DELETE',
-                url,
-                headers: { 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' }
-            },
-            response: {
-                status: response.status,
-                body: responseData
-            }
-        });
-
         if (!response.ok) {
-            return res.status(response.status).json({ success: false, error: 'Failed to cancel booking', details: responseText });
+            return sendHbxHttpError(res, response.status, responseText, 'Failed to fetch bookings');
         }
 
-        res.json({ success: true, data: responseData });
+        const data = safeJsonParse(responseText);
+        if (!data) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
+        res.json({ success: true, data });
     } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
+        return handleHbxCatchError(res, error, 'Failed to fetch bookings');
     }
 });
 
-// Booking Reconfirmation - Get hotel confirmation numbers
-router.get('/hotels/bookings/reconfirmations', authUser, async (req, res) => {
+// Booking Reconfirmation - Get hotel confirmation numbers (Admin only, must precede :bookingId)
+router.get('/hotels/bookings/reconfirmations', ...requireAdmin, async (req, res) => {
     try {
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
         const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
 
         const { from, to, start, end, filterType, clientReferences, references } = req.query;
 
@@ -1312,34 +1302,239 @@ router.get('/hotels/bookings/reconfirmations', authUser, async (req, res) => {
         if (references) params.append('references', references);
 
         const agent = getMTLSAgent();
-        const response = await fetch(`${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings/reconfirmations?${params}`, {
+        const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/bookings/reconfirmations?${params}`, {
             method: 'GET',
             headers: {
-                'Api-key': HOTELBEDS_API_KEY,
+                'Api-key': creds.apiKey,
                 'X-Signature': signature,
                 'Accept': 'application/json',
                 'Accept-Encoding': 'gzip'
             },
+            timeout: 30000,
             ...(agent && { agent })
+        }, 30000);
+
+        const responseText = await response.text();
+        if (!response.ok) {
+            return sendHbxHttpError(res, response.status, responseText, 'Failed to fetch reconfirmations');
+        }
+
+        const data = safeJsonParse(responseText);
+        if (!data) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
+        res.json({ success: true, data });
+    } catch (error) {
+        return handleHbxCatchError(res, error, 'Failed to fetch reconfirmations');
+    }
+});
+
+// Booking Detail - Get specific booking by reference
+router.get('/hotels/bookings/:bookingId', authUser, async (req, res) => {
+    try {
+        const { bookingId } = req.params;
+        // RBAC & IDOR Verification: Ensure user is admin OR owns this booking in MongoDB
+        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+        if (!isAdmin) {
+            const userBooking = await bookingModel.findOne({
+                $or: [
+                    { bookingReference: bookingId },
+                    { bookingId: bookingId },
+                    { 'hotelBooking.reference': bookingId },
+                    { 'hotelBooking.confirmationNumber': bookingId }
+                ],
+                user: req.user._id
+            });
+            if (!userBooking) {
+                return res.status(403).json({ success: false, error: 'Access denied. You do not own this booking.' });
+            }
+        }
+
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
+        const timestamp = Math.floor(Date.now() / 1000);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
+        const { language } = req.query;
+
+        const url = `${baseUrl}/hotel-api/1.0/bookings/${bookingId}${language ? `?language=${language}` : ''}`;
+
+        const agent = getMTLSAgent();
+        const response = await fetchWithTimeout(url, {
+            method: 'GET',
+            headers: {
+                'Api-key': creds.apiKey,
+                'X-Signature': signature,
+                'Accept': 'application/json',
+                'Accept-Encoding': 'gzip'
+            },
+            timeout: 30000,
+            ...(agent && { agent })
+        }, 30000);
+
+        const responseText = await response.text();
+        if (!response.ok) {
+            return sendHbxHttpError(res, response.status, responseText, 'Failed to fetch booking');
+        }
+
+        const data = safeJsonParse(responseText);
+        if (!data) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
+        res.json({ success: true, data });
+    } catch (error) {
+        return handleHbxCatchError(res, error, 'Failed to fetch booking');
+    }
+});
+
+// Booking Change/Modification
+router.put('/hotels/bookings/:bookingId', authUser, async (req, res) => {
+    try {
+        const { bookingId } = req.params;
+        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+        if (!isAdmin) {
+            const userBooking = await bookingModel.findOne({
+                $or: [
+                    { bookingReference: bookingId },
+                    { bookingId: bookingId },
+                    { 'hotelBooking.reference': bookingId },
+                    { 'hotelBooking.confirmationNumber': bookingId }
+                ],
+                user: req.user._id
+            });
+            if (!userBooking) {
+                return res.status(403).json({ success: false, error: 'Access denied. You do not own this booking.' });
+            }
+        }
+
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
+        const timestamp = Math.floor(Date.now() / 1000);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
+
+        const agent = getMTLSAgent();
+        const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/bookings/${bookingId}`, {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                'Api-key': creds.apiKey,
+                'X-Signature': signature,
+                'Accept': 'application/json',
+                'Accept-Encoding': 'gzip'
+            },
+            body: JSON.stringify(req.body),
+            timeout: 30000,
+            ...(agent && { agent })
+        }, 30000);
+
+        const responseText = await response.text();
+        if (!response.ok) {
+            return sendHbxHttpError(res, response.status, responseText, 'Failed to modify booking');
+        }
+
+        const data = safeJsonParse(responseText);
+        if (!data) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
+        res.json({ success: true, data });
+    } catch (error) {
+        return handleHbxCatchError(res, error, 'Failed to modify booking');
+    }
+});
+
+// Booking Cancellation
+router.delete('/hotels/bookings/:bookingId', authUser, async (req, res) => {
+    try {
+        const { bookingId } = req.params;
+        const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
+        if (!isAdmin) {
+            const userBooking = await bookingModel.findOne({
+                $or: [
+                    { bookingReference: bookingId },
+                    { bookingId: bookingId },
+                    { 'hotelBooking.reference': bookingId },
+                    { 'hotelBooking.confirmationNumber': bookingId }
+                ],
+                user: req.user._id
+            });
+            if (!userBooking) {
+                return res.status(403).json({ success: false, error: 'Access denied. You do not own this booking.' });
+            }
+        }
+
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
+        const timestamp = Math.floor(Date.now() / 1000);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
+        const { cancellationFlag, language } = req.query;
+
+        const params = new URLSearchParams();
+        if (cancellationFlag) params.append('cancellationFlag', cancellationFlag);
+        if (language) params.append('language', language);
+
+        const url = `${baseUrl}/hotel-api/1.0/bookings/${bookingId}?${params}`;
+        const cancelAgent = getMTLSAgent();
+        const response = await fetchWithTimeout(url, {
+            method: 'DELETE',
+            headers: {
+                'Api-key': creds.apiKey,
+                'X-Signature': signature,
+                'Accept': 'application/json',
+                'Accept-Encoding': 'gzip'
+            },
+            timeout: 30000,
+            ...(cancelAgent && { agent: cancelAgent })
+        }, 30000);
+
+        const responseText = await response.text();
+        const responseData = safeJsonParse(responseText);
+
+        // Log for certification
+        addLog({
+            step: 'Cancellation',
+            request: {
+                method: 'DELETE',
+                url,
+                headers: { 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' }
+            },
+            response: {
+                status: response.status,
+                body: responseData || responseText || null
+            }
         });
 
         if (!response.ok) {
-            const errorText = await response.text();
-            return res.status(response.status).json({ success: false, error: 'Failed to fetch reconfirmations', details: errorText });
+            return sendHbxHttpError(res, response.status, responseText, 'Failed to cancel booking');
         }
 
-        const data = await response.json();
-        res.json({ success: true, data });
+        if (!responseData && responseText) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
+
+        res.json({ success: true, data: responseData });
     } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
+        return handleHbxCatchError(res, error, 'Failed to cancel booking');
     }
 });
 
 // Search availability by hotel IDs (recommended by Hotelbeds - up to 2000 per request)
 router.post('/hotels/search-by-hotels', async (req, res) => {
     try {
+        const creds = getHotelbedsCredentials();
+        if (!creds) {
+            return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
+        }
+        const baseUrl = getHotelbedsBaseUrl();
         const timestamp = Math.floor(Date.now() / 1000);
-        const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+        const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
 
         const { hotels, stay, occupancies, filter } = req.body;
 
@@ -1364,14 +1559,13 @@ router.post('/hotels/search-by-hotels', async (req, res) => {
             ...(filter && { filter })
         };
 
-        const { getMTLSAgent } = require('../config/mtls.config');
         const agent = getMTLSAgent();
 
-        const response = await fetch(`${HOTELBEDS_BASE_URL}/hotel-api/1.0/hotels`, {
+        const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/hotels`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Api-key': HOTELBEDS_API_KEY,
+                'Api-key': creds.apiKey,
                 'X-Signature': signature,
                 'Accept': 'application/json',
                 'Accept-Encoding': 'gzip'
@@ -1379,11 +1573,11 @@ router.post('/hotels/search-by-hotels', async (req, res) => {
             body: JSON.stringify(searchBody),
             timeout: 60000,
             ...(agent && { agent })
-        });
+        }, 60000);
 
+        const responseText = await response.text();
         if (!response.ok) {
-            const errorText = await response.text();
-            console.warn(`[Hotelbeds] search-by-hotels status ${response.status}:`, errorText);
+            console.warn(`[Hotelbeds] search-by-hotels status ${response.status}:`, responseText);
 
             // Hotelbeds returns 400 for invalid/uncontracted hotel codes or 404 for no rooms
             // Return empty hotels array so frontend can gracefully suggest similar available hotels in the area
@@ -1400,15 +1594,18 @@ router.post('/hotels/search-by-hotels', async (req, res) => {
                 });
             }
 
-            return res.status(response.status).json({ success: false, error: 'Search failed', details: errorText });
+            return sendHbxHttpError(res, response.status, responseText, 'Search failed');
         }
 
-        const data = await response.json();
+        const data = safeJsonParse(responseText);
+        if (!data) {
+            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
+        }
 
         // Log for certification
         addLog({
             step: 'Availability',
-            request: { method: 'POST', url: `${HOTELBEDS_BASE_URL}/hotel-api/1.0/hotels`, headers: { 'Content-Type': 'application/json', 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' }, body: searchBody },
+            request: { method: 'POST', url: `${baseUrl}/hotel-api/1.0/hotels`, headers: { 'Content-Type': 'application/json', 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' }, body: searchBody },
             response: { status: response.status, body: { auditData: data.auditData, hotels: { total: data.hotels?.total || 0, checkIn: data.hotels?.checkIn, checkOut: data.hotels?.checkOut, hotelsCount: data.hotels?.hotels?.length || 0 } } }
         });
 
@@ -1420,7 +1617,7 @@ router.post('/hotels/search-by-hotels', async (req, res) => {
 
         res.json({ success: true, data });
     } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
+        return handleHbxCatchError(res, error, 'Search failed');
     }
 });
 

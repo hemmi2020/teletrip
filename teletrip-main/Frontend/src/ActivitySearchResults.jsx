@@ -1,5 +1,7 @@
-import React, { useEffect, useState, useMemo, useRef } from 'react';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import DOMPurify from 'dompurify';
+import { getApiUrl } from './utils/apiConfig';
 import { Loader2, MapPin, Calendar, Users, Filter, Star, Clock, Search, X, ChevronDown, ChevronLeft, ChevronRight, ShoppingCart, CheckCircle, Compass } from 'lucide-react';
 import Header from './components/Header';
 import Footer from './components/Footer';
@@ -12,7 +14,6 @@ import AnimatedIcon from './components/common/AnimatedIcon';
 import logo from './images/Telitrip-Logo.png';
 const ActivitySearchResults = () => {
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const { addToCart } = useCart();
   const { formatPKR, convert } = useCurrency();
 
@@ -25,7 +26,6 @@ const ActivitySearchResults = () => {
   const [activities, setActivities] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [showFilters, setShowFilters] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState(null);
@@ -69,7 +69,7 @@ const ActivitySearchResults = () => {
     price: true,
   });
 
-  const API_BASE_URL = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
+  const API_BASE_URL = getApiUrl();
 
   useEffect(() => {
     let cancelled = false;
@@ -142,9 +142,21 @@ const ActivitySearchResults = () => {
     setPriceMax('');
   };
 
+  const getModalityPricingTotal = (activity, modality = null, pricing = null, adultsCount = adults) => {
+    const selectedPricing = pricing || modality?.pricing?.find(p => p.paxType === 'ADULT') || modality?.pricing?.[0];
+    const rawUnitOrTotal = parseFloat(selectedPricing?.amount ?? activity?.pricing?.amount ?? 0);
+    const rawCurrency = (selectedPricing?.currency || activity?.pricing?.currency || 'EUR').toUpperCase();
+    const isTotalRate = Boolean(selectedPricing?.rateKey && !selectedPricing?.paxType);
+    const paxCount = Math.max(1, parseInt(adultsCount) || 1);
+    const rawTotal = isTotalRate ? rawUnitOrTotal : rawUnitOrTotal * paxCount;
+    const pkrTotal = rawCurrency === 'PKR'
+      ? Math.round(rawTotal)
+      : Math.round((convert ? convert(rawTotal, rawCurrency) : null) || rawTotal);
+    return { selectedPricing, rawUnitOrTotal, rawCurrency, isTotalRate, paxCount, rawTotal, pkrTotal };
+  };
+
   const handleAddActivityToCart = (activity, modality = null, pricing = null, time = null) => {
-    const price = pricing ? parseFloat(pricing.amount || 0) : parseFloat(activity.pricing?.amount || 0);
-    const currency = pricing?.currency || activity.pricing?.currency || 'EUR';
+    const { rawCurrency, paxCount, rawTotal, pkrTotal } = getModalityPricingTotal(activity, modality, pricing, adults);
     addToCart({
       id: `activity-${activity.code}-${modality?.code || 'default'}-${selectedDate}-${time || ''}`,
       type: 'activity',
@@ -152,15 +164,19 @@ const ActivitySearchResults = () => {
       code: activity.code,
       activityCode: activity.code,
       modalityCode: modality?.code || null,
-      price,
-      currency,
+      price: pkrTotal,
+      totalPrice: pkrTotal,
+      pricePkr: pkrTotal,
+      currency: 'PKR',
+      originalAmount: rawTotal,
+      originalCurrency: rawCurrency,
       checkIn: selectedDate,
       checkOut: to,
       from: selectedDate,
       to: to,
-      guests: parseInt(adults),
-      adults: parseInt(adults),
-      paxes: Array(parseInt(adults)).fill({ age: 30 }),
+      guests: paxCount,
+      adults: paxCount,
+      paxes: Array(paxCount).fill({ age: 30 }),
       destination: activity.destination,
       country: activity.country,
       category: activity.activityFactsheetType,
@@ -272,14 +288,17 @@ const ActivitySearchResults = () => {
 
   // Compute price bounds from all activities for slider (in PKR)
   const priceBounds = useMemo(() => {
-    if (!activities.length) return { min: 0, max: 500 };
-    const prices = activities.map(a => parseFloat(a.pricing?.amount || 0)).filter(p => p > 0);
-    if (!prices.length) return { min: 0, max: 500 };
-    const minEur = Math.floor(Math.min(...prices));
-    const maxEur = Math.ceil(Math.max(...prices));
-    const minPkr = convert ? Math.floor(convert(minEur) || minEur) : minEur;
-    const maxPkr = convert ? Math.ceil(convert(maxEur) || maxEur) : maxEur;
-    return { min: minPkr, max: maxPkr };
+    if (!activities.length) return { min: 0, max: 50000 };
+    const pricesPkr = activities
+      .map(a => {
+        const raw = parseFloat(a.pricing?.amount || 0);
+        if (!raw || raw <= 0) return 0;
+        const cur = (a.pricing?.currency || 'EUR').toUpperCase();
+        return cur === 'PKR' ? raw : (convert ? (convert(raw, cur) || raw) : raw);
+      })
+      .filter(p => p > 0);
+    if (!pricesPkr.length) return { min: 0, max: 50000 };
+    return { min: Math.floor(Math.min(...pricesPkr)), max: Math.ceil(Math.max(...pricesPkr)) };
   }, [activities, convert]);
 
   const filteredActivities = useMemo(() => activities.filter(a => {
@@ -291,18 +310,24 @@ const ActivitySearchResults = () => {
     if (selectedVoucherTypes.length > 0 && !selectedVoucherTypes.includes(a.voucherType)) return false;
     if (selectedServices.length > 0) { const svcs = getActivityServices(a); if (!selectedServices.some(s => svcs.has(s))) return false; }
     const price = parseFloat(a.pricing?.amount || 0);
-    const pricePkr = convert ? (convert(price) || price) : price;
+    const cur = (a.pricing?.currency || 'EUR').toUpperCase();
+    const pricePkr = cur === 'PKR' ? price : (convert ? (convert(price, cur) || price) : price);
     if (priceMin && pricePkr < parseFloat(priceMin)) return false;
     if (priceMax && pricePkr > parseFloat(priceMax)) return false;
     return true;
   }), [activities, nameSearch, selectedCategories, selectedDaytimes, selectedRecommended, selectedSuppliers, selectedVoucherTypes, selectedServices, priceMin, priceMax, convert]);
 
   const sortedActivities = useMemo(() => [...filteredActivities].sort((a, b) => {
-    if (sortOption === 'priceLow') return parseFloat(a.pricing?.amount || 0) - parseFloat(b.pricing?.amount || 0);
-    if (sortOption === 'priceHigh') return parseFloat(b.pricing?.amount || 0) - parseFloat(a.pricing?.amount || 0);
+    const getPkr = (act) => {
+      const amt = parseFloat(act.pricing?.amount || 0);
+      const cur = (act.pricing?.currency || 'EUR').toUpperCase();
+      return cur === 'PKR' ? amt : (convert ? (convert(amt, cur) || amt) : amt);
+    };
+    if (sortOption === 'priceLow') return getPkr(a) - getPkr(b);
+    if (sortOption === 'priceHigh') return getPkr(b) - getPkr(a);
     if (sortOption === 'name') return (a.name || '').localeCompare(b.name || '');
     return 0;
-  }), [filteredActivities, sortOption]);
+  }), [filteredActivities, sortOption, convert]);
 
   if (loading) {
     return (
@@ -705,7 +730,7 @@ const ActivitySearchResults = () => {
               </div>
             ) : (
               <div className="space-y-3">
-                {sortedActivities.map((activity, idx) => (
+                {sortedActivities.map((activity) => (
                   <div key={activity.code} className="bento-card bg-white rounded-2xl overflow-hidden hover:shadow-xl transition-all duration-300 flex flex-col sm:flex-row group">
                     {/* Image */}
                     <div className="sm:w-56 lg:w-64 relative overflow-hidden flex-shrink-0">
@@ -899,7 +924,8 @@ const ActivitySearchResults = () => {
                   <div className="space-y-2">
                     {modalities.map((mod, mi) => {
                       const isSelected = selectedModality?.code === mod.code;
-                      const bestPrice = mod.pricing?.[0];
+                      const bestPrice = mod.pricing?.find(p => p.paxType === 'ADULT') || mod.pricing?.[0];
+                      const isBestTotal = Boolean(bestPrice?.rateKey && !bestPrice?.paxType);
                       return (
                         <div key={mi} onClick={() => setSelectedModality(mod)} className={`border rounded-xl p-3 transition-all cursor-pointer ${isSelected ? 'border-blue-500 bg-blue-50/50 ring-1 ring-blue-200' : 'border-gray-100 hover:border-gray-200'}`}>
                           <div className="flex items-center justify-between">
@@ -912,7 +938,12 @@ const ActivitySearchResults = () => {
                                 {mod.duration && <span className="text-[11px] text-gray-400 ml-2">{mod.duration}</span>}
                               </div>
                             </div>
-                            {bestPrice?.amount && <span className="text-[14px] font-bold text-blue-600">{formatPKR(bestPrice.amount, bestPrice.currency) || `${bestPrice.currency} ${parseFloat(bestPrice.amount).toFixed(2)}`}</span>}
+                            {bestPrice?.amount && (
+                              <div className="text-right">
+                                <span className="text-[14px] font-bold text-blue-600">{formatPKR(bestPrice.amount, bestPrice.currency || 'EUR') || `PKR ${Math.round(parseFloat(bestPrice.amount)).toLocaleString()}`}</span>
+                                <span className="block text-[10px] text-gray-400">{isBestTotal ? 'total' : 'per person'}</span>
+                              </div>
+                            )}
                           </div>
                           {isSelected && mod.pricing && mod.pricing.length > 1 && (
                             <div className="mt-2 pt-2 border-t border-blue-100 space-y-1">
@@ -982,14 +1013,17 @@ const ActivitySearchResults = () => {
                     <span className="text-[13px] font-medium text-gray-700">Total</span>
                     <span className="text-lg font-bold text-blue-600">
                       {(() => {
-                        const amt = selectedModality?.pricing?.[0]?.amount || selectedActivity.pricing?.amount || 0;
-                        return formatPKR(amt, selectedModality?.pricing?.[0]?.currency || selectedActivity.pricing?.currency) || `${selectedModality?.pricing?.[0]?.currency || selectedActivity.pricing?.currency || 'EUR'} ${parseFloat(amt).toFixed(2)}`;
+                        const { rawTotal, rawCurrency, pkrTotal } = getModalityPricingTotal(selectedActivity, selectedModality, null, adults);
+                        return formatPKR(rawTotal, rawCurrency) || `PKR ${pkrTotal.toLocaleString()}`;
                       })()}
                     </span>
                   </div>
                 </div>
                 <button
-                  onClick={() => handleAddActivityToCart(selectedActivity, selectedModality, selectedModality?.pricing?.[0], selectedTime)}
+                  onClick={() => {
+                    const chosenPricing = selectedModality?.pricing?.find(p => p.paxType === 'ADULT') || selectedModality?.pricing?.[0];
+                    handleAddActivityToCart(selectedActivity, selectedModality, chosenPricing, selectedTime);
+                  }}
                   disabled={!selectedModality || (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime)}
                   className={`w-full py-2.5 rounded-lg font-semibold text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors ${!selectedModality || (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime) ? 'bg-gray-200 text-gray-400' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
                 >
@@ -1006,10 +1040,10 @@ const ActivitySearchResults = () => {
               )}
 
               {selectedActivity.summary && (
-                <div><div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Summary</div><p className="text-[13px] text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: selectedActivity.summary }} /></div>
+                <div><div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Summary</div><p className="text-[13px] text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedActivity.summary) }} /></div>
               )}
               {selectedActivity.description && (
-                <div><div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Description</div><p className="text-[13px] text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: selectedActivity.description }} /></div>
+                <div><div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">Description</div><p className="text-[13px] text-gray-600 leading-relaxed" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(selectedActivity.description) }} /></div>
               )}
 
               {/* What's included/excluded */}

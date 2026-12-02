@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
 import {
   Search,
   MapPin,
@@ -33,6 +33,7 @@ import {
   getInstantSuggestions
 } from "../utils/instantSearchData";
 import { searchTransfers } from "../services/transfersApi";
+import { getApiBaseUrl } from "../utils/apiConfig";
 
 import "react-date-range/dist/styles.css";
 import "react-date-range/dist/theme/default.css";
@@ -42,7 +43,7 @@ const LazyDateRange = lazy(() =>
   import("react-date-range").then((mod) => ({ default: mod.DateRange }))
 );
 
-const API_BASE = import.meta.env.VITE_BASE_URL || "https://telitrip-backend.onrender.com";
+const API_BASE = getApiBaseUrl();
 
 export default function HeaderSearchModal({ isOpen, onClose }) {
   const navigate = useNavigate();
@@ -277,8 +278,6 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
   });
   const [showPickupDropdown, setShowPickupDropdown] = useState(false);
   const [showDropoffDropdown, setShowDropoffDropdown] = useState(false);
-  const [isLoadingPickup, setIsLoadingPickup] = useState(false);
-  const [isLoadingDropoff, setIsLoadingDropoff] = useState(false);
   const [filteredPickupLocations, setFilteredPickupLocations] = useState([]);
   const [filteredDropoffLocations, setFilteredDropoffLocations] = useState([]);
   const [transferDateRange, setTransferDateRange] = useState([
@@ -289,11 +288,9 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
     }
   ]);
   const [showTransferCalendar, setShowTransferCalendar] = useState(false);
-  const [transferAdults, setTransferAdults] = useState(1);
-  const [transferChildren, setTransferChildren] = useState(0);
-  const [transferInfants, setTransferInfants] = useState(0);
-  const [showTransferTravellers, setShowTransferTravellers] = useState(false);
-  const [transferError, setTransferError] = useState(null);
+  const [transferAdults] = useState(1);
+  const [transferChildren] = useState(0);
+  const [transferInfants] = useState(0);
 
   // Debounced search for pickup locations via API
   useEffect(() => {
@@ -301,7 +298,6 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
       setFilteredPickupLocations([]);
       return;
     }
-    setIsLoadingPickup(true);
     const timer = setTimeout(async () => {
       try {
         const response = await axios.get(
@@ -312,8 +308,6 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
         }
       } catch (err) {
         console.error("Error searching pickup locations:", err);
-      } finally {
-        setIsLoadingPickup(false);
       }
     }, 300);
     return () => clearTimeout(timer);
@@ -325,7 +319,6 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
       setFilteredDropoffLocations([]);
       return;
     }
-    setIsLoadingDropoff(true);
     const timer = setTimeout(async () => {
       try {
         const response = await axios.get(
@@ -336,8 +329,6 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
         }
       } catch (err) {
         console.error("Error searching dropoff locations:", err);
-      } finally {
-        setIsLoadingDropoff(false);
       }
     }, 300);
     return () => clearTimeout(timer);
@@ -362,9 +353,8 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
     }
   ]);
   const [showExperienceCalendar, setShowExperienceCalendar] = useState(false);
-  const [experienceAdults, setExperienceAdults] = useState(2);
-  const [experienceChildren, setExperienceChildren] = useState(0);
-  const [showExperienceTravellers, setShowExperienceTravellers] = useState(false);
+  const [experienceAdults] = useState(2);
+  const [experienceChildren] = useState(0);
 
   useEffect(() => {
     if (!experienceQuery.trim()) {
@@ -452,7 +442,7 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
           if (isValid(s) && isValid(e)) {
             setDateRange([{ startDate: s, endDate: e, key: "selection" }]);
           }
-        } catch (err) {}
+        } catch { /* ignore invalid date */ }
       }
 
       const roomConfigsStr = params.get("roomConfigs");
@@ -462,7 +452,7 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
           if (Array.isArray(parsed) && parsed.length > 0) {
             setRoomConfigs(parsed);
           }
-        } catch (err) {}
+        } catch { /* ignore invalid roomConfigs */ }
       } else {
         const adultsParam = parseInt(params.get("adults"), 10);
         const childrenParam = parseInt(params.get("children"), 10);
@@ -601,9 +591,7 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
     // TAB 2: TRANSFERS SUBMISSION
     // ─────────────────────────────────────────────────────────────────────────
     else if (activeTab === "transfers") {
-      setTransferError(null);
       if (!selectedPickup || !selectedDropoff) {
-        setTransferError("Please select both pickup and dropoff locations");
         return;
       }
 

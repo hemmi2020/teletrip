@@ -8,6 +8,13 @@ const currencySettingsSchema = new mongoose.Schema({
     min: 0,
     max: 100
   },
+  // Dummy crossout discount % (e.g. 20% shows higher crossed-out price, actual price stays discounted)
+  dummyDiscountPercentage: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 90
+  },
   // Service charge / transaction fee % applied to payment (e.g. 1%)
   serviceChargePercentage: {
     type: Number,

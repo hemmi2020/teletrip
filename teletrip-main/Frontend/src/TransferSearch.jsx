@@ -53,7 +53,7 @@ const TransferSearch = () => {
   // Gallery
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryIndex, setGalleryIndex] = useState(0);
-  const [galleryImages, setGalleryImages] = useState([]);
+  const [galleryImages] = useState([]);
 
   useEffect(() => {
     const sr = sessionStorage.getItem('transferResults');
@@ -78,14 +78,14 @@ const TransferSearch = () => {
         infants: parseInt(searchParams.get('infants') || '0'),
       });
     } else if (ss) {
-      try { setSearchInfo(JSON.parse(ss)); } catch { }
+      try { setSearchInfo(JSON.parse(ss)); } catch { /* ignore invalid json */ }
     }
   }, [searchParams]);
 
   // Reset modal fields when transfer changes
   useEffect(() => { setFlightCode(''); setFlightTime(''); setReturnFlightCode(''); setReturnFlightTime(''); }, [selectedTransfer]);
 
-  const transfers = results?.transfers || [];
+  const transfers = useMemo(() => results?.transfers || [], [results]);
   const hasSearched = results !== null || error !== null;
   const toggleSection = (s) => setExpandedSections(p => ({ ...p, [s]: !p[s] }));
   const toggleFilter = (arr, setArr, val) => setArr(p => p.includes(val) ? p.filter(v => v !== val) : [...p, val]);
@@ -94,18 +94,33 @@ const TransferSearch = () => {
   const dynamicTypes = useMemo(() => { const m = {}; transfers.forEach(t => { const k = t.transferType || 'OTHER'; m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); }, [transfers]);
   const dynamicCategories = useMemo(() => { const m = {}; transfers.forEach(t => { const k = t.category || 'Standard'; m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); }, [transfers]);
 
+  const getTransferPkr = (t) => {
+    const rawAmt = parseFloat(t?.price?.amount ?? t?.price?.totalAmount ?? 0);
+    if (!rawAmt || rawAmt <= 0) return 0;
+    const rawCur = (t?.price?.currency || t?.price?.currencyId || 'EUR').toUpperCase();
+    if (rawCur === 'PKR') return rawAmt;
+    return convert ? (convert(rawAmt, rawCur) || rawAmt) : rawAmt;
+  };
+
   const priceBounds = useMemo(() => {
-    if (!transfers.length) return { min: 0, max: 500 };
-    const prices = transfers.map(t => parseFloat(t.price?.amount || 0)).filter(p => p > 0);
-    if (!prices.length) return { min: 0, max: 500 };
-    const minE = Math.floor(Math.min(...prices)), maxE = Math.ceil(Math.max(...prices));
-    return { min: convert ? Math.floor(convert(minE) || minE) : minE, max: convert ? Math.ceil(convert(maxE) || maxE) : maxE };
+    if (!transfers.length) return { min: 0, max: 50000 };
+    const prices = transfers.map(t => {
+      const rawAmt = parseFloat(t?.price?.amount ?? t?.price?.totalAmount ?? 0);
+      if (!rawAmt || rawAmt <= 0) return 0;
+      const rawCur = (t?.price?.currency || t?.price?.currencyId || 'EUR').toUpperCase();
+      if (rawCur === 'PKR') return rawAmt;
+      return convert ? (convert(rawAmt, rawCur) || rawAmt) : rawAmt;
+    }).filter(p => p > 0);
+    if (!prices.length) return { min: 0, max: 50000 };
+    return { min: Math.floor(Math.min(...prices)), max: Math.ceil(Math.max(...prices)) };
   }, [transfers, convert]);
 
   const filteredTransfers = useMemo(() => transfers.filter(t => {
     if (selectedTypes.length && !selectedTypes.includes(t.transferType)) return false;
     if (selectedCategories.length && !selectedCategories.includes(t.category)) return false;
-    const pkr = convert ? (convert(parseFloat(t.price?.amount || 0)) || parseFloat(t.price?.amount || 0)) : parseFloat(t.price?.amount || 0);
+    const rawAmt = parseFloat(t?.price?.amount ?? t?.price?.totalAmount ?? 0);
+    const rawCur = (t?.price?.currency || t?.price?.currencyId || 'EUR').toUpperCase();
+    const pkr = rawCur === 'PKR' ? rawAmt : (convert ? (convert(rawAmt, rawCur) || rawAmt) : rawAmt);
     if (priceMin && pkr < parseFloat(priceMin)) return false;
     if (priceMax && pkr > parseFloat(priceMax)) return false;
     if (minCapacity && (t.maxPaxCapacity || 0) < parseInt(minCapacity)) return false;
@@ -113,12 +128,17 @@ const TransferSearch = () => {
   }), [transfers, selectedTypes, selectedCategories, priceMin, priceMax, minCapacity, convert]);
 
   const sortedTransfers = useMemo(() => [...filteredTransfers].sort((a, b) => {
-    const pa = parseFloat(a.price?.amount || 0), pb = parseFloat(b.price?.amount || 0);
+    const getPkr = (t) => {
+      const rawAmt = parseFloat(t?.price?.amount ?? t?.price?.totalAmount ?? 0);
+      const rawCur = (t?.price?.currency || t?.price?.currencyId || 'EUR').toUpperCase();
+      return rawCur === 'PKR' ? rawAmt : (convert ? (convert(rawAmt, rawCur) || rawAmt) : rawAmt);
+    };
+    const pa = getPkr(a), pb = getPkr(b);
     if (sortOption === 'price_asc') return pa - pb;
     if (sortOption === 'price_desc') return pb - pa;
     if (sortOption === 'capacity') return (b.maxPaxCapacity || 0) - (a.maxPaxCapacity || 0);
     return 0;
-  }), [filteredTransfers, sortOption]);
+  }), [filteredTransfers, sortOption, convert]);
 
   const fmtDT = (dt) => { if (!dt) return ''; try { const d = new Date(dt); return d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }); } catch { return dt; } };
   const isAirportRoute = true; // Always show flight details for all transfers
@@ -126,15 +146,27 @@ const TransferSearch = () => {
 
   const handleAddToCart = (transfer) => {
     if (!searchInfo) return;
+    const rawAmount = parseFloat(transfer.price?.amount ?? transfer.price?.totalAmount ?? 0);
+    const rawCurrency = (transfer.price?.currency || transfer.price?.currencyId || 'EUR').toUpperCase();
+    const convertedPkr = rawCurrency === 'PKR'
+      ? Math.round(rawAmount * 100) / 100
+      : (convert ? (convert(rawAmount, rawCurrency) || rawAmount) : rawAmount);
+    const pkrTotal = Math.round(convertedPkr * 100) / 100;
+    const pickupDate = searchInfo.outbound?.split('T')[0] || '';
+    const pickupTime = flightTime || searchInfo.outbound?.split('T')[1]?.slice(0, 5) || '10:00';
     addToCart({
       type: 'transfer', id: `transfer-${transfer.id}-${Date.now()}`,
       name: `${transfer.vehicle || 'Transfer'} - ${transfer.category || ''}`,
       hotelName: `${searchInfo.pickupName || searchInfo.fromCode} → ${searchInfo.dropoffName || searchInfo.toCode}`,
       rateKey: transfer.rateKey, transferType: transfer.transferType,
       vehicle: transfer.vehicle, category: transfer.category,
-      price: parseFloat(transfer.price?.amount || 0), totalPrice: parseFloat(transfer.price?.amount || 0),
-      currency: transfer.price?.currency || 'EUR',
-      checkIn: searchInfo.outbound?.split('T')[0] || '', checkOut: searchInfo.inbound?.split('T')[0] || searchInfo.outbound?.split('T')[0] || '',
+      price: pkrTotal, totalPrice: pkrTotal, pricePkr: pkrTotal,
+      currency: 'PKR',
+      originalAmount: rawAmount,
+      originalCurrency: rawCurrency,
+      pickupDate,
+      pickupTime,
+      checkIn: pickupDate, checkOut: searchInfo.inbound?.split('T')[0] || pickupDate,
       from: searchInfo.pickupName || searchInfo.fromCode, to: searchInfo.dropoffName || searchInfo.toCode,
       fromCode: searchInfo.fromCode, toCode: searchInfo.toCode, fromType: searchInfo.fromType, toType: searchInfo.toType,
       adults: searchInfo.adults || 1, children: searchInfo.children || 0, infants: searchInfo.infants || 0,
@@ -329,8 +361,8 @@ const TransferSearch = () => {
                   </div>
                 )}
                 {sortedTransfers.map((t, idx) => {
-                  const price = parseFloat(t.price?.amount || 0);
-                  const pkrPrice = formatPKR(price, t.price?.currency);
+                  const price = parseFloat(t.price?.amount ?? t.price?.totalAmount ?? 0);
+                  const pkrPrice = formatPKR(price, t.price?.currency || t.price?.currencyId || 'EUR') || `PKR ${Math.round(getTransferPkr(t)).toLocaleString()}`;
                   const typeLabel = t.transferType === 'PRIVATE' ? 'Private' : t.transferType === 'SHARED' ? 'Shared' : t.transferType || 'Transfer';
                   const details = t.transferDetails || [];
                   const durationInfo = details.find(d => /duration|journey|time|min/i.test(d.name || d.description || ''));
@@ -452,13 +484,16 @@ const TransferSearch = () => {
                     { icon: Car, color: '#22c55e', value: selectedTransfer.transferType || '—', label: 'Type' },
                     { icon: Shield, color: '#a855f7', value: selectedTransfer.cancellationPolicies?.[0]?.amount === 0 ? 'Free' : 'Fee', label: 'Cancellation' },
                     { icon: Briefcase, color: '#f59e0b', value: selectedTransfer.direction || 'ONE WAY', label: 'Direction' },
-                  ].map(({ icon: Icon, color, value, label }) => (
-                    <div key={label} className="bg-gray-50 rounded-xl p-2.5 flex flex-col items-center text-center gap-1">
-                      <Icon size={16} style={{ color, flexShrink: 0 }} />
-                      <div className="text-[11px] font-semibold text-gray-800 leading-tight">{value}</div>
-                      <div className="text-[9px] text-gray-400 leading-tight">{label}</div>
+                  ].map((stat) => {
+                    const StatIcon = stat.icon;
+                    return (
+                    <div key={stat.label} className="bg-gray-50 rounded-xl p-2.5 flex flex-col items-center text-center gap-1">
+                      <StatIcon size={16} style={{ color: stat.color, flexShrink: 0 }} />
+                      <div className="text-[11px] font-semibold text-gray-800 leading-tight">{stat.value}</div>
+                      <div className="text-[9px] text-gray-400 leading-tight">{stat.label}</div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Service Details */}
@@ -545,7 +580,7 @@ const TransferSearch = () => {
               <div style={{ flexShrink: 0, paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 60px)' }} className="border-t border-gray-100 px-4 py-3 bg-white sm:pb-3 flex items-center justify-between gap-3">
                 <div>
                   <div className="text-[10px] text-gray-400 uppercase tracking-wide">Total</div>
-                  <div className="text-[17px] font-bold text-blue-600 leading-tight">{formatPKR(parseFloat(selectedTransfer.price?.amount || 0), selectedTransfer.price?.currency) || '...'}</div>
+                  <div className="text-[17px] font-bold text-blue-600 leading-tight">{formatPKR(parseFloat(selectedTransfer.price?.amount ?? selectedTransfer.price?.totalAmount ?? 0), selectedTransfer.price?.currency || selectedTransfer.price?.currencyId || 'EUR') || '...'}</div>
                 </div>
                 <button
                   onClick={() => handleAddToCart(selectedTransfer)}

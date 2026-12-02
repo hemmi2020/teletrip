@@ -1,75 +1,158 @@
-const express = require('express'); 
-const router = express.Router(); 
-const {body} = require('express-validator');
+const express = require('express');
+const router = express.Router();
+const { body } = require('express-validator');
 const rateLimit = require('express-rate-limit');
-const userController = require('../controllers/user.controller'); 
-const authMiddleware = require('../middlewares/auth.middleware');   
+const userController = require('../controllers/user.controller');
+const authMiddleware = require('../middlewares/auth.middleware');
 const { validateRequest } = require('../middlewares/validation.middleware');
 const userModel = require('../models/user.model');
+const { verifyGoogleIdToken } = require('../utils/googleAuth.util');
 
-// Strict brute-force protection on authentication
+// Strict brute-force protection on authentication & sensitive account endpoints
 const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 10,
-    message: { success: false, message: 'Too many authentication attempts. Please try again after 15 minutes.' },
-    standardHeaders: true,
-    legacyHeaders: false
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: { success: false, message: 'Too many authentication attempts. Please try again after 15 minutes.' },
+  standardHeaders: true,
+  legacyHeaders: false
 });
- 
-router.post('/register', authLimiter, [ 
-    body('fullname.firstname').isLength({min: 3}).withMessage('First name must be atleast 3 characters long'),
+
+router.post(
+  '/register',
+  authLimiter,
+  [
+    body('fullname.firstname').isLength({ min: 3 }).withMessage('First name must be atleast 3 characters long'),
     body('email').isEmail().withMessage('Invalid Email'),
-    body('password').isLength({min: 6}).withMessage('Password must be atleast 6 characters long') 
-],validateRequest,userController.registerUser)
+    body('password').isLength({ min: 6 }).withMessage('Password must be atleast 6 characters long')
+  ],
+  validateRequest,
+  userController.registerUser
+);
 
-router.post('/login', authLimiter, [
-    body('email').isEmail().withMessage('Invalid Email'), 
-    body('password').isLength({min: 6}).withMessage('Password must be atleast 6 characters long')
-],validateRequest, userController.loginUser);
-console.log('authUser:', typeof authMiddleware.authUser);
-console.log('getUserProfile:', typeof userController.getUserProfile);   
+router.post(
+  '/login',
+  authLimiter,
+  [
+    body('email').isEmail().withMessage('Invalid Email'),
+    body('password').isLength({ min: 6 }).withMessage('Password must be atleast 6 characters long')
+  ],
+  validateRequest,
+  userController.loginUser
+);
 
-// Google OAuth Login/Signup Route
-router.post('/google-auth', async (req, res) => {
+// Google OAuth Login/Signup Route (cryptographically verified ID token)
+router.post('/google-auth', authLimiter, async (req, res) => {
   try {
-    const { email, name, googleId, picture } = req.body;
+    const idToken = req.body?.credential || req.body?.idToken;
 
-    if (!email || !googleId) {
-      return res.status(400).json({ 
-        message: 'Email and Google ID are required' 
+    if (!idToken || typeof idToken !== 'string') {
+      return res.status(400).json({
+        success: false,
+        message: 'Google ID token (credential) is required'
       });
     }
 
-    // Check if user exists
-    let user = await userModel.findOne({ email });
+    let payload;
+    try {
+      payload = await verifyGoogleIdToken(idToken);
+    } catch (verifyErr) {
+      if (verifyErr.code === 'GOOGLE_OAUTH_NOT_CONFIGURED' || verifyErr.code === 'GOOGLE_JWKS_FETCH_FAILED' || verifyErr.code === 'GOOGLE_JWKS_EMPTY') {
+        return res.status(503).json({
+          success: false,
+          message: verifyErr.code === 'GOOGLE_OAUTH_NOT_CONFIGURED'
+            ? 'Google authentication is not configured'
+            : 'Unable to verify Google credentials at this time'
+        });
+      }
+      const status = verifyErr.statusCode || 401;
+      return res.status(status).json({
+        success: false,
+        message: verifyErr.message || 'Invalid Google ID token'
+      });
+    }
+
+    const googleId = payload.sub;
+    const email = String(payload.email).trim().toLowerCase();
+    const picture = payload.picture || null;
+
+    let user = await userModel.findOne({ $or: [{ googleId }, { email }] });
 
     if (user) {
-      // User exists - update googleId if not set
+      if (user.isDeleted || (user.status && user.status !== 'active')) {
+        return res.status(403).json({
+          success: false,
+          message: 'Account is not active'
+        });
+      }
+
+      if (user.googleId && user.googleId !== googleId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Google account does not match the registered user'
+        });
+      }
+
+      if (user.email && user.email.toLowerCase() !== email) {
+        return res.status(403).json({
+          success: false,
+          message: 'Email does not match the registered Google account'
+        });
+      }
+
+      if (['admin', 'super_admin'].includes(user.role) && !user.googleId) {
+        return res.status(403).json({
+          success: false,
+          message: 'Admin accounts cannot be auto-linked via Google OAuth'
+        });
+      }
+
       if (!user.googleId) {
         user.googleId = googleId;
-        user.profilePicture = picture;
+        user.socialLogins = {
+          ...(user.socialLogins || {}),
+          google: { id: googleId, email }
+        };
+        user.isEmailVerified = true;
+        if (!user.profilePicture && picture) {
+          user.profilePicture = picture;
+        }
         await user.save();
       }
     } else {
-      // Create new user
-      const nameParts = name ? name.split(' ') : ['User', ''];
+      const fullName = typeof payload.name === 'string' ? payload.name.trim() : '';
+      const nameParts = fullName ? fullName.split(/\s+/) : [];
+      const firstname = (payload.given_name && String(payload.given_name).trim()) || nameParts[0] || 'User';
+      const lastname = (payload.family_name && String(payload.family_name).trim()) || nameParts.slice(1).join(' ').trim() || 'User';
+
       user = await userModel.create({
         googleId,
         email,
         fullname: {
-          firstname: nameParts[0] || 'User',
-          lastname: nameParts.slice(1).join(' ') || '',
+          firstname,
+          lastname
         },
         profilePicture: picture,
-        isVerified: true, // Google accounts are pre-verified
+        isEmailVerified: true,
+        status: 'active',
+        socialLogins: {
+          google: { id: googleId, email }
+        }
       });
     }
 
-    // Generate JWT token (using your existing token generation)
     const token = user.generateAuthToken();
+    const cookieOptions = {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+      maxAge: 7 * 24 * 60 * 60 * 1000
+    };
+    res.cookie('token', token, cookieOptions);
+    if (['admin', 'super_admin'].includes(user.role)) {
+      res.cookie('adminToken', token, cookieOptions);
+    }
 
-    // Return user data and token
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
       token,
       user: {
@@ -77,29 +160,34 @@ router.post('/google-auth', async (req, res) => {
         email: user.email,
         fullname: user.fullname,
         profilePicture: user.profilePicture,
-        googleId: user.googleId
+        googleId: user.googleId,
+        role: user.role || 'user'
       }
     });
-
   } catch (error) {
-    console.error('Google auth error:', error);
-    res.status(500).json({ 
-      message: 'Failed to authenticate with Google',
-      error: error.message 
+    console.error('Google auth error:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to authenticate with Google'
     });
   }
 });
 
-
-router.get('/profile', authMiddleware.authUser, userController.getUserProfile); 
+router.get('/profile', authMiddleware.authUser, userController.getUserProfile);
 router.post('/logout', authMiddleware.authUser, userController.logoutUser);
 
-// New routes for dashboard functionality
-router.put('/profile', [
-  body('fullname.firstname').optional().isLength({ min: 3 }).withMessage('First name must be at least 3 characters long'),
-  body('fullname.lastname').optional().isLength({ min: 3 }).withMessage('Last name must be at least 3 characters long'),
-  body('phone').optional().isMobilePhone().withMessage('Invalid phone number')
-], authMiddleware.authUser, userController.updateUserProfile);
+// Dashboard profile & bookings routes
+router.put(
+  '/profile',
+  authMiddleware.authUser,
+  [
+    body('fullname.firstname').optional().isLength({ min: 3 }).withMessage('First name must be at least 3 characters long'),
+    body('fullname.lastname').optional().isLength({ min: 3 }).withMessage('Last name must be at least 3 characters long'),
+    body('phone').optional().isMobilePhone().withMessage('Invalid phone number')
+  ],
+  validateRequest,
+  userController.updateUserProfile
+);
 
 router.get('/bookings', authMiddleware.authUser, userController.getUserBookings);
 router.get('/bookings/:bookingId', authMiddleware.authUser, userController.getBookingDetails);
@@ -107,37 +195,66 @@ router.put('/bookings/:bookingId/cancel', authMiddleware.authUser, userControlle
 
 router.get('/payments', authMiddleware.authUser, userController.getPaymentHistory);
 
-router.put('/preferences', [
-  body('emailNotifications').optional().isBoolean().withMessage('Email notifications must be boolean'),
-  body('twoFactorAuth').optional().isBoolean().withMessage('Two factor auth must be boolean')
-], authMiddleware.authUser, userController.updateUserPreferences);
+router.put(
+  '/preferences',
+  authMiddleware.authUser,
+  [
+    body('emailNotifications').optional().isBoolean().withMessage('Email notifications must be boolean'),
+    body('twoFactorAuth').optional().isBoolean().withMessage('Two factor auth must be boolean')
+  ],
+  validateRequest,
+  userController.updateUserPreferences
+);
 
-
-router.delete('/account', [
-  body('password').notEmpty().withMessage('Password is required for account deletion')
-], authMiddleware.authUser, userController.deleteUserAccount);
+router.delete(
+  '/account',
+  authLimiter,
+  authMiddleware.authUser,
+  [
+    body('password').notEmpty().withMessage('Password is required for account deletion')
+  ],
+  validateRequest,
+  userController.deleteUserAccount
+);
 
 // Change/Set password
-router.post('/change-password', [
-  body('newPassword').isLength({ min: 6 }).withMessage('Password must be at least 6 characters long')
-], authMiddleware.authUser, userController.changePassword);
+router.post(
+  '/change-password',
+  authLimiter,
+  authMiddleware.authUser,
+  [
+    body('newPassword').isLength({ min: 6 }).withMessage('Password must be at least 6 characters long')
+  ],
+  validateRequest,
+  userController.changePassword
+);
 
 // Forgot password
-router.post('/forgot-password', [
-  body('email').isEmail().withMessage('Valid email is required')
-], validateRequest, userController.forgotPassword);
+router.post(
+  '/forgot-password',
+  authLimiter,
+  [
+    body('email').isEmail().withMessage('Valid email is required')
+  ],
+  validateRequest,
+  userController.forgotPassword
+);
 
 // Reset password
-router.post('/reset-password/:token', [
-  body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters long'),
-  body('confirmPassword').custom((value, { req }) => {
-    if (value !== req.body.password) {
-      throw new Error('Passwords do not match');
-    }
-    return value;
-  })
-], validateRequest, userController.resetPassword);
-
-
+router.post(
+  '/reset-password/:token',
+  authLimiter,
+  [
+    body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters long'),
+    body('confirmPassword').custom((value, { req }) => {
+      if (value !== req.body.password) {
+        throw new Error('Passwords do not match');
+      }
+      return value;
+    })
+  ],
+  validateRequest,
+  userController.resetPassword
+);
 
 module.exports = router;

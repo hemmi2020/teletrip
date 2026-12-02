@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { motion } from 'framer-motion';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
   MapPin, Calendar, Users, Search, ChevronDown, X, Plus, Minus,
   Loader2, Star, Clock, Tag, Plane, Building2, Hotel, Car, Compass,
@@ -15,6 +15,7 @@ import axios from 'axios';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from './ui/sheet';
 import { Button } from './ui/button';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
+import { getApiBaseUrl } from '../utils/apiConfig';
 import 'react-date-range/dist/styles.css';
 import 'react-date-range/dist/theme/default.css';
 
@@ -23,7 +24,7 @@ const LazyDateRange = lazy(() =>
   import('react-date-range').then(mod => ({ default: mod.DateRange }))
 );
 
-const API_BASE = (import.meta.env.VITE_BASE_URL || "https://telitrip-backend.onrender.com").replace(/\/+$/, '');
+const API_BASE = getApiBaseUrl();
 
 const TABS = [
   { id: 'stays', label: 'Stays', icon: Building2 },
@@ -33,7 +34,6 @@ const TABS = [
 
 export default function HotelSearchForm({
   defaultTab = 'stays',
-  variant = 'light',
   initialValues = null,
   onSearch = null,
   className = '',
@@ -229,7 +229,7 @@ export default function HotelSearchForm({
         if (isValid(d)) {
           setTransferDateRange([{ startDate: d, endDate: d, key: 'selection' }]);
         }
-      } catch (err) { }
+      } catch { /* ignore invalid date */ }
     }
 
     // 3. Experiences URL params

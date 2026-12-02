@@ -15,6 +15,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { AnimatedIcon } from '../components/common/AnimatedIcon';
+import { getApiBaseUrl } from '../utils/apiConfig';
 
 export const FeedbackOverlay = ({ targetName = "HotelSearchExperience" }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -63,7 +64,7 @@ export const FeedbackOverlay = ({ targetName = "HotelSearchExperience" }) => {
         targetName
       };
       localStorage.setItem('design_lab_client_feedback', JSON.stringify(draft));
-    } catch (e) {
+    } catch {
       // ignore
     }
   }, [clientName, clientEmail, preferredVariant, rating, overallDirection, comments, targetName]);
@@ -118,7 +119,6 @@ export const FeedbackOverlay = ({ targetName = "HotelSearchExperience" }) => {
       const variantId = variantContainer ? variantContainer.getAttribute('data-variant') : 'General';
       const tag = el.tagName.toLowerCase();
       const text = (el.innerText || el.textContent || '').trim().slice(0, 35);
-      const selector = el.id ? `#${el.id}` : el.className ? `.${el.className.split(' ')[0]}` : tag;
 
       setSelectedElement({
         variant: variantId,
@@ -214,7 +214,7 @@ export const FeedbackOverlay = ({ targetName = "HotelSearchExperience" }) => {
     }
 
     // 2. Persist to Backend server so the development team can review it directly
-    const backendBase = import.meta.env.VITE_BASE_URL || 'https://telitrip-backend.onrender.com';
+    const backendBase = getApiBaseUrl();
     const payload = {
       clientName: clientName.trim() || 'Anonymous Client',
       clientEmail: clientEmail.trim(),
@@ -227,6 +227,17 @@ export const FeedbackOverlay = ({ targetName = "HotelSearchExperience" }) => {
     };
 
     try {
+      let authToken = null;
+      try {
+        authToken = localStorage.getItem('adminToken') || localStorage.getItem('token');
+      } catch {
+        // ignore storage errors
+      }
+      const requestHeaders = {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {})
+      };
+
       const endpoints = [
         `${backendBase}/api/design-lab/feedback`,
         `/api/design-lab/feedback`
@@ -237,7 +248,8 @@ export const FeedbackOverlay = ({ targetName = "HotelSearchExperience" }) => {
         try {
           const res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: requestHeaders,
+            credentials: 'include',
             body: JSON.stringify(payload)
           });
           if (res.ok) {
@@ -249,7 +261,7 @@ export const FeedbackOverlay = ({ targetName = "HotelSearchExperience" }) => {
             saved = true;
             break;
           }
-        } catch (innerErr) {
+        } catch {
           // try next
         }
       }

@@ -8,6 +8,8 @@ let ratesCache = {
   ttl: 3600000 // 1 hour
 };
 
+const DEFAULT_FX_SPREAD_BUFFER = 1.02;
+
 // Fallback rates to PKR if external API is unreachable
 const FALLBACK_RATES_TO_PKR = {
   AED: 75.39,
@@ -23,6 +25,10 @@ const FALLBACK_RATES_TO_PKR = {
 function fetchJSON(url) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { timeout: 4000 }, (res) => {
+      if (res.statusCode >= 400) {
+        res.resume();
+        return reject(new Error(`HTTP ${res.statusCode}`));
+      }
       let data = '';
       res.on('data', chunk => data += chunk);
       res.on('end', () => {
@@ -121,9 +127,7 @@ async function getEffectiveRates() {
   if (settings && settings.manualRates) {
     ['AED', 'EUR', 'USD', 'GBP'].forEach(cur => {
       const manual = settings.manualRates[cur];
-      if (manual && manual > 0 && settings.autoFetchRates === false) {
-        effective[cur] = manual;
-      } else if (manual && manual > 0) {
+      if (manual && manual > 0) {
         effective[cur] = manual;
       }
     });
@@ -143,6 +147,7 @@ async function getCurrencySettings() {
     rates: effective,
     exchangeRate: effective[settings?.primaryCurrency || 'AED'] || 75.39,
     commissionPercentage: settings?.commissionPercentage ?? 0,
+    dummyDiscountPercentage: settings?.dummyDiscountPercentage ?? 0,
     serviceChargePercentage: settings?.serviceChargePercentage ?? settings?.transactionFeePercentage ?? 1,
     transactionFeePercentage: settings?.serviceChargePercentage ?? settings?.transactionFeePercentage ?? 1,
     markupPerEuro: settings?.markupPerEuro || 0,
@@ -159,28 +164,55 @@ async function getCurrencySettings() {
  * @param {Object} options - { applyCommission: boolean }
  */
 async function convertCurrency(amount, fromCurrency = 'AED', options = {}) {
-  const num = parseFloat(amount) || 0;
+  const num = parseFloat(amount);
   const cur = (fromCurrency || 'AED').toUpperCase();
   const applyCommission = options.applyCommission !== false;
 
   const { effective, settings } = await getEffectiveRates();
-  const exRate = effective[cur] || effective.AED || 75.39;
+  const rawExRate = cur === 'PKR' ? 1 : (effective[cur] || effective.AED || 75.39);
+  const fxSpreadBuffer = cur === 'PKR' ? 1 : (options.fxSpreadBuffer ?? DEFAULT_FX_SPREAD_BUFFER);
+  const effectiveFx = rawExRate * fxSpreadBuffer;
 
   const commPct = settings?.commissionPercentage ?? 0;
   const servicePct = settings?.serviceChargePercentage ?? settings?.transactionFeePercentage ?? 1;
+
+  if (!Number.isFinite(num) || num <= 0) {
+    return {
+      netAmount: 0,
+      fromCurrency: cur,
+      commissionPercentage: commPct,
+      commissionAmount: 0,
+      retailAmount: 0,
+      exchangeRate: effectiveFx,
+      effectiveExchangeRate: effectiveFx,
+      baseExchangeRate: rawExRate,
+      basePKR: 0,
+      serviceChargePercentage: servicePct,
+      serviceChargeAmount: 0,
+      totalPKR: 0,
+      currency: 'PKR',
+      amountInEUR: 0,
+      markupPerEuro: settings?.markupPerEuro || 0,
+      markupAmount: 0,
+      transactionFeePercentage: servicePct,
+      transactionFee: 0,
+      subtotal: 0
+    };
+  }
 
   // 1. Commission / Markup
   const commissionAmount = applyCommission ? (num * (commPct / 100)) : 0;
   const retailAmount = num + commissionAmount;
 
-  // 2. Base PKR conversion
-  const basePKR = retailAmount * exRate;
+  // 2. Base PKR conversion (aligned with PricingEngine FX spread buffer)
+  const basePKR = retailAmount * effectiveFx;
 
   // 3. Service charge / transaction fee
-  const serviceChargeAmount = (basePKR * (servicePct / 100));
+  const serviceChargeAmount = basePKR * (servicePct / 100);
 
-  // 4. Final total PKR
-  const totalPKR = basePKR + serviceChargeAmount;
+  // 4. Final total PKR (whole-rupee ceiling matching PricingEngine.calculatePkrPrice)
+  const markedUpWithFee = retailAmount * (1 + (servicePct / 100));
+  const totalPKR = Math.ceil(markedUpWithFee * effectiveFx);
 
   return {
     netAmount: Math.round(num * 100) / 100,
@@ -188,14 +220,16 @@ async function convertCurrency(amount, fromCurrency = 'AED', options = {}) {
     commissionPercentage: commPct,
     commissionAmount: Math.round(commissionAmount * 100) / 100,
     retailAmount: Math.round(retailAmount * 100) / 100,
-    exchangeRate: exRate,
+    exchangeRate: effectiveFx,
+    effectiveExchangeRate: effectiveFx,
+    baseExchangeRate: rawExRate,
     basePKR: Math.round(basePKR * 100) / 100,
     serviceChargePercentage: servicePct,
     serviceChargeAmount: Math.round(serviceChargeAmount * 100) / 100,
-    totalPKR: Math.round(totalPKR * 100) / 100,
+    totalPKR,
     currency: 'PKR',
     // Legacy compatibility fields:
-    amountInEUR: cur === 'EUR' ? num : Math.round((num * (effective[cur] / (effective.EUR || 309.84))) * 100) / 100,
+    amountInEUR: cur === 'EUR' ? num : Math.round((num * (rawExRate / (effective.EUR || 309.84))) * 100) / 100,
     markupPerEuro: settings?.markupPerEuro || 0,
     markupAmount: Math.round(commissionAmount * 100) / 100,
     transactionFeePercentage: servicePct,
@@ -246,6 +280,9 @@ async function updateSettings(updates, adminId) {
 
   if (updates.commissionPercentage !== undefined) {
     settings.commissionPercentage = Math.max(0, Math.min(100, parseFloat(updates.commissionPercentage) || 0));
+  }
+  if (updates.dummyDiscountPercentage !== undefined) {
+    settings.dummyDiscountPercentage = Math.max(0, Math.min(90, parseFloat(updates.dummyDiscountPercentage) || 0));
   }
   if (updates.serviceChargePercentage !== undefined) {
     settings.serviceChargePercentage = Math.max(0, Math.min(20, parseFloat(updates.serviceChargePercentage) || 0));

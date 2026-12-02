@@ -52,6 +52,7 @@ import SearchLoadingScreen from './components/SearchLoadingScreen';
 import logo from './images/Telitrip-Logo.png';
 import { format, addDays } from "date-fns";
 import { TOP_HOTELS, TOP_DESTINATIONS } from "./utils/instantSearchData";
+import { getApiUrl } from "./utils/apiConfig";
 
 export const HOTEL_PLACEHOLDER_IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 500' width='800' height='500'%3E%3Crect width='100%25' height='100%25' fill='%23f1f5f9'/%3E%3Cg fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' transform='translate(360, 170)'%3E%3Cpath d='M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18'/%3E%3Cpath d='M18 10h4a2 2 0 0 1 2 2v10'/%3E%3Cpath d='M2 14h4v8'/%3E%3Cpath d='M10 6h4'/%3E%3Cpath d='M10 10h4'/%3E%3Cpath d='M10 14h4'/%3E%3Cpath d='M10 18h4'/%3E%3C/g%3E%3Ctext x='400' y='265' fill='%23475569' font-family='system-ui, -apple-system, sans-serif' font-size='15' font-weight='700' text-anchor='middle'%3EPhoto Available Soon%3C/text%3E%3Ctext x='400' y='288' fill='%2394a3b8' font-family='system-ui, -apple-system, sans-serif' font-size='12' font-weight='500' text-anchor='middle'%3ETelitrip Verified Property%3C/text%3E%3C/svg%3E";
 
@@ -121,7 +122,6 @@ const HotelSearchResults = () => {
     }
   }, [searchParams]);
   const [showFilters, setShowFilters] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [selectedAmenities, setSelectedAmenities] = useState([]);
   const [selectedAccommodationTypes, setSelectedAccommodationTypes] = useState([]);
@@ -144,6 +144,7 @@ const HotelSearchResults = () => {
   const [addressSuggestions, setAddressSuggestions] = useState([]);
   const [loadingAddress, setLoadingAddress] = useState(false);
   const addressRef = useRef(null);
+  const [showMoreFilters, setShowMoreFilters] = useState({});
   const [expandedSections, setExpandedSections] = useState({
     hotelName: true,
     board: true,
@@ -162,7 +163,6 @@ const HotelSearchResults = () => {
     sortBy: true,
   });
   const [hotelReviews, setHotelReviews] = useState({});
-  const [expandedReviews, setExpandedReviews] = useState({});
   const [loadingReviews, setLoadingReviews] = useState({});
   const [reviewsModal, setReviewsModal] = useState({
     isOpen: false,
@@ -181,7 +181,7 @@ const HotelSearchResults = () => {
   const [galleryAlbums, setGalleryAlbums] = useState(null);
   const [activeGalleryAlbum, setActiveGalleryAlbum] = useState('Rooms');
   const [hotelContentData, setHotelContentData] = useState(null);
-  const [loadingContent, setLoadingContent] = useState(false);
+  const [, setLoadingContent] = useState(false);
 
   // Touch & Swipe state for image gallery lightbox
   const touchStartXRef = useRef(0);
@@ -293,17 +293,17 @@ const HotelSearchResults = () => {
       }
     });
 
-    const orderedCategories = ['Rooms', 'General View', 'Lobby', 'Restaurant', 'Conference', 'Pool & Facilities'];
+    const orderedCategories = ['General View', 'Rooms', 'Lobby', 'Restaurant', 'Conference', 'Pool & Facilities'];
     const cleanAlbums = {};
 
-    // 1. Rooms tab first (if it has images)
-    if (rawAlbums['Rooms'].length > 0) {
-      cleanAlbums['Rooms'] = rawAlbums['Rooms'];
+    // 1. General View tab first (if it has images)
+    if (rawAlbums['General View'].length > 0) {
+      cleanAlbums['General View'] = rawAlbums['General View'];
     }
 
     // 2. Then other categories in order
     orderedCategories.forEach(cat => {
-      if (cat !== 'Rooms' && rawAlbums[cat]?.length > 0) {
+      if (cat !== 'General View' && rawAlbums[cat]?.length > 0) {
         cleanAlbums[cat] = rawAlbums[cat];
       }
     });
@@ -652,13 +652,13 @@ const HotelSearchResults = () => {
   };
 
   // Move formatCancellationPolicy outside of useEffect
-  const formatCancellationPolicy = (cancellationPolicies) => {
+  const formatCancellationPolicy = (cancellationPolicies, rateCurrency = 'AED') => {
     if (!cancellationPolicies || cancellationPolicies.length === 0) {
       return "No cancellation policy available";
     }
 
-    // Sort policies by date to find the most relevant one
-    const sortedPolicies = cancellationPolicies.sort((a, b) =>
+    // Sort policies by date without mutating the original array
+    const sortedPolicies = [...cancellationPolicies].sort((a, b) =>
       new Date(a.from) - new Date(b.from)
     );
 
@@ -675,23 +675,23 @@ const HotelSearchResults = () => {
       });
     };
 
-    const amount = parseFloat(policy.amount);
+    const amount = parseFloat(policy.amountPkr ?? policy.amount ?? 0) || 0;
+    const isPkrPolicy = policy.amountPkr !== undefined || policy.currency === 'PKR';
+    const policyCur = policy.currency || rateCurrency || 'AED';
     const fromDate = formatDate(policy.from);
     const isFuture = new Date() < new Date(policy.from);
 
+    const pkrAmount = isPkrPolicy ? amount : (convert ? convert(amount, policyCur) : null);
+    const displayAmount = pkrAmount ? `PKR ${Math.round(pkrAmount).toLocaleString()}` : `${policyCur} ${amount.toFixed(2)}`;
+
     if (amount === 0 || isFuture) {
-      const pkrAmount = convert ? convert(amount) : null;
-      const displayAmount = pkrAmount ? `PKR ${Math.round(pkrAmount).toLocaleString()}` : `EUR ${amount.toFixed(2)}`;
       return `Free cancellation until ${fromDate}${amount > 0 ? ` (fee: ${displayAmount} thereafter)` : ''}`;
     } else {
-      const pkrAmount = convert ? convert(amount) : null;
-      const displayAmount = pkrAmount ? `PKR ${Math.round(pkrAmount).toLocaleString()}` : `EUR ${amount.toFixed(2)}`;
       return `Cancellation fee: ${displayAmount} from ${fromDate}`;
     }
   };
 
-  const API_BASE_URL =
-    (import.meta.env.VITE_BASE_URL || "http://localhost:3000") + "/api";
+  const API_BASE_URL = getApiUrl();
 
   const getAuthToken = () => {
     return (
@@ -712,15 +712,6 @@ const HotelSearchResults = () => {
       },
     };
     return fetch(url, { ...defaultOptions, ...options });
-  };
-
-  const getAmenityIcon = (amenity) => {
-    const amenityData = availableAmenities.find(a => a.id === amenity);
-    if (amenityData) {
-      const IconComponent = amenityData.icon;
-      return <IconComponent className="w-5 h-5 text-blue-600" title={amenityData.name} />;
-    }
-    return null;
   };
 
   const toggleSection = (section) => {
@@ -784,6 +775,8 @@ const HotelSearchResults = () => {
     const nights = Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24));
     const totalFromAPI = parseFloat(rate.pricePkr || rate.price || rate.totalAmountPkr || rate.sellingRate || rate.net || 0);
     const pricePerNight = nights > 0 ? (totalFromAPI / nights) : totalFromAPI;
+    const baseFarePkr = rate.baseFarePkr ?? Math.round(totalFromAPI * 0.78);
+    const taxesAndFeesPkr = rate.taxesAndFeesPkr ?? Math.max(0, Math.round(totalFromAPI) - baseFarePkr);
 
     const cartItem = {
       type: 'hotel', // Add explicit type
@@ -791,6 +784,7 @@ const HotelSearchResults = () => {
       hotelId: hotel.id, hotelName: hotel.name, hotelCode: hotel.code,
       roomCode: room.code, roomName: room.name, rateKey: rate.rateKey,
       price: pricePerNight, pricePerNight, currency: rate.displayCurrency || hotel.displayCurrency || 'PKR',
+      baseFarePkr, taxesAndFeesPkr,
       checkIn, checkOut, nights, guests: adults + children, adults, children, rooms,
       childAges,
       location: `${hotel.zoneName}, ${hotel.destinationName}`,
@@ -828,6 +822,8 @@ const HotelSearchResults = () => {
       const config = roomConfigsList[parseInt(tabIdx)];
       const totalFromAPI = parseFloat(sel.rate.pricePkr || sel.rate.price || sel.rate.totalAmountPkr || sel.rate.sellingRate || sel.rate.net || 0);
       const pricePerNight = nights > 0 ? (totalFromAPI / nights) : totalFromAPI;
+      const baseFarePkr = sel.rate.baseFarePkr ?? Math.round(totalFromAPI * 0.78);
+      const taxesAndFeesPkr = sel.rate.taxesAndFeesPkr ?? Math.max(0, Math.round(totalFromAPI) - baseFarePkr);
 
       addToCart({
         type: 'hotel', // Add explicit type
@@ -835,6 +831,7 @@ const HotelSearchResults = () => {
         hotelId: hotel.id, hotelName: hotel.name, hotelCode: hotel.code,
         roomCode: sel.room.code, roomName: `${sel.room.name} (Room ${parseInt(tabIdx) + 1})`, rateKey: sel.rate.rateKey,
         price: pricePerNight, pricePerNight, currency: sel.rate.displayCurrency || hotel.displayCurrency || 'PKR',
+        baseFarePkr, taxesAndFeesPkr,
         checkIn, checkOut, nights, guests: (config.adults || 2) + (config.children || 0),
         adults: config.adults || 2, children: config.children || 0, rooms: 1,
         childAges: config.childAges || [],
@@ -971,20 +968,11 @@ const HotelSearchResults = () => {
             setShowAddressSuggestions(false);
           }
         }
-      } catch (err) { /* silent */ }
+      } catch { /* silent */ }
       finally { setLoadingAddress(false); }
     }, 400);
     return () => clearTimeout(timer);
   }, [addressSearch, searchParams]);
-
-  // HELPER FUNCTION
-  const getRatingColor = (rating) => {
-    if (rating >= 4.5) return "bg-green-600";
-    if (rating >= 3.5) return "bg-green-500";
-    if (rating >= 2.5) return "bg-yellow-500";
-    if (rating >= 1.5) return "bg-orange-500";
-    return "bg-red-600";
-  };
 
 
   useEffect(() => {
@@ -1064,7 +1052,7 @@ const HotelSearchResults = () => {
               }
               return occ;
             });
-          } catch (e) {
+          } catch {
             // Fallback to flat params
             occupancies = [{ rooms, adults, children: children > 0 ? children : 0 }];
             if (children > 0 && childAges.length > 0) {
@@ -1192,7 +1180,10 @@ const HotelSearchResults = () => {
           const cheapestRate =
             allRates.length > 0
               ? allRates.reduce((min, rate) =>
-                parseFloat(rate.net) < parseFloat(min.net) ? rate : min
+                parseFloat(rate.pricePkr ?? rate.price ?? rate.net ?? Infinity) <
+                parseFloat(min.pricePkr ?? min.price ?? min.net ?? Infinity)
+                  ? rate
+                  : min
               )
               : null;
 
@@ -1272,7 +1263,7 @@ const HotelSearchResults = () => {
             if (hotelResponse.status === 404 || hotelResponse.status === 400 || errClone?.message?.toLowerCase().includes("no hotel") || errClone?.message?.toLowerCase().includes("no availability") || errClone?.warning) {
               isNoAvailability = true;
             }
-          } catch (_) {}
+          } catch { /* ignore invalid json */ }
 
           if (hotelCode && (isNoAvailability || hotelResponse.status === 404 || hotelResponse.status === 400)) {
             shouldFallbackToDestination = true;
@@ -1403,7 +1394,6 @@ const HotelSearchResults = () => {
   const dynamicDiscounts = useMemo(() => [...new Set(hotels.flatMap(h => h.discounts))].filter(Boolean).sort(), [hotels]);
   const dynamicChains = useMemo(() => [...new Set(hotels.map(h => h.chain).filter(Boolean))].sort(), [hotels]);
   const dynamicEstablishment = useMemo(() => [...new Set(hotels.flatMap(h => h.establishmentProfiles))].filter(Boolean).sort(), [hotels]);
-  const dynamicAccommodationTypes = useMemo(() => [...new Set(hotels.map(h => h.type).filter(Boolean))], [hotels]);
 
   // Count helpers (memoized)
   const filterCounts = useMemo(() => {
@@ -1438,13 +1428,21 @@ const HotelSearchResults = () => {
 
   // Compute price bounds from all hotels for slider (in PKR)
   const priceBounds = useMemo(() => {
-    if (!hotels.length) return { min: 0, max: 1000 };
-    const prices = hotels.map(h => parseFloat(h.price)).filter(p => p > 0);
-    const minEur = Math.floor(Math.min(...prices));
-    const maxEur = Math.ceil(Math.max(...prices));
-    const minPkr = convert ? Math.floor(convert(minEur) || minEur) : minEur;
-    const maxPkr = convert ? Math.ceil(convert(maxEur) || maxEur) : maxEur;
-    return { min: minPkr, max: maxPkr, minEur, maxEur };
+    if (!hotels.length) return { min: 0, max: 100000 };
+    const prices = hotels
+      .map(h => {
+        if (h.pricePkr > 0) return parseFloat(h.pricePkr);
+        const raw = parseFloat(h.price);
+        if (h.price !== 'N/A' && !isNaN(raw) && raw > 0) {
+          return h.currency && h.currency !== 'PKR' && convert ? (convert(raw, h.currency) || raw) : raw;
+        }
+        return 0;
+      })
+      .filter(p => p > 0);
+    if (!prices.length) return { min: 0, max: 100000 };
+    const minPkr = Math.floor(Math.min(...prices));
+    const maxPkr = Math.ceil(Math.max(...prices));
+    return { min: minPkr, max: maxPkr };
   }, [hotels, convert]);
 
   // Filter hotels (memoized)
@@ -1470,8 +1468,11 @@ const HotelSearchResults = () => {
     if (selectedCancellation === "partial" && !hotel.hasPartialCancellation) return false;
     if (selectedCancellation === "nonrefundable" && (hotel.hasFreeCancellation || hotel.hasNoCancellationInfo)) return false;
     if (selectedCancellation === "notavailable" && !hotel.hasNoCancellationInfo) return false;
-    const price = parseFloat(hotel.price);
-    const pricePkr = convert ? (convert(price) || price) : price;
+    const pricePkr = hotel.pricePkr > 0
+      ? parseFloat(hotel.pricePkr)
+      : (hotel.currency && hotel.currency !== 'PKR' && convert
+          ? (convert(parseFloat(hotel.price), hotel.currency) || 0)
+          : (parseFloat(hotel.price) || 0));
     if (priceMin && pricePkr < parseFloat(priceMin)) return false;
     if (priceMax && pricePkr > parseFloat(priceMax)) return false;
     if (selectedPromos.length > 0 && !hotel.promos.some(p => selectedPromos.includes(p))) return false;
@@ -1488,10 +1489,11 @@ const HotelSearchResults = () => {
   }), [hotels, hotelNameSearch, selectedSight, addressSearch, selectedBoards, selectedCategories, selectedZones, selectedReviewRatings, hotelReviews, selectedCancellation, priceMin, priceMax, selectedPromos, selectedDiscounts, selectedChains, selectedEstablishment, selectedPackaging, selectedAmenities, selectedAccommodationTypes, convert]);
 
   const sortedHotels = useMemo(() => [...filteredHotels].sort((a, b) => {
+    const getSortablePrice = (h) => parseFloat(h.pricePkr || (h.price !== 'N/A' ? h.price : 0) || 0);
     if (sortOption === "priceLowHigh") {
-      return parseFloat(a.price || 0) - parseFloat(b.price || 0);
+      return getSortablePrice(a) - getSortablePrice(b);
     } else if (sortOption === "priceHighLow") {
-      return parseFloat(b.price || 0) - parseFloat(a.price || 0);
+      return getSortablePrice(b) - getSortablePrice(a);
     } else if (sortOption === "ratingHighLow") {
       return b.stars - a.stars;
     } else if (sortOption === "ratingLowHigh") {
@@ -1513,7 +1515,6 @@ const HotelSearchResults = () => {
   const cityParam = searchParams.get("city") || searchParams.get("destination") || "this destination";
   const countryParam = searchParams.get("country") || "";
   const hotelNameParam = searchParams.get("hotelName");
-  const hotelCodeParam = searchParams.get("hotelCode");
   const checkInParam = searchParams.get("checkIn") || "";
   const checkOutParam = searchParams.get("checkOut") || "";
   const adultsParam = searchParams.get("adults") || "2";
@@ -1525,7 +1526,7 @@ const HotelSearchResults = () => {
     try {
       const diff = Math.ceil((new Date(checkOutParam) - new Date(checkInParam)) / (1000 * 60 * 60 * 24));
       return isNaN(diff) || diff < 1 ? 1 : diff;
-    } catch (_) {
+    } catch {
       return 1;
     }
   }, [checkInParam, checkOutParam]);
@@ -1537,7 +1538,7 @@ const HotelSearchResults = () => {
       return !isNaN(d.getTime())
         ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
         : dateStr;
-    } catch (_) {
+    } catch {
       return dateStr;
     }
   };
@@ -1925,8 +1926,8 @@ const HotelSearchResults = () => {
                     {expandedSections.zone ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
                   </button>
                   {expandedSections.zone && (
-                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                      {dynamicZones.map(zone => (
+                    <div className="space-y-1.5">
+                      {(showMoreFilters.zone ? dynamicZones : dynamicZones.slice(0, 5)).map(zone => (
                         <label key={zone} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
                           <input
                             type="checkbox"
@@ -1938,6 +1939,15 @@ const HotelSearchResults = () => {
                           <span className="text-[11px] text-gray-400">{filterCounts.zones[zone] || 0}</span>
                         </label>
                       ))}
+                      {dynamicZones.length > 5 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowMoreFilters(prev => ({ ...prev, zone: !prev.zone }))}
+                          className="text-xs font-semibold text-blue-600 hover:text-blue-700 pt-1 cursor-pointer"
+                        >
+                          {showMoreFilters.zone ? 'Show less' : `Show more (${dynamicZones.length - 5})`}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2061,8 +2071,8 @@ const HotelSearchResults = () => {
                     {expandedSections.establishment ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
                   </button>
                   {expandedSections.establishment && (
-                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                      {dynamicEstablishment.map(est => (
+                    <div className="space-y-1.5">
+                      {(showMoreFilters.establishment ? dynamicEstablishment : dynamicEstablishment.slice(0, 5)).map(est => (
                         <label key={est} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
                           <input
                             type="checkbox"
@@ -2074,6 +2084,15 @@ const HotelSearchResults = () => {
                           <span className="text-[11px] text-gray-400">{filterCounts.establishment[est] || 0}</span>
                         </label>
                       ))}
+                      {dynamicEstablishment.length > 5 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowMoreFilters(prev => ({ ...prev, establishment: !prev.establishment }))}
+                          className="text-xs font-semibold text-blue-600 hover:text-blue-700 pt-1 cursor-pointer"
+                        >
+                          {showMoreFilters.establishment ? 'Show less' : `Show more (${dynamicEstablishment.length - 5})`}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2119,8 +2138,8 @@ const HotelSearchResults = () => {
                     {expandedSections.chain ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
                   </button>
                   {expandedSections.chain && (
-                    <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                      {dynamicChains.map(chain => (
+                    <div className="space-y-1.5">
+                      {(showMoreFilters.chain ? dynamicChains : dynamicChains.slice(0, 5)).map(chain => (
                         <label key={chain} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
                           <input
                             type="checkbox"
@@ -2132,6 +2151,15 @@ const HotelSearchResults = () => {
                           <span className="text-[11px] text-gray-400">{filterCounts.chains[chain] || 0}</span>
                         </label>
                       ))}
+                      {dynamicChains.length > 5 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowMoreFilters(prev => ({ ...prev, chain: !prev.chain }))}
+                          className="text-xs font-semibold text-blue-600 hover:text-blue-700 pt-1 cursor-pointer"
+                        >
+                          {showMoreFilters.chain ? 'Show less' : `Show more (${dynamicChains.length - 5})`}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2318,7 +2346,7 @@ const HotelSearchResults = () => {
 
             {/* Hotel Cards: Supports List View or 2-Column Grid on Mobile (3-Col on Desktop) */}
             <div className={viewMode === 'thumbnail' ? "grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-2.5 sm:gap-4.5 pb-6" : "space-y-4 pb-6"}>
-              {sortedHotels.slice(0, visibleCount).map((hotel, cardIndex) => {
+              {sortedHotels.slice(0, visibleCount).map((hotel) => {
                 const checkIn = searchParams.get("checkIn");
                 const checkOut = searchParams.get("checkOut");
                 const nights = checkIn && checkOut ? Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24)) : 1;
@@ -2833,7 +2861,7 @@ const HotelSearchResults = () => {
                     <p className="text-xs sm:text-sm text-gray-500 mt-1 leading-relaxed">
                       {unavailableHotelName || hotelNameParam
                         ? `The selected property has no rooms available matching your exact stay dates (${formatReadableDate(checkInParam)} → ${formatReadableDate(checkOutParam)}) and party size (${adultsParam} Adults${childrenParam !== '0' ? `, ${childrenParam} Children` : ''} · ${roomsParam} Room). You can shift dates below or explore similar available options.`
-                        : `All room allotments matching your exact stay dates and guest count are currently sold out with our wholesale bed banks.`}
+                        : `All room allotments matching your exact stay dates and guest count are currently sold out with our hotel partners.`}
                     </p>
                   </div>
                 </div>
@@ -3206,6 +3234,7 @@ const HotelSearchResults = () => {
           onClose={() => setSelectedHotel(null)}
           hotel={selectedHotel}
           hotelContentData={hotelContentData}
+          hotelReviews={hotelReviews[selectedHotel.id] || null}
           searchParams={searchParams}
           formatPKR={formatPKR}
           convert={convert}
@@ -3226,9 +3255,9 @@ const HotelSearchResults = () => {
 
             setGalleryAlbums(computedAlbums);
 
-            // Default to 'Rooms' first, else first available category, fallback to 'All'
-            const defaultAlbum = (computedAlbums['Rooms'] && computedAlbums['Rooms'].length > 0)
-              ? 'Rooms'
+            // Default to 'General View' first, else first available category, fallback to 'All'
+            const defaultAlbum = (computedAlbums['General View'] && computedAlbums['General View'].length > 0)
+              ? 'General View'
               : (Object.keys(computedAlbums).find(k => k !== 'All') || 'All');
 
             const selectedAlbum = (initialAlbum && computedAlbums[initialAlbum] && computedAlbums[initialAlbum].length > 0)
@@ -3503,7 +3532,7 @@ const HotelSearchResults = () => {
       {/* Overlay for mobile */}
       {showFilters && (
         <div
-          className="fixed inset-0 bg-black bg-opacity-50 z-30 lg:hidden"
+          className="fixed inset-0 bg-black/50 z-30 lg:hidden"
           onClick={() => setShowFilters(false)}
         />
       )}

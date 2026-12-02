@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const userModel = require('../models/user.model.js');
 const bookingModel = require('../models/booking.model.js');
 const paymentModel = require('../models/payment.model.js');
@@ -9,269 +10,274 @@ const DateUtil = require('../utils/date.util');
 const crypto = require('crypto');
 const emailService = require('../services/email.service');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
+const { isSensitiveKey } = require('../utils/querySanitizer.util');
 
+const VALID_BOOKING_STATUSES = ['pending', 'confirmed', 'cancelled', 'completed', 'refunded', 'expired', 'on_hold'];
 
+function formatValidationErrors(errors) {
+  return errors.array().map((error) => {
+    const field = error.path || error.param;
+    return {
+      field,
+      message: error.msg,
+      value: isSensitiveKey(field) ? '[REDACTED]' : error.value
+    };
+  });
+}
+
+function getCookieClearOptions() {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax'
+  };
+}
+
+async function blacklistRequestTokens(req) {
+  const bearer = req.headers.authorization?.startsWith('Bearer ')
+    ? req.headers.authorization.split(' ')[1]
+    : null;
+  const tokens = Array.from(
+    new Set([req.cookies?.token, req.cookies?.adminToken, bearer].filter((t) => typeof t === 'string' && t.length > 0))
+  );
+
+  for (const token of tokens) {
+    try {
+      await blacklistTokenModel.create({ token });
+    } catch (err) {
+      if (err?.code !== 11000) {
+        throw err;
+      }
+    }
+  }
+}
 
 module.exports.registerUser = asyncErrorHandler(async (req, res) => {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-        const formattedErrors = errors.array().map(error => ({
-            field: error.path || error.param,
-            message: error.msg,
-            value: error.value
-        }));
-        return ApiResponse.badRequest(res, 'Validation failed', formattedErrors);
-    }
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return ApiResponse.badRequest(res, 'Validation failed', formatValidationErrors(errors));
+  }
 
-    const { fullname, email, password } = req.body; 
-    const isUserAlreadyExist = await userModel.findOne({ email });
-    
-    if (isUserAlreadyExist) {
-        return ApiResponse.badRequest(res, 'Email already registered. Please login instead.');
-    }
+  const { fullname, email, password } = req.body;
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const isUserAlreadyExist = await userModel.findOne({ email: normalizedEmail });
 
-    const user = await userService.createUser({
-        firstname: fullname.firstname,
-        lastname: fullname.lastname,
-        email,
-        password: password
-    });
-    
-    const token = user.generateAuthToken();
+  if (isUserAlreadyExist) {
+    return ApiResponse.badRequest(res, 'Email already registered. Please login instead.');
+  }
 
-    // Send welcome email
-    try {
-        await emailService.sendWelcomeEmail(user);
-    } catch (emailError) {
-        console.error('Welcome email failed:', emailError);
-        // Don't fail registration if email fails
-    }
-    
-    // Use ApiResponse utility instead of res.status().json()
-    return ApiResponse.created(res, { token, user }, 'User registered successfully');
+  const user = await userService.createUser({
+    firstname: fullname.firstname,
+    lastname: fullname.lastname,
+    email: normalizedEmail,
+    password
+  });
+
+  const token = user.generateAuthToken();
+
+  try {
+    await emailService.sendWelcomeEmail(user);
+  } catch (emailError) {
+    console.error('Welcome email failed:', emailError.message);
+  }
+
+  return ApiResponse.created(res, { token, user }, 'User registered successfully');
 });
 
-
 module.exports.loginUser = asyncErrorHandler(async (req, res) => {
-    console.log('🔍 LOGIN REQUEST:', req.body); // ADD THIS
-    
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) {
-        console.log('❌ Validation errors:', errors.array()); // ADD THIS
-        const formattedErrors = errors.array().map(error => ({
-            field: error.path || error.param,
-            message: error.msg,
-            value: error.value
-        }));
-        return ApiResponse.badRequest(res, 'Validation failed', formattedErrors);
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return ApiResponse.badRequest(res, 'Validation failed', formatValidationErrors(errors));
+  }
+
+  const { email, password } = req.body;
+  const normalizedEmail = String(email).trim().toLowerCase();
+
+  const user = await userModel.findOne({ email: normalizedEmail }).select('+password');
+
+  if (!user) {
+    return ApiResponse.unauthorized(res, 'Invalid email or password');
+  }
+
+  if (user.isDeleted || (user.status && user.status !== 'active')) {
+    return ApiResponse.forbidden(res, 'Account is not active');
+  }
+
+  if (user.isLocked) {
+    return ApiResponse.error(res, 'Account is temporarily locked due to failed login attempts', 423);
+  }
+
+  if (!user.password || typeof user.password !== 'string') {
+    return ApiResponse.unauthorized(res, 'Invalid email or password');
+  }
+
+  const isMatch = await user.comparePassword(password);
+  if (!isMatch) {
+    if (typeof user.incrementFailedLogins === 'function') {
+      await user.incrementFailedLogins();
     }
+    return ApiResponse.unauthorized(res, 'Invalid email or password');
+  }
 
-    const { email, password } = req.body;
-    console.log('📧 Looking for user:', email); // ADD THIS
-    
-    const user = await userModel.findOne({ email }).select('+password');
-    console.log('👤 User found:', user ? 'YES' : 'NO'); // ADD THIS
+  if ((user.failedLoginAttempts > 0 || user.accountLockedUntil) && typeof user.resetFailedLogins === 'function') {
+    await user.resetFailedLogins();
+  }
 
-    if (!user) {
-        console.log('❌ User not found'); // ADD THIS
-        return ApiResponse.unauthorized(res, 'Invalid email or password');
+  const token = user.generateAuthToken();
+  const cookieOptions = {
+    ...getCookieClearOptions(),
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  };
+  res.cookie('token', token, cookieOptions);
+  if (['admin', 'super_admin'].includes(user.role)) {
+    res.cookie('adminToken', token, cookieOptions);
+  }
+
+  const userResponse = user.toJSON ? user.toJSON() : { ...user };
+  delete userResponse.password;
+
+  const responseData = {
+    token,
+    user: {
+      ...userResponse,
+      memberSince: DateUtil.formatDate(user.createdAt),
+      lastLogin: DateUtil.formatDateTime(new Date())
     }
+  };
 
-    console.log('🔐 Comparing password...');
-    console.log('📝 Stored hash:', user.password);
-    console.log('📝 Input password:', password);
-    const isMatch = await user.comparePassword(password);
-    console.log('🔑 Password match:', isMatch ? 'YES' : 'NO');
-    
-    if (!isMatch) {
-        console.log('❌ Password incorrect'); // ADD THIS
-        return ApiResponse.unauthorized(res, 'Invalid email or password');
-    }
-
-    const token = user.generateAuthToken();
-    const cookieOptions = {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax'
-    };
-    res.cookie('token', token, cookieOptions);
-    if (['admin', 'super_admin'].includes(user.role)) {
-        res.cookie('adminToken', token, cookieOptions);
-    }
-
-    const userResponse = user.toJSON ? user.toJSON() : user;
-    
-    const responseData = {
-        token,
-        user: {
-            ...userResponse,
-            memberSince: DateUtil.formatDate(user.createdAt),
-            lastLogin: DateUtil.formatDateTime(new Date())
-        }
-    };
-
-    console.log('✅ Login successful, sending response'); // ADD THIS
-    return ApiResponse.success(res, responseData, 'Login successful');
+  return ApiResponse.success(res, responseData, 'Login successful');
 });
 
 // Forgot password
 module.exports.forgotPassword = asyncErrorHandler(async (req, res) => {
-  const { email } = req.body;
-  
-  const user = await userModel.findOne({ email });
-  
-  if (!user) {
-    // Don't reveal whether email exists for security
-    return ApiResponse.success(res, null, 'If email exists, password reset link has been sent');
+  const normalizedEmail = String(req.body?.email || '').trim().toLowerCase();
+  const uniformMessage = 'If email exists, password reset link has been sent';
+
+  const user = await userModel.findOne({ email: normalizedEmail });
+
+  if (!user || user.isDeleted || (user.status && user.status !== 'active')) {
+    return ApiResponse.success(res, null, uniformMessage);
   }
-  
-  // Generate reset token
-  const resetToken = crypto.randomBytes(20).toString('hex');
-  
-  // Hash token and set expiry
-  user.resetPasswordToken = crypto
-    .createHash('sha256')
-    .update(resetToken)
-    .digest('hex');
-    
-  user.resetPasswordExpire = Date.now() + 10 * 60 * 1000; // 10 minutes
-  
+
+  const resetToken = typeof user.generatePasswordResetToken === 'function'
+    ? user.generatePasswordResetToken()
+    : (() => {
+        const raw = crypto.randomBytes(32).toString('hex');
+        user.passwordResetToken = crypto.createHash('sha256').update(raw).digest('hex');
+        user.passwordResetExpires = Date.now() + 10 * 60 * 1000;
+        return raw;
+      })();
+
   await user.save({ validateBeforeSave: false });
-  
-  // Send email
-  await emailService.sendPasswordResetEmail(user, resetToken);
-  
-  return ApiResponse.success(res, null, 'Password reset email sent');
+
+  try {
+    const emailResult = await emailService.sendPasswordResetEmail(user, resetToken);
+    if (emailResult && emailResult.success === false) {
+      throw new Error(emailResult.error || 'Failed to send password reset email');
+    }
+  } catch (emailErr) {
+    user.passwordResetToken = undefined;
+    user.passwordResetExpires = undefined;
+    await user.save({ validateBeforeSave: false });
+    console.error('Password reset email error:', emailErr.message);
+    return ApiResponse.error(res, 'Failed to send password reset email. Please try again later.', 500);
+  }
+
+  return ApiResponse.success(res, null, uniformMessage);
 });
 
 // Reset password
 module.exports.resetPassword = asyncErrorHandler(async (req, res) => {
   const { token } = req.params;
   const { password } = req.body;
-  
-  // Hash token to compare with database
-  const resetPasswordToken = crypto
+
+  if (!token || typeof token !== 'string') {
+    return ApiResponse.badRequest(res, 'Invalid or expired reset token');
+  }
+
+  const passwordResetToken = crypto
     .createHash('sha256')
     .update(token)
     .digest('hex');
-    
+
   const user = await userModel.findOne({
-    resetPasswordToken,
-    resetPasswordExpire: { $gt: Date.now() }
+    passwordResetToken,
+    passwordResetExpires: { $gt: Date.now() }
   });
-  
-  if (!user) {
+
+  if (!user || user.isDeleted || (user.status && user.status !== 'active')) {
     return ApiResponse.badRequest(res, 'Invalid or expired reset token');
   }
-  
-  // Set new password
-  user.password = await userModel.hashPassword(password);
-  user.resetPasswordToken = undefined;
-  user.resetPasswordExpire = undefined;
-  
+
+  // Assign plain password so pre('save') hashes once and updates passwordChangedAt
+  user.password = password;
+  user.passwordResetToken = undefined;
+  user.passwordResetExpires = undefined;
+  user.failedLoginAttempts = 0;
+  user.accountLockedUntil = undefined;
+
   await user.save();
-  
+
   return ApiResponse.success(res, null, 'Password reset successful');
-}); 
-
-
-
+});
 
 module.exports.getUserProfile = asyncErrorHandler(async (req, res) => {
-    if (!req.user) {
-        return ApiResponse.unauthorized(res, 'Authentication required');
-    }
+  if (!req.user) {
+    return ApiResponse.unauthorized(res, 'Authentication required');
+  }
 
-    const user = await userModel.findById(req.user._id).select('+password');
+  const userId = req.user._id || req.user.id;
+  const user = await userModel.findById(userId).select('+password');
 
-    if (!user) {
-        return ApiResponse.notFound(res, 'User not found');
-    }
+  if (!user) {
+    return ApiResponse.notFound(res, 'User not found');
+  }
 
-    // Format user data with utilities
-    const userData = {
-        _id: user._id,
-        fullname: user.fullname,
-        email: user.email,
-        phone: user.phone || '',
-        dateOfBirth: user.dateOfBirth,
-        googleId: user.googleId,
-        hasPassword: !!user.password,
-        address: user.address || '',
-        preferences: user.preferences || { emailNotifications: true, twoFactorAuth: false },
-        role: user.role,
-        memberSince: DateUtil.formatDate(user.createdAt),
-        lastUpdated: DateUtil.formatDateTime(user.updatedAt)
-    };
+  const userData = {
+    _id: user._id,
+    fullname: user.fullname,
+    email: user.email,
+    phone: user.phone || '',
+    dateOfBirth: user.dateOfBirth,
+    googleId: user.googleId,
+    hasPassword: !!user.password,
+    address: user.address || '',
+    preferences: user.preferences || { emailNotifications: true, twoFactorAuth: false },
+    role: user.role,
+    memberSince: DateUtil.formatDate(user.createdAt),
+    lastUpdated: DateUtil.formatDateTime(user.updatedAt)
+  };
 
-    return ApiResponse.success(res, userData, 'Profile retrieved successfully');
+  return ApiResponse.success(res, userData, 'Profile retrieved successfully');
 });
-
-
 
 module.exports.logoutUser = asyncErrorHandler(async (req, res) => {
-    const token = req.cookies?.token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.split(' ')[1] : null);
-    
-    if (token) {
-        await blacklistTokenModel.create({ token });
-    }
-    
-    res.clearCookie('token', {
-        httpOnly: true, 
-        secure: process.env.NODE_ENV === 'production'
-    });
+  await blacklistRequestTokens(req);
 
-    return ApiResponse.success(res, null, 'Logged out successfully'); 
+  const clearOpts = getCookieClearOptions();
+  res.clearCookie('token', clearOpts);
+  res.clearCookie('adminToken', clearOpts);
+
+  return ApiResponse.success(res, null, 'Logged out successfully');
 });
+
 // Update user profile
 module.exports.updateUserProfile = asyncErrorHandler(async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
-    const formattedErrors = errors.array().map(error => ({
-      field: error.path || error.param,
-      message: error.msg,
-      value: error.value
-    }));
-    return ApiResponse.badRequest(res, 'Validation failed', formattedErrors);
+    return ApiResponse.badRequest(res, 'Validation failed', formatValidationErrors(errors));
   }
 
-  const userId = req.user._id;
+  const userId = req.user._id || req.user.id;
   const { fullname, phone, address, dateOfBirth, gender, nationality } = req.body;
 
   const updateData = {};
-  
-  // Update fullname
-  if (fullname) {
-    updateData.fullname = fullname;
-  }
-  
-  // Update phone
-  if (phone !== undefined) {
-    updateData.phone = phone;
-  }
-  
-  // Update address
-  if (address !== undefined) {
-    updateData.address = address;
-  }
-  
-  // Update dateOfBirth
-  if (dateOfBirth !== undefined) {
-    updateData.dateOfBirth = dateOfBirth;
-  }
-  
-  // Update gender
-  if (gender !== undefined) {
-    updateData.gender = gender;
-  }
-  
-  // Update nationality
-  if (nationality !== undefined) {
-    updateData.nationality = nationality;
-  }
+  if (fullname) updateData.fullname = fullname;
+  if (phone !== undefined) updateData.phone = phone;
+  if (address !== undefined) updateData.address = address;
+  if (dateOfBirth !== undefined) updateData.dateOfBirth = dateOfBirth;
+  if (gender !== undefined) updateData.gender = gender;
+  if (nationality !== undefined) updateData.nationality = nationality;
 
   const updatedUser = await userModel.findByIdAndUpdate(
     userId,
@@ -288,28 +294,34 @@ module.exports.updateUserProfile = asyncErrorHandler(async (req, res) => {
 
 // Get user bookings
 module.exports.getUserBookings = asyncErrorHandler(async (req, res) => {
-  const userId = req.user._id;
+  const userId = req.user._id || req.user.id;
   const { status, page = 1, limit = 10 } = req.query;
 
-  const query = { userId };
+  const query = { user: userId };
   if (status) {
+    if (!VALID_BOOKING_STATUSES.includes(status)) {
+      return ApiResponse.badRequest(res, 'Invalid booking status filter');
+    }
     query.status = status;
   }
 
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+
   const bookings = await bookingModel.find(query)
     .sort({ createdAt: -1 })
-    .limit(limit * 1)
-    .skip((page - 1) * limit);
+    .limit(limitNum)
+    .skip((pageNum - 1) * limitNum);
 
   const total = await bookingModel.countDocuments(query);
 
   return ApiResponse.success(res, {
     bookings,
     pagination: {
-      page: parseInt(page),
-      limit: parseInt(limit),
+      page: pageNum,
+      limit: limitNum,
       total,
-      pages: Math.ceil(total / limit)
+      pages: Math.ceil(total / limitNum)
     }
   }, 'Bookings retrieved successfully');
 });
@@ -317,14 +329,16 @@ module.exports.getUserBookings = asyncErrorHandler(async (req, res) => {
 // Get single booking details
 module.exports.getBookingDetails = asyncErrorHandler(async (req, res) => {
   const { bookingId } = req.params;
-  const userId = req.user._id;
+  const userId = req.user._id || req.user.id;
+
+  const orConditions = [{ bookingReference: bookingId }, { bookingId }];
+  if (mongoose.Types.ObjectId.isValid(bookingId)) {
+    orConditions.unshift({ _id: bookingId });
+  }
 
   const booking = await bookingModel.findOne({
-    $or: [
-      { _id: bookingId },
-      { bookingId: bookingId }
-    ],
-    userId
+    $or: orConditions,
+    user: userId
   });
 
   if (!booking) {
@@ -334,73 +348,99 @@ module.exports.getBookingDetails = asyncErrorHandler(async (req, res) => {
   return ApiResponse.success(res, { booking }, 'Booking details retrieved successfully');
 });
 
-
 // Get user payment history
 module.exports.getPaymentHistory = asyncErrorHandler(async (req, res) => {
-  const userId = req.user._id;
+  const userId = req.user._id || req.user.id;
   const { page = 1, limit = 10 } = req.query;
 
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+
   const payments = await paymentModel.find({ userId })
-    .populate('bookingId', 'bookingId hotelName')
     .sort({ createdAt: -1 })
-    .limit(limit * 1)
-    .skip((page - 1) * limit);
+    .limit(limitNum)
+    .skip((pageNum - 1) * limitNum)
+    .lean();
+
+  const validBookingIds = payments
+    .map((p) => p.bookingId)
+    .filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)));
+  if (validBookingIds.length > 0) {
+    const relatedBookings = await bookingModel.find({ _id: { $in: validBookingIds } })
+      .select('bookingReference hotelBooking pricing')
+      .lean();
+    const bookingMap = new Map(relatedBookings.map((b) => [String(b._id), b]));
+    for (const p of payments) {
+      const matched = p.bookingId ? bookingMap.get(String(p.bookingId)) : null;
+      if (matched) {
+        p.booking = matched;
+      }
+    }
+  }
 
   const total = await paymentModel.countDocuments({ userId });
 
   return ApiResponse.success(res, {
     payments,
     pagination: {
-      page: parseInt(page),
-      limit: parseInt(limit),
+      page: pageNum,
+      limit: limitNum,
       total,
-      pages: Math.ceil(total / limit)
+      pages: Math.ceil(total / limitNum)
     }
   }, 'Payment history retrieved successfully');
 });
 
 // Update user preferences
 module.exports.updateUserPreferences = asyncErrorHandler(async (req, res) => {
-  const userId = req.user._id;
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return ApiResponse.badRequest(res, 'Validation failed', formatValidationErrors(errors));
+  }
+
+  const userId = req.user._id || req.user.id;
   const { emailNotifications, twoFactorAuth } = req.body;
 
   const updateData = {};
   if (emailNotifications !== undefined) {
-    updateData['preferences.emailNotifications'] = emailNotifications;
+    updateData['preferences.notifications.email'] = Boolean(emailNotifications);
   }
   if (twoFactorAuth !== undefined) {
-    updateData['preferences.twoFactorAuth'] = twoFactorAuth;
+    updateData.twoFactorEnabled = Boolean(twoFactorAuth);
   }
 
   const updatedUser = await userModel.findByIdAndUpdate(
     userId,
-    updateData,
-    { new: true }
+    Object.keys(updateData).length > 0 ? { $set: updateData } : {},
+    { new: true, runValidators: true }
   );
+
+  if (!updatedUser) {
+    return ApiResponse.notFound(res, 'User not found');
+  }
 
   return ApiResponse.success(res, {
     preferences: updatedUser.preferences
   }, 'Preferences updated successfully');
 });
 
-
 // Cancel booking
 module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
-  console.log('Cancel booking called with ID:', req.params.bookingId);
   const { bookingId } = req.params;
   const { reason } = req.body;
-  const userId = req.user._id;
+  const userId = req.user._id || req.user.id;
+
+  const orConditions = [{ bookingReference: bookingId }, { bookingId }];
+  if (mongoose.Types.ObjectId.isValid(bookingId)) {
+    orConditions.unshift({ _id: bookingId });
+  }
 
   const booking = await bookingModel.findOne({
-    $or: [
-      { _id: bookingId },
-      { bookingId: bookingId }
-    ],
+    $or: orConditions,
     user: userId
   });
 
   if (!booking) {
-    console.log('Booking not found for ID:', bookingId, 'User:', userId);
     return ApiResponse.notFound(res, 'Booking not found');
   }
 
@@ -412,78 +452,99 @@ module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
     return ApiResponse.badRequest(res, 'Cannot cancel completed booking');
   }
 
-  // Cancel with Hotelbeds if booking has Hotelbeds reference
   let cancellationReference = null;
-  let refundAmount = 0;
-  
+  let refundAmount = booking.pricing?.totalAmount ?? booking.totalAmount ?? 0;
+
   const hotelbedsReference = booking.backup?.hotelbedsBookingData?.booking?.reference
     || booking.backup?.hotelbedsBookingData?.reference
     || booking.hotelBooking?.confirmationNumber;
 
   if (hotelbedsReference) {
-    console.log('🚫 Cancelling Hotelbeds booking:', hotelbedsReference);
-    
+    booking.backup = booking.backup || {};
     const { cancelBookingWithHotelbeds } = require('../services/hotelbeds.booking.service');
     const cancellationResult = await cancelBookingWithHotelbeds(hotelbedsReference, 'CANCELLATION');
-    
+
     if (cancellationResult.success) {
       cancellationReference = cancellationResult.cancellationReference;
-      refundAmount = cancellationResult.refundAmount;
-      
-      // Store cancellation data
+      if (cancellationResult.refundAmount !== undefined) {
+        refundAmount = cancellationResult.refundAmount;
+      }
       booking.backup.hotelbedsCancellationData = cancellationResult.cancellationData;
       booking.backup.cancellationReference = cancellationReference;
-      
-      console.log('✅ Hotelbeds cancellation successful:', cancellationReference);
     } else {
-      console.error('❌ Hotelbeds cancellation failed:', cancellationResult.error);
-      // Continue with local cancellation even if Hotelbeds fails
+      console.error('Hotelbeds cancellation failed:', cancellationResult.error);
       booking.backup.hotelbedsCancellationError = cancellationResult.error;
     }
   }
 
-  // Update booking status
   booking.status = 'cancelled';
   booking.cancellationReason = reason || 'User requested cancellation';
   booking.cancelledAt = new Date();
+  booking.cancellation = {
+    ...(booking.cancellation || {}),
+    reason: reason || 'User requested cancellation',
+    cancelledAt: booking.cancelledAt,
+    cancellationReference,
+    refundAmount
+  };
   await booking.save();
 
-  // Create refund payment record if payment was made
-  if (booking.paymentStatus === 'paid') {
+  const isPaid = booking.payment?.status === 'completed' || booking.paymentStatus === 'paid';
+  if (isPaid) {
+    const primaryGuest = booking.guestInfo?.primaryGuest || {};
     const refundPayment = new paymentModel({
       userId,
       bookingId: booking._id,
       paymentId: `REF-${Date.now()}`,
-      amount: refundAmount || booking.totalAmount,
-      method: 'Refund',
+      amount: refundAmount,
+      paymentMethod: booking.payment?.method || 'hbl_account',
       status: 'pending',
+      billing: {
+        firstName: primaryGuest.firstName || req.user.fullname?.firstname || 'Guest',
+        lastName: primaryGuest.lastName || req.user.fullname?.lastname || 'User',
+        email: primaryGuest.email || req.user.email || 'guest@telitrip.com',
+        phone: primaryGuest.phone || req.user.phone || '0000000000'
+      },
+      refund: {
+        amount: refundAmount,
+        reason: reason || 'User requested cancellation',
+        refundStatus: 'pending'
+      },
       metadata: {
         cancellationReference,
-        originalAmount: booking.totalAmount
+        originalAmount: booking.pricing?.totalAmount ?? booking.totalAmount ?? refundAmount
       }
     });
     await refundPayment.save();
-    
-    booking.paymentStatus = 'refunded';
-    await booking.save();
   }
 
-  console.log('Booking cancelled successfully:', bookingId);
-  return ApiResponse.success(res, { 
+  return ApiResponse.success(res, {
     booking,
     cancellationReference,
-    refundAmount: refundAmount || booking.totalAmount
+    refundAmount
   }, 'Booking cancelled successfully');
 });
 
 module.exports.deleteUserAccount = asyncErrorHandler(async (req, res) => {
-  const userId = req.user._id;
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return ApiResponse.badRequest(res, 'Validation failed', formatValidationErrors(errors));
+  }
+
+  const userId = req.user._id || req.user.id;
   const { password } = req.body;
 
-  // Verify password before deletion
+  if (!password || typeof password !== 'string') {
+    return ApiResponse.badRequest(res, 'Password is required for account deletion');
+  }
+
   const user = await userModel.findById(userId).select('+password');
   if (!user) {
     return ApiResponse.notFound(res, 'User not found');
+  }
+
+  if (!user.password || typeof user.password !== 'string') {
+    return ApiResponse.badRequest(res, 'Cannot verify password for this account');
   }
 
   const isMatch = await user.comparePassword(password);
@@ -491,64 +552,61 @@ module.exports.deleteUserAccount = asyncErrorHandler(async (req, res) => {
     return ApiResponse.unauthorized(res, 'Invalid password');
   }
 
-  // Check for active bookings
   const activeBookings = await bookingModel.findOne({
-    userId,
-    status: { $in: ['pending', 'confirmed', 'upcoming'] }
+    user: userId,
+    status: { $in: ['pending', 'confirmed', 'on_hold'] }
   });
 
   if (activeBookings) {
     return ApiResponse.badRequest(res, 'Cannot delete account with active bookings. Please cancel or complete all bookings first.');
   }
 
-  // Delete user and related data
   await userModel.findByIdAndDelete(userId);
-  await bookingModel.deleteMany({ userId });
+  await bookingModel.deleteMany({ user: userId });
   await paymentModel.deleteMany({ userId });
 
-  // Blacklist current token
-  const token = req.cookies?.token || (req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.split(' ')[1] : null);
-  if (token) {
-    await blacklistTokenModel.create({ token });
-  }
+  await blacklistRequestTokens(req);
 
-  res.clearCookie('token');
+  const clearOpts = getCookieClearOptions();
+  res.clearCookie('token', clearOpts);
+  res.clearCookie('adminToken', clearOpts);
   return ApiResponse.success(res, null, 'Account deleted successfully');
 });
 
 // Change/Set password
 module.exports.changePassword = asyncErrorHandler(async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return ApiResponse.badRequest(res, 'Validation failed', formatValidationErrors(errors));
+  }
+
   const { currentPassword, newPassword } = req.body;
-  const userId = req.user._id;
+  const userId = req.user._id || req.user.id;
 
   if (!newPassword) {
     return ApiResponse.badRequest(res, 'New password is required');
   }
 
   const user = await userModel.findById(userId).select('+password');
-  
+
   if (!user) {
     return ApiResponse.notFound(res, 'User not found');
   }
 
-  // Check if user has existing password AND is not a Google OAuth user
-  // Google users can reset password without knowing current one
-  const hasExistingPassword = user.password && typeof user.password === 'string' && user.password.length > 0;
-  const requireCurrentPassword = hasExistingPassword && !user.googleId;
+  const hasExistingPassword = Boolean(user.password && typeof user.password === 'string' && user.password.length > 0);
+  const requireCurrentPassword = hasExistingPassword;
 
-  // If user has existing password and is NOT a Google user, require current password
   if (requireCurrentPassword) {
     if (!currentPassword) {
       return ApiResponse.badRequest(res, 'Current password is required');
     }
-    
+
     const isMatch = await user.comparePassword(currentPassword);
     if (!isMatch) {
       return ApiResponse.unauthorized(res, 'Current password is incorrect');
     }
   }
 
-  // Set or update password
   user.password = newPassword;
   await user.save();
 

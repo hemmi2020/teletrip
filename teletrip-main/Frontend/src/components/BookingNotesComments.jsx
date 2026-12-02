@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { FileText, Plus, Trash2, Edit2, Save, X } from 'lucide-react';
+import { getApiUrl } from '../utils/apiConfig';
 
 const BookingNotesComments = ({ bookingId }) => {
   const [notes, setNotes] = useState([]);
@@ -13,7 +14,7 @@ const BookingNotesComments = ({ bookingId }) => {
 
   const fetchNotes = async () => {
     try {
-      const response = await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/notes`);
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/notes`);
       const data = await response.json();
       setNotes(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -32,7 +33,7 @@ const BookingNotesComments = ({ bookingId }) => {
     };
 
     try {
-      const response = await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/notes`, {
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/notes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(note)
@@ -47,7 +48,7 @@ const BookingNotesComments = ({ bookingId }) => {
 
   const handleEditNote = async (id) => {
     try {
-      await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/notes/${id}`, {
+      await fetch(`${getApiUrl()}/bookings/${bookingId}/notes/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: editText })
@@ -62,7 +63,7 @@ const BookingNotesComments = ({ bookingId }) => {
 
   const handleDeleteNote = async (id) => {
     try {
-      await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/notes/${id}`, {
+      await fetch(`${getApiUrl()}/bookings/${bookingId}/notes/${id}`, {
         method: 'DELETE'
       });
       setNotes(notes.filter(note => note.id !== id));

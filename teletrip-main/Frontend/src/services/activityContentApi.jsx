@@ -1,4 +1,6 @@
-const API_BASE_URL = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api/activity-content';
+import { getApiUrl } from '../utils/apiConfig';
+
+const API_BASE_URL = `${getApiUrl()}/activity-content`;
 
 export const activityContentApi = {
   getCountries: async (language = 'en') => {

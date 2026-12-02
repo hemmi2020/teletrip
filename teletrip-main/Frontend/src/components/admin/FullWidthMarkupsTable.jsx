@@ -49,10 +49,10 @@ export default function FullWidthMarkupsTable({ showToast }) {
       if (result.success && result.data) {
         setRules(result.data.rules || []);
       } else {
-        showToast?.('error', result.error || 'Failed to fetch markup rules');
+        showToast?.(result.error || 'Failed to fetch markup rules', 'error');
       }
-    } catch (err) {
-      showToast?.('error', 'Error loading markup rules');
+    } catch {
+      showToast?.('Error loading markup rules', 'error');
     } finally {
       setLoading(false);
     }
@@ -101,13 +101,13 @@ export default function FullWidthMarkupsTable({ showToast }) {
     try {
       const result = await AdminDashboardAPI.toggleMarkup(id);
       if (result.success) {
-        showToast?.('success', 'Rule status updated');
+        showToast?.('Rule status updated', 'success');
         fetchRules();
       } else {
-        showToast?.('error', result.error || 'Failed to toggle status');
+        showToast?.(result.error || 'Failed to toggle status', 'error');
       }
-    } catch (err) {
-      showToast?.('error', 'Error updating rule status');
+    } catch {
+      showToast?.('Error updating rule status', 'error');
     }
   };
 
@@ -116,20 +116,20 @@ export default function FullWidthMarkupsTable({ showToast }) {
     try {
       const result = await AdminDashboardAPI.deleteMarkup(id);
       if (result.success) {
-        showToast?.('success', 'Markup rule deleted');
+        showToast?.('Markup rule deleted', 'success');
         fetchRules();
       } else {
-        showToast?.('error', result.error || 'Failed to delete rule');
+        showToast?.(result.error || 'Failed to delete rule', 'error');
       }
-    } catch (err) {
-      showToast?.('error', 'Error deleting rule');
+    } catch {
+      showToast?.('Error deleting rule', 'error');
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!formData.name.trim()) {
-      showToast?.('error', 'Please enter a rule name');
+      showToast?.('Please enter a rule name', 'error');
       return;
     }
     setSubmitting(true);
@@ -142,14 +142,14 @@ export default function FullWidthMarkupsTable({ showToast }) {
       }
 
       if (result.success) {
-        showToast?.('success', editingRule ? 'Markup rule updated' : 'Markup rule created');
+        showToast?.(editingRule ? 'Markup rule updated' : 'Markup rule created', 'success');
         setIsModalOpen(false);
         fetchRules();
       } else {
-        showToast?.('error', result.error || 'Failed to save markup rule');
+        showToast?.(result.error || 'Failed to save markup rule', 'error');
       }
-    } catch (err) {
-      showToast?.('error', 'Error saving rule');
+    } catch {
+      showToast?.('Error saving rule', 'error');
     } finally {
       setSubmitting(false);
     }

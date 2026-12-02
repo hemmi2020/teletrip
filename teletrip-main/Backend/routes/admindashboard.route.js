@@ -12,7 +12,14 @@ const requireAdmin = [authUser, requireRole(['admin', 'super_admin'])];
 // ========== VALIDATION SCHEMAS ==========
 const userStatusValidation = [
   param('userId').isMongoId().withMessage('Valid user ID is required'),
-  body('isActive').isBoolean().withMessage('Active status must be boolean'),
+  body('isActive').optional().isBoolean().withMessage('Active status must be boolean'),
+  body('status').optional().isIn(['active', 'inactive', 'suspended', 'banned']).withMessage('Invalid user status'),
+  body().custom((value) => {
+    if (value?.isActive === undefined && value?.status === undefined) {
+      throw new Error('Either isActive or status is required');
+    }
+    return true;
+  }),
   body('reason').optional().trim().isLength({ max: 500 }).withMessage('Reason cannot exceed 500 characters')
 ];
 
@@ -42,7 +49,14 @@ const hotelValidation = [
 
 const hotelStatusValidation = [
   param('hotelId').isMongoId().withMessage('Valid hotel ID is required'),
-  body('isActive').isBoolean().withMessage('Active status must be boolean'),
+  body('isActive').optional().isBoolean().withMessage('Active status must be boolean'),
+  body('status').optional().isIn(['active', 'inactive', 'rejected']).withMessage('Invalid hotel status'),
+  body().custom((value) => {
+    if (value?.isActive === undefined && value?.status === undefined) {
+      throw new Error('Either isActive or status is required');
+    }
+    return true;
+  }),
   body('reason').optional().trim().isLength({ max: 500 }).withMessage('Reason cannot exceed 500 characters')
 ];
 
@@ -428,7 +442,9 @@ router.get('/support/tickets',
     query('status').optional().isIn(['open', 'in_progress', 'resolved', 'closed']).withMessage('Invalid status'),
     query('priority').optional().isIn(['low', 'medium', 'high', 'urgent']).withMessage('Invalid priority'),
     query('category').optional().isIn(['booking', 'payment', 'technical', 'general', 'complaint']).withMessage('Invalid category'),
-    query('assignedTo').optional().isMongoId().withMessage('Valid user ID required')
+    query('assignedTo').optional().isMongoId().withMessage('Valid user ID required'),
+    query('sortBy').optional({ checkFalsy: true }).isString(),
+    query('sortOrder').optional({ checkFalsy: true }).isIn(['asc', 'desc'])
   ],
   validateRequest,
   adminDashboardController.getAllSupportTickets
@@ -480,7 +496,8 @@ router.post('/users/bulk/:action',
   ...requireAdmin,
   [
     param('action').isIn(['activate', 'deactivate', 'delete']).withMessage('Invalid action'),
-    body('userIds').isArray({ min: 1 }).withMessage('User IDs array required')
+    body('userIds').isArray({ min: 1 }).withMessage('User IDs array required'),
+    body('userIds.*').isMongoId().withMessage('Each user ID must be valid')
   ],
   validateRequest,
   adminDashboardController.bulkUpdateUsers
@@ -495,7 +512,8 @@ router.post('/bookings/bulk/:action',
   ...requireAdmin,
   [
     param('action').isIn(['approve', 'reject']).withMessage('Invalid action'),
-    body('bookingIds').isArray({ min: 1 }).withMessage('Booking IDs array required')
+    body('bookingIds').isArray({ min: 1 }).withMessage('Booking IDs array required'),
+    body('bookingIds.*').isMongoId().withMessage('Each booking ID must be valid')
   ],
   validateRequest,
   adminDashboardController.bulkUpdateBookings
@@ -510,7 +528,8 @@ router.post('/hotels/bulk/:action',
   ...requireAdmin,
   [
     param('action').isIn(['approve', 'reject', 'delete']).withMessage('Invalid action'),
-    body('hotelIds').isArray({ min: 1 }).withMessage('Hotel IDs array required')
+    body('hotelIds').isArray({ min: 1 }).withMessage('Hotel IDs array required'),
+    body('hotelIds.*').isMongoId().withMessage('Each hotel ID must be valid')
   ],
   validateRequest,
   adminDashboardController.bulkUpdateHotels
@@ -525,7 +544,8 @@ router.post('/support/tickets/bulk/:action',
   ...requireAdmin,
   [
     param('action').isIn(['close']).withMessage('Invalid action'),
-    body('ticketIds').isArray({ min: 1 }).withMessage('Ticket IDs array required')
+    body('ticketIds').isArray({ min: 1 }).withMessage('Ticket IDs array required'),
+    body('ticketIds.*').isMongoId().withMessage('Each ticket ID must be valid')
   ],
   validateRequest,
   adminDashboardController.bulkUpdateTickets
@@ -540,7 +560,8 @@ router.post('/export/bulk',
   ...requireAdmin,
   [
     body('type').isIn(['users', 'bookings', 'hotels', 'payments', 'support']).withMessage('Invalid type'),
-    body('ids').isArray({ min: 1 }).withMessage('IDs array required')
+    body('ids').isArray({ min: 1 }).withMessage('IDs array required'),
+    body('ids.*').isMongoId().withMessage('Each ID must be valid')
   ],
   validateRequest,
   adminDashboardController.bulkExport
@@ -556,6 +577,7 @@ router.post('/email/bulk',
   [
     body('type').isIn(['users', 'bookings', 'hotels', 'payments', 'support']).withMessage('Invalid type'),
     body('ids').isArray({ min: 1 }).withMessage('IDs array required'),
+    body('ids.*').isMongoId().withMessage('Each ID must be valid'),
     body('subject').trim().notEmpty().withMessage('Subject required'),
     body('message').trim().notEmpty().withMessage('Message required')
   ],
@@ -616,6 +638,51 @@ router.put('/settings/email',
   adminDashboardController.updateEmailSettings
 );
 
+// ========== WHATSAPP SETTINGS ==========
+const SystemSettings = require('../models/systemsetting.model');
+
+router.get('/settings/whatsapp', ...requireAdmin, async (req, res) => {
+  try {
+    const doc = await SystemSettings.findOne({ key: 'whatsapp_settings' }).lean();
+    res.json({
+      success: true,
+      data: doc?.value || {
+        enabled: false,
+        phoneNumber: '',
+        defaultMessage: 'Hello! I would like to inquire about a booking on Telitrip.',
+        businessName: 'Telitrip Support',
+        greetingText: 'Chat with us on WhatsApp',
+        position: 'bottom-right'
+      }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to load WhatsApp settings' });
+  }
+});
+
+router.put('/settings/whatsapp', ...requireAdmin, async (req, res) => {
+  try {
+    const { enabled, phoneNumber, defaultMessage, businessName, greetingText, position } = req.body;
+    const cleanPhone = String(phoneNumber || '').replace(/[^0-9+]/g, '');
+    const value = {
+      enabled: Boolean(enabled),
+      phoneNumber: cleanPhone,
+      defaultMessage: String(defaultMessage || 'Hello! I would like to inquire about a booking on Telitrip.').slice(0, 500),
+      businessName: String(businessName || 'Telitrip Support').slice(0, 80),
+      greetingText: String(greetingText || 'Chat with us on WhatsApp').slice(0, 120),
+      position: position === 'bottom-left' ? 'bottom-left' : 'bottom-right'
+    };
+    const updated = await SystemSettings.findOneAndUpdate(
+      { key: 'whatsapp_settings' },
+      { key: 'whatsapp_settings', value, category: 'general', isActive: true, lastModifiedBy: req.user?._id },
+      { upsert: true, new: true }
+    );
+    res.json({ success: true, data: updated.value, message: 'WhatsApp settings saved' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to save WhatsApp settings' });
+  }
+});
+
 // ========== CERTIFICATION LOGS ==========
 const { getLogs, clearLogs } = require('../services/certificationLogger');
 
@@ -640,7 +707,7 @@ router.get('/certification-logs', ...requireAdmin, async (req, res) => {
  * GET /api/v1/admin/certification-logs/download
  * Direct browser download of hotelbeds_certification_logs.json
  */
-router.get('/certification-logs/download', async (req, res) => {
+router.get('/certification-logs/download', ...requireAdmin, async (req, res) => {
   try {
     const logs = await getLogs();
     res.setHeader('Content-Type', 'application/json');

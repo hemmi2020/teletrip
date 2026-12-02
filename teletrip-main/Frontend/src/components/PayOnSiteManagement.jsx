@@ -6,6 +6,7 @@ import {
   Filter, Search, ChevronDown
 } from 'lucide-react';
 import { AdminDashboardAPI } from '../services/adminApi';
+import { getApiUrl } from '../utils/apiConfig';
 
 const PayOnSiteManagement = ({ showToast }) => {
   const [bookings, setBookings] = useState([]);
@@ -18,7 +19,7 @@ const PayOnSiteManagement = ({ showToast }) => {
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [notes, setNotes] = useState('');
 
-  const API_BASE = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
+  const API_BASE = getApiUrl();
 
   const loadBookings = async () => {
     setLoading(true);
@@ -33,7 +34,7 @@ const PayOnSiteManagement = ({ showToast }) => {
       } else {
         showToast(result.error || 'Failed to load bookings', 'error');
       }
-    } catch (error) {
+    } catch {
       showToast('Failed to load pay-on-site bookings', 'error');
     } finally {
       setLoading(false);
@@ -71,7 +72,7 @@ const PayOnSiteManagement = ({ showToast }) => {
       } else {
         showToast(result.error || 'Failed to confirm payment', 'error');
       }
-    } catch (error) {
+    } catch {
       showToast('Failed to process payment confirmation', 'error');
     } finally {
       setProcessingId(null);

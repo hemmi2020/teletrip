@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
+import DOMPurify from 'dompurify';
 import { useCart, SlideOutCart } from './components/CartSystem';
+import { useCurrency } from './context/CurrencyContext';
+import { getApiUrl } from './utils/apiConfig';
 import { Loader2, MapPin, Clock, Users, ArrowLeft, Calendar, Star, Check, ShoppingCart, AlertCircle, X } from 'lucide-react';
 import Header from './components/Header';
 import Footer from './components/Footer';
@@ -10,12 +13,13 @@ const ActivityDetails = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { addToCart } = useCart();
+  const { formatPKR, convert } = useCurrency();
   const [activity, setActivity] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  const API_BASE_URL = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
+  const API_BASE_URL = getApiUrl();
 
   useEffect(() => {
     const fetchDetails = async () => {
@@ -150,10 +154,10 @@ const ActivityDetails = () => {
           )}
 
           {activity.summary && (
-            <p className="text-gray-700 mb-4 italic" dangerouslySetInnerHTML={{ __html: activity.summary }} />
+            <p className="text-gray-700 mb-4 italic" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(activity.summary) }} />
           )}
           {activity.description && (
-            <div className="text-gray-700 mb-6" dangerouslySetInnerHTML={{ __html: activity.description }} />
+            <div className="text-gray-700 mb-6" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(activity.description) }} />
           )}
 
           {activity.highlights && activity.highlights.length > 0 && (
@@ -241,7 +245,19 @@ const ActivityDetails = () => {
         {activity.modalities && activity.modalities.length > 0 && activity.modalities.some(m => m.pricing?.[0]?.amount) && (
           <div className="space-y-4">
             <h2 className="text-xl md:text-2xl font-bold">Available Options</h2>
-            {activity.modalities.map((modality, idx) => (
+            {activity.modalities.map((modality, idx) => {
+              const adultsCount = Math.max(1, parseInt(searchParams.get('adults')) || 1);
+              const selectedPricing = modality.pricing?.find(p => p.paxType === 'ADULT') || modality.pricing?.[0];
+              const rawUnitOrTotal = parseFloat(selectedPricing?.amount || 0);
+              const rawCurrency = (selectedPricing?.currency || activity.pricing?.currency || 'EUR').toUpperCase();
+              const isTotalRate = Boolean(selectedPricing?.rateKey && !selectedPricing?.paxType);
+              const rawTotal = isTotalRate ? rawUnitOrTotal : rawUnitOrTotal * adultsCount;
+              const pkrTotal = rawCurrency === 'PKR'
+                ? Math.round(rawTotal)
+                : Math.round((convert ? convert(rawTotal, rawCurrency) : null) || rawTotal);
+              const pkrDisplay = formatPKR(rawUnitOrTotal, rawCurrency) || `PKR ${Math.round(rawUnitOrTotal).toLocaleString()}`;
+
+              return (
               <div key={idx} className="bg-white rounded-lg shadow-lg p-4 md:p-6">
                 <div className="flex flex-col md:flex-row md:justify-between md:items-start mb-4 gap-2">
                   <div className="flex-1">
@@ -251,19 +267,19 @@ const ActivityDetails = () => {
                     )}
                   </div>
                   <div className="text-right ml-4">
-                    {modality.pricing && modality.pricing.length > 0 && modality.pricing[0].amount ? (
+                    {selectedPricing?.amount ? (
                       <>
                         <div className="text-2xl font-bold text-blue-600">
-                          {modality.pricing[0].currency} {parseFloat(modality.pricing[0].amount).toFixed(2)}
+                          {pkrDisplay}
                         </div>
-                        <div className="text-sm text-gray-600">per person</div>
+                        <div className="text-sm text-gray-600">{isTotalRate ? 'total' : 'per person'}</div>
                       </>
                     ) : (
                       <div className="text-sm text-gray-500">Price on request</div>
                     )}
                   </div>
                 </div>
-                {modality.pricing?.[0]?.amount ? (
+                {selectedPricing?.amount ? (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
@@ -276,8 +292,14 @@ const ActivityDetails = () => {
                         modalityName: modality.name,
                         checkIn: searchParams.get('from'),
                         checkOut: searchParams.get('to'),
-                        price: parseFloat(modality.pricing[0].amount),
-                        currency: modality.pricing[0].currency,
+                        price: pkrTotal,
+                        totalPrice: pkrTotal,
+                        pricePkr: pkrTotal,
+                        currency: 'PKR',
+                        originalAmount: rawTotal,
+                        originalCurrency: rawCurrency,
+                        adults: adultsCount,
+                        guests: adultsCount,
                         thumbnail: activity.images?.[0]
                       });
                       setIsCartOpen(true);
@@ -296,7 +318,8 @@ const ActivityDetails = () => {
                   </button>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -304,11 +327,18 @@ const ActivityDetails = () => {
         {(!activity.modalities || activity.modalities.length === 0 || !activity.modalities.some(m => m.pricing?.[0]?.amount)) && (() => {
           const urlPrice = searchParams.get('price');
           const urlCurrency = searchParams.get('currency');
-          const adults = parseInt(searchParams.get('adults')) || 1;
-          const pricePerPerson = urlPrice || activity.pricing?.amount || activity.modalities?.[0]?.pricing?.[0]?.amount;
-          const totalPrice = parseFloat(pricePerPerson || 0) * adults;
-          const currency = urlCurrency || activity.pricing?.currency || activity.modalities?.[0]?.pricing?.[0]?.currency || 'AED';
-          
+          const adults = Math.max(1, parseInt(searchParams.get('adults')) || 1);
+          const fallbackPricing = activity.modalities?.[0]?.pricing?.find(p => p.paxType === 'ADULT') || activity.modalities?.[0]?.pricing?.[0];
+          const isTotalRate = Boolean(fallbackPricing?.rateKey && !fallbackPricing?.paxType);
+          const pricePerPerson = urlPrice || activity.pricing?.amount || fallbackPricing?.amount;
+          const rawTotal = isTotalRate ? parseFloat(pricePerPerson || 0) : parseFloat(pricePerPerson || 0) * adults;
+          const currency = (urlCurrency || activity.pricing?.currency || fallbackPricing?.currency || 'EUR').toUpperCase();
+          const pkrTotal = currency === 'PKR'
+            ? Math.round(rawTotal)
+            : Math.round((convert ? convert(rawTotal, currency) : null) || rawTotal);
+          const pkrUnitDisplay = formatPKR(pricePerPerson, currency) || `PKR ${Math.round(parseFloat(pricePerPerson || 0)).toLocaleString()}`;
+          const pkrTotalDisplay = formatPKR(rawTotal, currency) || `PKR ${pkrTotal.toLocaleString()}`;
+
           return (
             <div className="bg-white rounded-lg shadow-lg p-6">
               <div className="flex justify-between items-start mb-4">
@@ -320,9 +350,9 @@ const ActivityDetails = () => {
                   {pricePerPerson && parseFloat(pricePerPerson) > 0 ? (
                     <>
                       <div className="text-2xl font-bold text-blue-600">
-                        {currency} {totalPrice.toFixed(2)}
+                        {pkrTotalDisplay}
                       </div>
-                      <div className="text-sm text-gray-600">{currency} {parseFloat(pricePerPerson).toFixed(2)} × {adults}</div>
+                      {!isTotalRate && <div className="text-sm text-gray-600">{pkrUnitDisplay} × {adults}</div>}
                     </>
                   ) : (
                     <div className="text-sm text-gray-500">Price on request</div>
@@ -340,10 +370,15 @@ const ActivityDetails = () => {
                     modalityName: activity.modalities?.[0]?.name || 'Standard Option',
                     checkIn: searchParams.get('from'),
                     checkOut: searchParams.get('to'),
-                    price: totalPrice,
-                    currency: currency,
+                    price: pkrTotal,
+                    totalPrice: pkrTotal,
+                    pricePkr: pkrTotal,
+                    currency: 'PKR',
+                    originalAmount: rawTotal,
+                    originalCurrency: currency,
                     thumbnail: activity.images?.[0],
-                    adults: adults
+                    adults: adults,
+                    guests: adults
                   });
                   setIsCartOpen(true);
                 }}
@@ -355,45 +390,6 @@ const ActivityDetails = () => {
             </div>
           );
         })()}
-
-        {/* Old fallback with pricing - keeping for backward compatibility */}
-        {false && (!activity.modalities || activity.modalities.length === 0) && activity.pricing?.amount && (
-          <div className="bg-white rounded-lg shadow-lg p-6">
-            <div className="flex justify-between items-center mb-4">
-              <div className="flex-1">
-                <h3 className="text-xl font-semibold">Standard Booking</h3>
-              </div>
-              <div className="text-right">
-                <div className="text-2xl font-bold text-blue-600">
-                  {activity.pricing.currency} {parseFloat(activity.pricing.amount).toFixed(2)}
-                </div>
-                <div className="text-sm text-gray-600">per person</div>
-              </div>
-            </div>
-            <button
-              onClick={() => {
-                addToCart({
-                  id: `${activity.code}-standard`,
-                  type: 'activity',
-                  activityCode: activity.code,
-                  modalityCode: 'standard',
-                  name: activity.name,
-                  modalityName: 'Standard Option',
-                  checkIn: searchParams.get('from'),
-                  checkOut: searchParams.get('to'),
-                  price: parseFloat(activity.pricing.amount),
-                  currency: activity.pricing.currency,
-                  thumbnail: activity.images?.[0]
-                });
-                setIsCartOpen(true);
-              }}
-              className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 font-semibold transition-colors flex items-center justify-center gap-2"
-            >
-              <ShoppingCart className="w-5 h-5" />
-              Add to Cart
-            </button>
-          </div>
-        )}
 
         {(!activity.modalities || activity.modalities.length === 0) && !activity.pricing?.amount && (
           <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-6 text-center">

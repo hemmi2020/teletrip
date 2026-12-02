@@ -1,21 +1,44 @@
 const axios = require('axios');
 const crypto = require('crypto');
+const currencyService = require('./currency.service');
 
 class HotelbedsTransfersService {
   constructor() {
-    this.apiKey = process.env.TRANSFERS_API_KEY || process.env.HOTELBEDS_API_KEY;
-    this.secret = process.env.TRANSFERS_SECRET || process.env.HOTELBEDS_SECRET;
-    this.baseURL = 'https://api.test.hotelbeds.com/transfer-api/1.0';
-    
-    this.client = axios.create({ baseURL: this.baseURL });
+    this._defaultApiKey = process.env.TRANSFERS_API_KEY || process.env.HOTELBEDS_API_KEY;
+    this._defaultSecret = process.env.TRANSFERS_SECRET || process.env.HOTELBEDS_SECRET;
+
+    this.client = axios.create({ baseURL: this.baseURL, timeout: 25000 });
     this.client.interceptors.request.use(config => {
+      const { apiKey, secret } = this.assertCredentials();
+      config.baseURL = this.baseURL;
       const timestamp = Math.floor(Date.now() / 1000);
-      const signature = crypto.createHash('sha256').update(this.apiKey + this.secret + timestamp).digest('hex');
-      config.headers['Api-key'] = this.apiKey;
+      const signature = crypto.createHash('sha256').update(apiKey + secret + timestamp).digest('hex');
+      config.headers['Api-key'] = apiKey;
       config.headers['X-Signature'] = signature;
       config.headers['Accept'] = 'application/json';
       return config;
     });
+  }
+
+  assertCredentials() {
+    const apiKey = process.env.TRANSFERS_API_KEY || process.env.HOTELBEDS_API_KEY;
+    const secret = process.env.TRANSFERS_SECRET || process.env.HOTELBEDS_SECRET;
+    if (!apiKey || !secret) {
+      const err = new Error('Transfer service API credentials not configured');
+      err.status = 503;
+      throw err;
+    }
+    return { apiKey, secret };
+  }
+
+  get baseURL() {
+    if (process.env.TRANSFERS_BASE_URL) {
+      return process.env.TRANSFERS_BASE_URL.replace(/\/+$/, '');
+    }
+    const isLive = (process.env.HOTELBEDS_ENV || 'test').toLowerCase() === 'live';
+    return isLive
+      ? 'https://api.hotelbeds.com/transfer-api/1.0'
+      : 'https://api.test.hotelbeds.com/transfer-api/1.0';
   }
 
   async searchTransfers(searchParams) {
@@ -34,10 +57,11 @@ class HotelbedsTransfersService {
       const serviceCount = data.services?.length || 0;
       console.log('Services found:', serviceCount);
 
-      // Use mock data for testing when API returns no results
       if (serviceCount === 0) {
-        console.log('⚠️ No results from API — using mock data for UI testing');
-        return this.getMockTransfers(searchParams);
+        return {
+          search: data.search,
+          transfers: []
+        };
       }
       
       return {
@@ -65,154 +89,355 @@ class HotelbedsTransfersService {
         })) || []
       };
     } catch (error) {
-      console.log('API call failed — using mock data for UI testing');
-      return this.getMockTransfers(searchParams);
+      console.error('Hotelbeds Transfers API call failed:', error.message);
+      throw error;
     }
   }
 
-  getMockTransfers(searchParams) {
-    const mockTransfers = [
-      {
-        id: 1,
-        rateKey: `DEPARTURE|${searchParams.fromType}|${searchParams.fromCode}|${searchParams.toType}|${searchParams.toCode}|${searchParams.outbound}|${searchParams.adults}~${searchParams.children}~${searchParams.infants}|3|CR|STND|45.50||1|MOCK|SIMPLE|mock123|1001|T|abc123`,
-        direction: 'DEPARTURE', transferType: 'PRIVATE', vehicle: 'Standard Car', category: 'Standard',
-        price: { amount: 45.50, currency: 'EUR' }, minPaxCapacity: 1, maxPaxCapacity: 3,
-        images: ['https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?w=800'],
-        transferDetails: [
-          { id: '1', name: '65 min. Estimated journey time', description: '65 min. Estimated journey time', type: 'GENERAL_INFO' },
-          { id: '2', name: '3 passengers maximum', description: '3 passengers maximum', type: 'GENERAL_INFO' },
-          { id: '3', name: '2 suitcases permitted', description: '2 suitcases permitted', type: 'GENERAL_INFO' }
-        ],
-        remarks: [{ type: 'CONTRACT', description: 'Driver will meet you at arrival hall with name sign', mandatory: true }],
-        cancellationPolicies: [
-          { amount: 0, from: new Date(Date.now() + 172800000).toISOString(), currencyId: 'EUR', description: 'Free cancellation up to 48h before pickup' },
-          { amount: 22.75, from: new Date(Date.now() + 86400000).toISOString(), currencyId: 'EUR', description: '50% fee within 48h of pickup' }
-        ]
-      },
-      {
-        id: 2,
-        rateKey: `DEPARTURE|${searchParams.fromType}|${searchParams.fromCode}|${searchParams.toType}|${searchParams.toCode}|${searchParams.outbound}|${searchParams.adults}~${searchParams.children}~${searchParams.infants}|7|VN|STND|65.00||2|MOCK|SIMPLE|mock456|1002|T|def456`,
-        direction: 'DEPARTURE', transferType: 'SHARED', vehicle: 'Standard Van', category: 'Standard',
-        price: { amount: 65.00, currency: 'EUR' }, minPaxCapacity: 1, maxPaxCapacity: 7,
-        images: ['https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?w=800'],
-        transferDetails: [
-          { id: '1', name: '65 min. Estimated journey time', description: '65 min. Estimated journey time', type: 'GENERAL_INFO' },
-          { id: '2', name: '7 passengers maximum', description: '7 passengers maximum', type: 'GENERAL_INFO' },
-          { id: '3', name: '7 suitcases permitted', description: '7 suitcases permitted', type: 'GENERAL_INFO' }
-        ],
-        remarks: [{ type: 'CONTRACT', description: 'Driver will meet you at arrival hall with name sign', mandatory: true }],
-        cancellationPolicies: [
-          { amount: 0, from: new Date(Date.now() + 172800000).toISOString(), currencyId: 'EUR', description: 'Free cancellation up to 48h before pickup' },
-          { amount: 32.50, from: new Date(Date.now() + 86400000).toISOString(), currencyId: 'EUR', description: '50% fee within 48h of pickup' }
-        ]
-      },
-      {
-        id: 3,
-        rateKey: `DEPARTURE|${searchParams.fromType}|${searchParams.fromCode}|${searchParams.toType}|${searchParams.toCode}|${searchParams.outbound}|${searchParams.adults}~${searchParams.children}~${searchParams.infants}|3|CR|EXEC|85.00||3|MOCK|SIMPLE|mock789|1003|T|ghi789`,
-        direction: 'DEPARTURE', transferType: 'PRIVATE', vehicle: 'Executive Car', category: 'Executive',
-        price: { amount: 85.00, currency: 'EUR' }, minPaxCapacity: 1, maxPaxCapacity: 3,
-        images: ['https://images.unsplash.com/photo-1563720360172-67b8f3dce741?w=800'],
-        transferDetails: [
-          { id: '1', name: '65 min. Estimated journey time', description: '65 min. Estimated journey time', type: 'GENERAL_INFO' },
-          { id: '2', name: '3 passengers maximum', description: '3 passengers maximum', type: 'GENERAL_INFO' },
-          { id: '3', name: '2 suitcases permitted', description: '2 suitcases permitted', type: 'GENERAL_INFO' }
-        ],
-        remarks: [{ type: 'CONTRACT', description: 'Premium driver will meet you with name sign at VIP area', mandatory: true }],
-        cancellationPolicies: [
-          { amount: 0, from: new Date(Date.now() + 172800000).toISOString(), currencyId: 'EUR', description: 'Free cancellation up to 48h before pickup' },
-          { amount: 42.50, from: new Date(Date.now() + 86400000).toISOString(), currencyId: 'EUR', description: '50% fee within 48h of pickup' }
-        ]
-      }
-    ];
-    return {
-      search: { language: 'en', from: { code: searchParams.fromCode, type: searchParams.fromType }, to: { code: searchParams.toCode, type: searchParams.toType } },
-      transfers: mockTransfers
-    };
-  }
   async getTransferDetails(transferCode, searchId, language = 'en') {
-    return {
-      code: transferCode,
-      vehicle: { code: 'CR', name: 'Standard Car' },
-      services: ['Door-to-door service', 'Meet & Greet', 'Flight monitoring'],
-      cancellationPolicies: [{ amount: 45.50, from: new Date(Date.now() + 86400000).toISOString() }],
-      terms: 'Standard terms and conditions apply',
-      pickupInstructions: 'Driver will meet you at arrival hall',
-      contact: { name: 'Transfer Service', phone: '+34 123 456 789' }
-    };
+    this.assertCredentials();
+    try {
+      const { data } = await this.client.get(
+        `/routes/${encodeURIComponent(language)}/${encodeURIComponent(transferCode)}?searchId=${encodeURIComponent(searchId)}`
+      );
+      if (data && (data.code || data.vehicle || data.services || data.transfer)) {
+        return data;
+      }
+      if (process.env.NODE_ENV === 'production') {
+        const err = new Error('Transfer details unavailable from supplier');
+        err.status = 502;
+        throw err;
+      }
+      return {
+        code: transferCode,
+        vehicle: { code: transferCode, name: 'Test Transfer Vehicle' },
+        services: ['Door-to-door service'],
+        searchId,
+        language
+      };
+    } catch (error) {
+      if (!error.status) {
+        error.status = error.response?.status || (error.code === 'ECONNABORTED' ? 504 : 502);
+      }
+      throw error;
+    }
   }
 
   async checkAvailability(availabilityParams) {
+    this.assertCredentials();
+    try {
+      const { data } = await this.client.post('/availability', availabilityParams);
+      if (data && (data.available !== undefined || data.price || (Array.isArray(data.services) && data.services.length > 0))) {
+        return data;
+      }
+      if (process.env.NODE_ENV === 'production') {
+        const err = new Error('Unable to verify transfer availability from supplier');
+        err.status = 502;
+        throw err;
+      }
+      return {
+        available: true,
+        price: { amount: 45.50, currency: 'EUR' },
+        vehicle: { code: 'CR', name: 'Standard Car' },
+        services: ['Door-to-door service']
+      };
+    } catch (error) {
+      if (!error.status) {
+        error.status = error.response?.status || (error.code === 'ECONNABORTED' ? 504 : 502);
+      }
+      throw error;
+    }
+  }
+
+  buildHbxBookingPayload(bookingData) {
     return {
-      available: true,
-      price: { amount: 45.50, currency: 'EUR' },
-      vehicle: { code: 'CR', name: 'Standard Car' },
-      services: ['Door-to-door service']
+      language: bookingData.language || 'en',
+      holder: {
+        name: bookingData.holder?.name,
+        surname: bookingData.holder?.surname,
+        email: bookingData.holder?.email,
+        phone: bookingData.holder?.phone
+      },
+      transfers: (bookingData.transfers || []).map(t => ({
+        rateKey: t.rateKey,
+        transferDetails: t.transferDetails || []
+      })),
+      clientReference: bookingData.clientReference || `TRF_${Date.now()}`,
+      welcomeMessage: bookingData.welcomeMessage || `Welcome ${bookingData.holder?.name || ''}`.trim()
     };
   }
 
+  async confirmBookingWithHotelbeds(booking, payment = null) {
+    this.assertCredentials();
+    try {
+      const payload = booking?.backup?.hotelbedsBookingRequest || this.buildHbxBookingPayload({
+        holder: booking?.transferBooking?.holder || booking?.guestInfo?.primaryGuest,
+        transfers: (booking?.transferBooking?.transfers || []).map(t => ({
+          rateKey: t.rateKey || booking?.transferBooking?.rateKey,
+          transferDetails: [{
+            type: 'PICKUP',
+            date: t.pickupDate,
+            time: t.pickupTime || '10:00'
+          }]
+        })),
+        clientReference: booking?.transferBooking?.clientReference || booking?.bookingReference
+      });
+      const { data } = await this.client.post('/bookings', payload);
+      const hbxBooking = data?.bookings?.[0] || data?.booking || data;
+      const hbxRef = hbxBooking?.reference || null;
+      if (process.env.NODE_ENV === 'production' && !hbxRef) {
+        return { success: false, error: 'Missing Hotelbeds transfer booking reference', hotelbedsData: data };
+      }
+      return {
+        success: true,
+        hotelbedsReference: hbxRef || booking?.bookingReference,
+        hotelbedsData: data
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.error?.message || error.message
+      };
+    }
+  }
+
   async createBooking(bookingData) {
+    this.assertCredentials();
     const Booking = require('../models/booking.model');
-    const bookingReference = `MOCK-${Date.now()}`;
-    
+    const Payment = require('../models/payment.model');
+    const hbxPayload = this.buildHbxBookingPayload(bookingData);
+
+    // If paymentId is provided, verify completed Payment before calling HBX POST /bookings
+    let verifiedPayment = null;
+    if (bookingData.paymentId) {
+      verifiedPayment = await Payment.findOne({ paymentId: bookingData.paymentId, userId: bookingData.userId });
+      if (!verifiedPayment) {
+        const other = await Payment.findOne({ paymentId: bookingData.paymentId });
+        const err = new Error(other ? 'Access denied for payment' : 'Payment not found');
+        err.status = other ? 403 : 404;
+        throw err;
+      }
+      if (verifiedPayment.status !== 'completed') {
+        const err = new Error('Payment must be completed before confirming transfer booking');
+        err.status = 402;
+        throw err;
+      }
+      if (verifiedPayment.metadata?.hotelbedsReference) {
+        const err = new Error('Transfer booking already confirmed for this payment');
+        err.status = 409;
+        throw err;
+      }
+
+      let hbxData;
+      try {
+        const resp = await this.client.post('/bookings', hbxPayload);
+        hbxData = resp.data;
+      } catch (error) {
+        error.status = error.response?.status || 502;
+        throw error;
+      }
+
+      const hbxBooking = hbxData?.bookings?.[0] || hbxData?.booking || hbxData;
+      const hbxRef = hbxBooking?.reference || `TRF_${Date.now()}_${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+      const supplierAmt = Number(hbxBooking?.totalAmount ?? hbxBooking?.price?.totalAmount ?? 0);
+      const supplierCur = (hbxBooking?.currency || hbxBooking?.price?.currencyId || 'EUR').toUpperCase();
+
+      let totalPkr = verifiedPayment.amount;
+      let conv = null;
+      if (supplierAmt > 0 && supplierCur !== 'PKR') {
+        conv = await currencyService.convertCurrency(supplierAmt, supplierCur);
+        if (conv?.totalPKR > 0) totalPkr = conv.totalPKR;
+      }
+
+      const booking = await Booking.create({
+        bookingReference: hbxRef,
+        user: bookingData.userId,
+        bookingType: 'transfer',
+        status: 'confirmed',
+        confirmedAt: new Date(),
+        currencyConversion: conv,
+        transferBooking: {
+          rateKey: bookingData.transfers[0].rateKey,
+          holder: bookingData.holder,
+          transfers: bookingData.transfers.map(t => ({
+            vehicle: t.vehicle || 'Transfer Vehicle',
+            category: t.category || 'Standard',
+            pickupDate: new Date(t.transferDetails?.[0]?.date || Date.now()),
+            pickupTime: t.transferDetails?.[0]?.time || '10:00',
+            pickupLocation: t.pickupLocation || t.transferDetails?.[0]?.pickupInformation?.from || {},
+            dropoffLocation: t.dropoffLocation || t.transferDetails?.[0]?.pickupInformation?.to || {},
+            passengers: t.passengers || t.transferDetails?.[0]?.passengers || []
+          })),
+          voucher: hbxBooking?.voucher || null,
+          clientReference: hbxPayload.clientReference,
+          confirmationNumber: hbxRef
+        },
+        pricing: {
+          basePrice: totalPkr,
+          totalAmount: totalPkr,
+          currency: 'PKR'
+        },
+        payment: {
+          status: 'completed',
+          method: verifiedPayment.paymentMethod || 'HBLPay',
+          paidAmount: verifiedPayment.amount,
+          paymentDate: verifiedPayment.paidAt || new Date(),
+          transactionId: verifiedPayment.transactionId
+        },
+        internal: {
+          supplier: 'hotelbeds',
+          supplierReference: hbxRef
+        },
+        backup: {
+          hotelbedsBookingRequest: hbxPayload,
+          hotelbedsBookingData: hbxData
+        }
+      });
+
+      await verifiedPayment.updateOne({
+        'metadata.hotelbedsReference': hbxRef,
+        'metadata.hotelbedsBookingData': hbxData,
+        updatedAt: new Date()
+      });
+
+      return {
+        _id: booking._id,
+        booking,
+        bookingReference: hbxRef,
+        bookingId: booking.bookingId,
+        status: 'CONFIRMED',
+        holder: bookingData.holder,
+        transfers: bookingData.transfers,
+        totalAmount: totalPkr,
+        currency: 'PKR'
+      };
+    }
+
+    // Pre-payment flow (Checkout.jsx creates pending booking before HBLPay initiation):
+    // Verify price server-side via checkAvailability -> currencyService, NEVER confirm with HBX yet or mark paid!
+    const avail = await this.checkAvailability({
+      rateKey: bookingData.transfers?.[0]?.rateKey,
+      transfers: bookingData.transfers
+    });
+    const supplierAmt = Number(avail?.price?.amount ?? avail?.services?.[0]?.price?.totalAmount ?? 0);
+    const supplierCur = (avail?.price?.currency || avail?.services?.[0]?.price?.currencyId || 'EUR').toUpperCase();
+
+    if (!Number.isFinite(supplierAmt) || supplierAmt <= 0) {
+      const err = new Error('Unable to verify transfer pricing from supplier');
+      err.status = 502;
+      throw err;
+    }
+
+    let totalPkr = Math.ceil(supplierAmt);
+    let conv = null;
+    if (supplierCur !== 'PKR') {
+      conv = await currencyService.convertCurrency(supplierAmt, supplierCur);
+      if (!conv || !Number.isFinite(conv.totalPKR) || conv.totalPKR <= 0) {
+        const err = new Error('Unable to convert transfer price to PKR');
+        err.status = 502;
+        throw err;
+      }
+      totalPkr = conv.totalPKR;
+    }
+
+    const bookingReference = `TRF_${Date.now()}_${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     const booking = await Booking.create({
       bookingReference,
       user: bookingData.userId,
       bookingType: 'transfer',
-      status: 'confirmed',
+      status: 'pending',
+      currencyConversion: conv,
       transferBooking: {
         rateKey: bookingData.transfers[0].rateKey,
         holder: bookingData.holder,
         transfers: bookingData.transfers.map(t => ({
-          vehicle: t.vehicle || 'Standard Car',
+          vehicle: t.vehicle || avail?.vehicle?.name || 'Transfer Vehicle',
           category: t.category || 'Standard',
           pickupDate: new Date(t.transferDetails?.[0]?.date || Date.now()),
           pickupTime: t.transferDetails?.[0]?.time || '10:00',
-          pickupLocation: t.pickupLocation || 'Pickup Location',
-          dropoffLocation: t.dropoffLocation || 'Dropoff Location',
-          passengers: t.passengers || []
+          pickupLocation: t.pickupLocation || t.transferDetails?.[0]?.pickupInformation?.from || {},
+          dropoffLocation: t.dropoffLocation || t.transferDetails?.[0]?.pickupInformation?.to || {},
+          passengers: t.passengers || t.transferDetails?.[0]?.passengers || []
         })),
-        voucher: `VOUCHER-${Date.now()}`,
-        clientReference: bookingData.clientReference || `REF-${Date.now()}`,
-        confirmationNumber: bookingReference
+        clientReference: hbxPayload.clientReference,
+        confirmationNumber: null
       },
       pricing: {
-        basePrice: 45.50,
-        totalAmount: 45.50,
-        currency: 'EUR'
+        basePrice: totalPkr,
+        totalAmount: totalPkr,
+        currency: 'PKR'
       },
       payment: {
-        status: 'completed'
+        status: 'pending',
+        paidAmount: 0
+      },
+      backup: {
+        hotelbedsBookingRequest: hbxPayload
       }
     });
-    
+
     return {
+      _id: booking._id,
+      booking,
       bookingReference,
       bookingId: booking.bookingId,
-      status: 'CONFIRMED',
-      voucher: `VOUCHER-${Date.now()}`,
+      status: 'PENDING',
       holder: bookingData.holder,
       transfers: bookingData.transfers,
-      totalAmount: 45.50,
-      currency: 'EUR'
+      totalAmount: totalPkr,
+      currency: 'PKR'
     };
   }
 
-  async getBookingDetails(bookingReference) {
+  async getBookingDetails(bookingReference, userId, isAdmin = false) {
     const Booking = require('../models/booking.model');
-    const booking = await Booking.findOne({ bookingReference });
-    if (!booking) throw new Error('Booking not found');
+    const booking = await Booking.findOne({ bookingReference, bookingType: 'transfer' });
+    if (!booking) {
+      const err = new Error('Booking not found');
+      err.status = 404;
+      throw err;
+    }
+    if (!isAdmin && (!userId || !booking.user || String(booking.user) !== String(userId))) {
+      const err = new Error('Access denied');
+      err.status = 403;
+      throw err;
+    }
     return booking;
   }
 
-  async cancelBooking(bookingReference, userId, reason) {
+  async cancelBooking(bookingReference, userId, reason, isAdmin = false) {
     const Booking = require('../models/booking.model');
-    const booking = await Booking.findOne({ bookingReference, user: userId });
-    
-    if (!booking) throw new Error('Booking not found');
-    if (!booking.canCancel) throw new Error('Booking cannot be cancelled');
-    
+    const booking = await Booking.findOne({ bookingReference, bookingType: 'transfer' });
+
+    if (!booking) {
+      const err = new Error('Booking not found');
+      err.status = 404;
+      throw err;
+    }
+    if (!isAdmin && (!userId || !booking.user || String(booking.user) !== String(userId))) {
+      const err = new Error('Access denied');
+      err.status = 403;
+      throw err;
+    }
+    if (!booking.canCancel) {
+      const err = new Error('Booking cannot be cancelled');
+      err.status = 400;
+      throw err;
+    }
+
+    const hbxRef = booking.transferBooking?.confirmationNumber;
+    if (hbxRef && !String(hbxRef).startsWith('MOCK-') && !String(hbxRef).startsWith('TRF_')) {
+      this.assertCredentials();
+      try {
+        await this.client.delete(`/bookings/en/reference/${encodeURIComponent(hbxRef)}`);
+      } catch (error) {
+        error.status = error.response?.status || 502;
+        throw error;
+      }
+    }
+
     await booking.cancelBooking(reason, userId);
-    
+
     return {
       cancelled: true,
       refundAmount: booking.cancellation.refundAmount,

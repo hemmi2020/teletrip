@@ -61,55 +61,66 @@ exports.getTransferLocations = async (req, res) => {
           const crypto = require('crypto');
           const apiKey = process.env.HOTELBEDS_API_KEY;
           const secret = process.env.HOTELBEDS_SECRET;
-          const isLive = (process.env.HOTELBEDS_ENV || 'test').toLowerCase() === 'live';
-          let contentBase = (process.env.HOTELBEDS_CONTENT_URL || '').trim();
-          if (!contentBase) {
-            contentBase = isLive ? 'https://api.hotelbeds.com/hotel-content-api/1.0' : 'https://api.test.hotelbeds.com/hotel-content-api/1.0';
+          if (!apiKey || !secret) {
+            console.warn('[LOCATIONS] HOTELBEDS_API_KEY or HOTELBEDS_SECRET not configured; skipping HBX transfer hotel lookup');
           } else {
-            contentBase = contentBase.replace(/\/+$/, '');
-            if (!contentBase.includes('/hotel-content-api')) contentBase += '/hotel-content-api/1.0';
-          }
-          const timestamp = Math.floor(Date.now() / 1000);
-          const sig = crypto.createHash('sha256').update(apiKey + secret + timestamp).digest('hex');
-
-          const fetch = (await import('node-fetch')).default;
-          
-          // Use Hotel Content API with POST body for name filtering
-          const hotelRes = await fetch(
-            `${contentBase}/hotels`,
-            {
-              method: 'POST',
-              headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'Api-key': apiKey,
-                'X-Signature': sig
-              },
-              body: JSON.stringify({
-                fields: ['name', 'code', 'city', 'country', 'destinationCode', 'coordinates'],
-                language: 'en',
-                from: 1,
-                to: 25,
-                filter: {
-                  name: search
-                }
-              })
+            const isLive = (process.env.HOTELBEDS_ENV || 'test').toLowerCase() === 'live';
+            let contentBase = (process.env.HOTELBEDS_CONTENT_URL || '').trim();
+            if (!contentBase) {
+              contentBase = isLive ? 'https://api.hotelbeds.com/hotel-content-api/1.0' : 'https://api.test.hotelbeds.com/hotel-content-api/1.0';
+            } else {
+              contentBase = contentBase.replace(/\/+$/, '');
+              if (!contentBase.includes('/hotel-content-api')) contentBase += '/hotel-content-api/1.0';
             }
-          );
+            const timestamp = Math.floor(Date.now() / 1000);
+            const sig = crypto.createHash('sha256').update(apiKey + secret + timestamp).digest('hex');
 
-          if (hotelRes.ok) {
-            const hotelData = await hotelRes.json();
-            const hotels = (hotelData.hotels || []).map(h => ({
-              code: String(h.code),
-              type: 'ATLAS',
-              name: h.name?.content || h.name || 'Hotel',
-              city: h.city?.content || h.city || '',
-              country: h.country?.description?.content || h.countryCode || '',
-              destinationCode: h.destinationCode || ''
-            }));
-            filteredLocations = [...filteredLocations, ...hotels];
-          } else {
-            console.error('Hotel Content API status:', hotelRes.status);
+            const fetch = (await import('node-fetch')).default;
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 8000);
+            let hotelRes;
+            try {
+              // Use Hotel Content API with POST body for name filtering
+              hotelRes = await fetch(
+                `${contentBase}/hotels`,
+                {
+                  method: 'POST',
+                  headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'Api-key': apiKey,
+                    'X-Signature': sig
+                  },
+                  body: JSON.stringify({
+                    fields: ['name', 'code', 'city', 'country', 'destinationCode', 'coordinates'],
+                    language: 'en',
+                    from: 1,
+                    to: 25,
+                    filter: {
+                      name: search
+                    }
+                  }),
+                  signal: controller.signal
+                }
+              );
+            } finally {
+              clearTimeout(timeout);
+            }
+
+            if (hotelRes.ok) {
+              const hotelData = await hotelRes.json();
+              const hotels = (hotelData.hotels || []).map(h => ({
+                code: String(h.code),
+                type: 'ATLAS',
+                name: h.name?.content || h.name || 'Hotel',
+                city: h.city?.content || h.city || '',
+                country: h.country?.description?.content || h.countryCode || '',
+                destinationCode: h.destinationCode || ''
+              }));
+              filteredLocations = [...filteredLocations, ...hotels];
+            } else {
+              console.error('Hotel Content API status:', hotelRes.status);
+            }
           }
         } catch (hotelErr) {
           console.error('Hotel search for transfers failed:', hotelErr.message);
@@ -140,8 +151,7 @@ exports.getTransferLocations = async (req, res) => {
     console.error('Error fetching transfer locations:', error);
     res.status(500).json({
       success: false,
-      message: 'Failed to fetch transfer locations',
-      error: error.message
+      message: 'Failed to fetch transfer locations'
     });
   }
 };
@@ -165,49 +175,53 @@ async function getCountriesData() {
             contentBase = contentBase.replace(/\/+$/, '');
             if (!contentBase.includes('/hotel-content-api')) contentBase += '/hotel-content-api/1.0';
           }
-    const apiKey = process.env.HOTELBEDS_API_KEY || (isLive ? 'f879ffbe1a15cfa78d4fc6770ec7c8e7' : '106700a0f2f1e2aa1d4c2b16daae70b2');
-    const secret = process.env.HOTELBEDS_SECRET || (isLive ? 'qLevQhmgdb' : '018e478aa6');
-    const timestamp = Math.floor(Date.now() / 1000);
-    const signature = crypto.createHash('sha256').update(apiKey + secret + timestamp).digest('hex');
-
-    const res = await fetch(`${contentBase}/locations/destinations?fields=code,name,countryCode&language=ENG&from=1&to=1500`, {
-      method: 'GET',
-      headers: {
-        'Accept': 'application/json',
-        'Api-key': apiKey,
-        'X-Signature': signature
-      },
-      timeout: 15000
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data.destinations && data.destinations.length > 0) {
-        // Transform Hotelbeds destinations into our format grouped by country
-        const countryMap = {};
-        data.destinations.forEach(dest => {
-          const countryCode = dest.countryCode || 'XX';
-          if (!countryMap[countryCode]) {
-            countryMap[countryCode] = {
-              country: dest.countryCode || 'Unknown',
-              iso3: countryCode,
-              cities: []
-            };
-          }
-          if (dest.name && dest.name.content) {
-            countryMap[countryCode].cities.push({
-              name: dest.name.content,
-              code: dest.code
-            });
-          }
-        });
-        countriesCache = Object.values(countryMap);
-        countriesCacheTime = Date.now();
-        console.log(`[LOCATIONS] Loaded ${data.destinations.length} destinations from Hotelbeds Content API`);
-        return countriesCache;
-      }
+    const apiKey = process.env.HOTELBEDS_API_KEY;
+    const secret = process.env.HOTELBEDS_SECRET;
+    if (!apiKey || !secret) {
+      console.warn('[LOCATIONS] HOTELBEDS_API_KEY or HOTELBEDS_SECRET not configured; skipping HBX Content API destinations');
     } else {
-      console.error('[LOCATIONS] Hotelbeds Content API error:', res.status);
+      const timestamp = Math.floor(Date.now() / 1000);
+      const signature = crypto.createHash('sha256').update(apiKey + secret + timestamp).digest('hex');
+
+      const res = await fetch(`${contentBase}/locations/destinations?fields=code,name,countryCode&language=ENG&from=1&to=1500`, {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'Api-key': apiKey,
+          'X-Signature': signature
+        },
+        timeout: 15000
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.destinations && data.destinations.length > 0) {
+          // Transform Hotelbeds destinations into our format grouped by country
+          const countryMap = {};
+          data.destinations.forEach(dest => {
+            const countryCode = dest.countryCode || 'XX';
+            if (!countryMap[countryCode]) {
+              countryMap[countryCode] = {
+                country: dest.countryCode || 'Unknown',
+                iso3: countryCode,
+                cities: []
+              };
+            }
+            if (dest.name && dest.name.content) {
+              countryMap[countryCode].cities.push({
+                name: dest.name.content,
+                code: dest.code
+              });
+            }
+          });
+          countriesCache = Object.values(countryMap);
+          countriesCacheTime = Date.now();
+          console.log(`[LOCATIONS] Loaded ${data.destinations.length} destinations from Hotelbeds Content API`);
+          return countriesCache;
+        }
+      } else {
+        console.error('[LOCATIONS] Hotelbeds Content API error:', res.status);
+      }
     }
   } catch (err) {
     console.error('[LOCATIONS] Failed to fetch from Hotelbeds Content API:', err.message);
@@ -428,7 +442,7 @@ exports.searchLocations = async (req, res) => {
     });
   } catch (error) {
     console.error('Location search error:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, message: 'Failed to search locations' });
   }
 };
 

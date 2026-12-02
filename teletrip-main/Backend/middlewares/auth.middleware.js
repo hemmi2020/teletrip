@@ -1,10 +1,13 @@
 const userModel = require('../models/user.model');
-const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const blacklistTokenModel = require('../models/blacklistToken.model');
 
 const authUser = async (req, res, next) => {
     try {
+        if (!process.env.JWT_SECRET) {
+            return res.status(500).json({ message: 'Authentication service is not configured' });
+        }
+
         // Get token from cookie (adminToken or token) or Authorization header
         const token = (req.cookies?.adminToken) || (req.cookies?.token) || 
                       (req.headers.authorization?.startsWith('Bearer ') ?
@@ -33,11 +36,19 @@ const authUser = async (req, res, next) => {
             return res.status(401).json({ message: 'User not found' });
         }
 
+        if (user.isDeleted || (user.status && user.status !== 'active')) {
+            return res.status(403).json({ message: 'Account is not active' });
+        }
+
+        if (typeof user.isPasswordChangedAfter === 'function' && user.isPasswordChangedAfter(decoded.iat)) {
+            return res.status(401).json({ message: 'Token invalidated due to password change' });
+        }
+
         req.user = user;
         next();
 
     } catch (err) {
-        console.error('Auth error:', err);
+        console.error('Auth error:', err.message);
 
         if (err.name === 'JsonWebTokenError') {
             return res.status(401).json({ message: 'Invalid token' });
@@ -73,6 +84,10 @@ const requireRole = (roles) => {
 // Add optional authentication (doesn't fail if no token)
 const optionalAuth = async (req, res, next) => {
     try {
+        if (!process.env.JWT_SECRET) {
+            return next();
+        }
+
         const token = (req.cookies?.token) || 
                       (req.headers.authorization?.startsWith('Bearer ') ?
                        req.headers.authorization.split(' ')[1] : null);
@@ -85,7 +100,12 @@ const optionalAuth = async (req, res, next) => {
                 const decoded = jwt.verify(token, process.env.JWT_SECRET);
                 const user = await userModel.findById(decoded._id);
                 
-                if (user) {
+                if (
+                    user &&
+                    !user.isDeleted &&
+                    (!user.status || user.status === 'active') &&
+                    !(typeof user.isPasswordChangedAfter === 'function' && user.isPasswordChangedAfter(decoded.iat))
+                ) {
                     req.user = user;
                 }
             }
@@ -101,12 +121,20 @@ const optionalAuth = async (req, res, next) => {
 // Admin authentication middleware
 const authenticateAdmin = async (req, res, next) => {
     try {
+        if (!process.env.JWT_SECRET) {
+            return res.status(500).json({ message: 'Authentication service is not configured' });
+        }
+
         const token = req.cookies?.adminToken || req.cookies?.token || 
                       (req.headers.authorization?.startsWith('Bearer ') ?
                        req.headers.authorization.split(' ')[1] : null);
 
         if (!token) {
             return res.status(401).json({ message: 'No token provided' });
+        }
+
+        if (typeof token !== 'string' || token.split('.').length !== 3) {
+            return res.status(401).json({ message: 'Invalid token format' });
         }
 
         const isBlacklisted = await blacklistTokenModel.findOne({ token });
@@ -121,6 +149,14 @@ const authenticateAdmin = async (req, res, next) => {
             return res.status(401).json({ message: 'User not found' });
         }
 
+        if (user.isDeleted || (user.status && user.status !== 'active')) {
+            return res.status(403).json({ message: 'Account is not active' });
+        }
+
+        if (typeof user.isPasswordChangedAfter === 'function' && user.isPasswordChangedAfter(decoded.iat)) {
+            return res.status(401).json({ message: 'Token invalidated due to password change' });
+        }
+
         if (user.role !== 'admin' && user.role !== 'super_admin') {
             return res.status(403).json({ message: 'Access denied. Admin or super_admin required.' });
         }
@@ -128,7 +164,12 @@ const authenticateAdmin = async (req, res, next) => {
         req.user = user;
         next();
     } catch (err) {
-        console.error('Admin auth error:', err);
+        console.error('Admin auth error:', err.message);
+        if (err.name === 'JsonWebTokenError') {
+            return res.status(401).json({ message: 'Invalid token' });
+        } else if (err.name === 'TokenExpiredError') {
+            return res.status(401).json({ message: 'Token expired' });
+        }
         return res.status(401).json({ message: 'Authentication failed' });
     }
 };

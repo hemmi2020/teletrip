@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Calendar, Users, Hotel, Save, X, Loader2 } from 'lucide-react';
+import { getApiUrl } from '../utils/apiConfig';
 
 const BookingModificationInterface = ({ bookingId, onClose, onUpdate }) => {
   const [booking, setBooking] = useState(null);
@@ -19,7 +20,7 @@ const BookingModificationInterface = ({ bookingId, onClose, onUpdate }) => {
 
   const fetchBooking = async () => {
     try {
-      const response = await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}`);
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}`);
       const data = await response.json();
       setBooking(data);
       setFormData({
@@ -40,7 +41,7 @@ const BookingModificationInterface = ({ bookingId, onClose, onUpdate }) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const response = await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/modify`, {
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/modify`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(formData)

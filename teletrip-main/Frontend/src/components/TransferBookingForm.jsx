@@ -1,6 +1,8 @@
 import { useState } from 'react';
+import { useCurrency } from '../context/CurrencyContext';
 
 const TransferBookingForm = ({ selectedTransfer, onSubmit, onBack }) => {
+  const { formatPKR } = useCurrency();
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
     holderName: '',
@@ -93,7 +95,11 @@ const TransferBookingForm = ({ selectedTransfer, onSubmit, onBack }) => {
             <p className="font-medium">{selectedTransfer.category?.name}</p>
             <p className="text-gray-600">{selectedTransfer.vehicle?.name}</p>
             <p className="text-2xl font-bold text-blue-600 mt-2">
-              ${selectedTransfer.price?.totalAmount}
+              {(() => {
+                const rawAmt = parseFloat(selectedTransfer.price?.totalAmount ?? selectedTransfer.price?.amount ?? 0);
+                const rawCur = (selectedTransfer.price?.currency || selectedTransfer.price?.currencyId || 'EUR').toUpperCase();
+                return formatPKR(rawAmt, rawCur) || `PKR ${Math.round(rawAmt).toLocaleString()}`;
+              })()}
             </p>
           </div>
           <button

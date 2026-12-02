@@ -4,8 +4,9 @@ import {
   Plus, Edit, Trash2, GripVertical, CheckCircle, XCircle,
   AlertCircle, X, Loader2, Image as ImageIcon
 } from 'lucide-react';
+import { getApiUrl } from '../utils/apiConfig';
 
-const API_BASE = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
+const API_BASE = getApiUrl();
 
 const getAuthHeaders = () => {
   const token = localStorage.getItem('adminToken');

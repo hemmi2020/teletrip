@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { DollarSign, TrendingUp, Save, RefreshCw, AlertCircle, CheckCircle, Sliders, Globe } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
+import { getApiUrl } from '../utils/apiConfig';
 
 const CurrencySettings = ({ showToast }) => {
   const { refreshRates } = useCurrency();
@@ -20,6 +21,7 @@ const CurrencySettings = ({ showToast }) => {
   });
   const [autoFetchRates, setAutoFetchRates] = useState(true);
   const [commissionPercentage, setCommissionPercentage] = useState(0);
+  const [dummyDiscountPercentage, setDummyDiscountPercentage] = useState(0);
   const [serviceChargePercentage, setServiceChargePercentage] = useState(1);
   const [primaryCurrency, setPrimaryCurrency] = useState('AED');
 
@@ -41,7 +43,7 @@ const CurrencySettings = ({ showToast }) => {
     try {
       const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
       const response = await axios.get(
-        `${import.meta.env.VITE_BASE_URL}/api/currency/settings`,
+        `${getApiUrl()}/currency/settings`,
         { headers: { 'Authorization': `Bearer ${token}` } }
       );
 
@@ -49,6 +51,7 @@ const CurrencySettings = ({ showToast }) => {
         const d = response.data.data;
         if (d.rates) setRates(d.rates);
         setCommissionPercentage(d.commissionPercentage ?? 0);
+        setDummyDiscountPercentage(d.dummyDiscountPercentage ?? 0);
         setServiceChargePercentage(d.serviceChargePercentage ?? d.transactionFeePercentage ?? 1);
         setPrimaryCurrency(d.primaryCurrency || 'AED');
         setAutoFetchRates(d.autoFetchRates !== false);
@@ -86,6 +89,7 @@ const CurrencySettings = ({ showToast }) => {
       const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
       const payload = {
         commissionPercentage: parseFloat(commissionPercentage) || 0,
+        dummyDiscountPercentage: parseFloat(dummyDiscountPercentage) || 0,
         serviceChargePercentage: parseFloat(serviceChargePercentage) || 1,
         primaryCurrency,
         autoFetchRates,
@@ -98,7 +102,7 @@ const CurrencySettings = ({ showToast }) => {
       };
 
       const response = await axios.put(
-        `${import.meta.env.VITE_BASE_URL}/api/currency/settings`,
+        `${getApiUrl()}/currency/settings`,
         payload,
         {
           headers: {
@@ -293,6 +297,38 @@ const CurrencySettings = ({ showToast }) => {
               />
               <span className="text-xs text-gray-500">
                 e.g. 10% adds AED 100 on an AED 1,000 net hotel booking.
+              </span>
+            </div>
+          </div>
+
+          <div className="border-t border-gray-100" />
+
+          {/* Dummy Crossout Discount (%) */}
+          <div className="space-y-1.5">
+            <div className="flex justify-between items-center">
+              <label className="text-xs font-bold text-gray-800 uppercase tracking-wider">
+                Dummy Crossout Discount (%)
+              </label>
+              <span className="text-xs font-black text-amber-600 bg-amber-50 px-2 py-0.5 rounded">
+                -{dummyDiscountPercentage}%
+              </span>
+            </div>
+            <p className="text-xs text-gray-500">
+              When &gt; 0%, displays a higher crossed-out price with a -{dummyDiscountPercentage}% badge while keeping the actual price as the discounted rate. Set to 0 to show Hotelbeds price directly.
+            </p>
+            <div className="flex items-center gap-3">
+              <input
+                type="number"
+                min="0"
+                max="90"
+                step="1"
+                value={dummyDiscountPercentage}
+                onChange={(e) => setDummyDiscountPercentage(parseFloat(e.target.value) || 0)}
+                className="w-32 px-3 py-2 text-base font-bold border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                placeholder="0"
+              />
+              <span className="text-xs text-gray-500">
+                0% = disabled (direct price).
               </span>
             </div>
           </div>

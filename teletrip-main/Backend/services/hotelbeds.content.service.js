@@ -1,7 +1,18 @@
 const crypto = require('crypto');
+const fetch = require('node-fetch');
 
-const HOTELBEDS_API_KEY = process.env.HOTELBEDS_API_KEY || '106700a0f2f1e2aa1d4c2b16daae70b2';
-const HOTELBEDS_SECRET = process.env.HOTELBEDS_SECRET || '018e478aa6';
+function getHotelbedsCredentials() {
+  const apiKey = process.env.HOTELBEDS_API_KEY;
+  const secret = process.env.HOTELBEDS_SECRET;
+  if (!apiKey || !secret) {
+    throw new Error('Hotelbeds credentials not configured');
+  }
+  return { apiKey, secret };
+}
+
+if (!process.env.HOTELBEDS_API_KEY || !process.env.HOTELBEDS_SECRET) {
+  console.warn('[HOTELBEDS] ⚠️ HOTELBEDS_API_KEY or HOTELBEDS_SECRET is not configured in process.env!');
+}
 // Content API uses standard endpoint (Hotelbeds hosts only booking flow /hotel-api on api-mtls)
 function getNormalizedContentUrl(rawUrl, isLive) {
     let url = (rawUrl || '').trim();
@@ -45,11 +56,13 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
  */
 async function fetchWithRetry(url, options = {}, { retries = 3, baseDelay = 2000, timeoutMs = 30000 } = {}) {
   let lastError;
+  let lastStatus;
   for (let attempt = 0; attempt < retries; attempt++) {
     try {
       const response = await fetchWithTimeout(url, options, timeoutMs);
       // If rate-limited (429), retry after delay
       if (response.status === 429) {
+        lastStatus = 429;
         const delay = baseDelay * Math.pow(2, attempt);
         console.warn(`[ContentAPI] Rate limited (429), retrying in ${delay}ms... (attempt ${attempt + 1}/${retries})`);
         await new Promise(r => setTimeout(r, delay));
@@ -67,6 +80,11 @@ async function fetchWithRetry(url, options = {}, { retries = 3, baseDelay = 2000
       await new Promise(r => setTimeout(r, delay));
     }
   }
+  if (lastStatus === 429) {
+    const rateLimitError = new Error(`Content API rate limited (429) after ${retries} retries`);
+    rateLimitError.status = 429;
+    throw rateLimitError;
+  }
   throw lastError || new Error(`Failed after ${retries} retries`);
 }
 
@@ -76,8 +94,9 @@ async function fetchWithRetry(url, options = {}, { retries = 3, baseDelay = 2000
  */
 async function getHotelContent(hotelCode) {
   try {
+    const { apiKey, secret } = getHotelbedsCredentials();
     const timestamp = Math.floor(Date.now() / 1000);
-    const signature = generateSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+    const signature = generateSignature(apiKey, secret, timestamp);
 
     const url = `${CONTENT_BASE_URL}/hotels/${hotelCode}/details?language=ENG&useSecondaryLanguage=false`;
     const { getMTLSAgent } = require('../config/mtls.config');
@@ -85,7 +104,7 @@ async function getHotelContent(hotelCode) {
     const response = await fetchWithRetry(url, {
       method: 'GET',
       headers: {
-        'Api-key': HOTELBEDS_API_KEY,
+        'Api-key': apiKey,
         'X-Signature': signature,
         'Accept': 'application/json',
         'Accept-Encoding': 'gzip'
@@ -95,6 +114,11 @@ async function getHotelContent(hotelCode) {
 
     if (!response.ok) {
       console.error(`Content API error for hotel ${hotelCode}:`, response.status);
+      if (response.status === 401 || response.status === 403 || response.status >= 500) {
+        const err = new Error(`Hotelbeds Content API error: ${response.status}`);
+        err.status = 502;
+        throw err;
+      }
       return null;
     }
 
@@ -204,6 +228,13 @@ async function getHotelContent(hotelCode) {
     };
   } catch (error) {
     console.error(`Content API exception for hotel ${hotelCode}:`, error.message);
+    if (error.name === 'AbortError' || error.type === 'request-timeout') {
+      error.status = 504;
+      throw error;
+    }
+    if (error.status === 429 || error.status === 503 || error.status === 502 || error.status === 504) {
+      throw error;
+    }
     return null;
   }
 }
@@ -214,8 +245,9 @@ async function getHotelContent(hotelCode) {
  */
 async function getHotelsBulk(from = 1, to = 100) {
   try {
+    const { apiKey, secret } = getHotelbedsCredentials();
     const timestamp = Math.floor(Date.now() / 1000);
-    const signature = generateSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+    const signature = generateSignature(apiKey, secret, timestamp);
 
     const url = `${CONTENT_BASE_URL}/hotels?fields=${SYNC_FIELDS}&language=ENG&from=${from}&to=${to}`;
     const { getMTLSAgent } = require('../config/mtls.config');
@@ -223,7 +255,7 @@ async function getHotelsBulk(from = 1, to = 100) {
     const response = await fetchWithRetry(url, {
       method: 'GET',
       headers: {
-        'Api-key': HOTELBEDS_API_KEY,
+        'Api-key': apiKey,
         'X-Signature': signature,
         'Accept': 'application/json',
         'Accept-Encoding': 'gzip'

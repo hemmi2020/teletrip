@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { Users, Clock, Filter, Eye, Car } from 'lucide-react';
 import TransferDetailsModal from './TransferDetailsModal';
+import { useCurrency } from '../../context/CurrencyContext';
 
 const TransferResults = ({ results, onSelect, loading }) => {
-  const [filters, setFilters] = useState({ minPrice: 0, maxPrice: 10000, vehicleType: 'all' });
+  const { formatPKR, convert } = useCurrency();
+  const [filters, setFilters] = useState({ minPrice: 0, maxPrice: 1000000, vehicleType: 'all' });
   const [sortBy, setSortBy] = useState('price');
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedTransfer, setSelectedTransfer] = useState(null);
@@ -35,11 +37,22 @@ const TransferResults = ({ results, onSelect, loading }) => {
     );
   }
 
+  const getPkrAmount = (t) => {
+    const rawAmt = parseFloat(t?.price?.amount ?? t?.price?.totalAmount ?? 0);
+    const rawCur = (t?.price?.currency || t?.price?.currencyId || 'EUR').toUpperCase();
+    if (!rawAmt || rawAmt <= 0) return 0;
+    if (rawCur === 'PKR') return rawAmt;
+    return convert ? (convert(rawAmt, rawCur) || rawAmt) : rawAmt;
+  };
+
   const filteredResults = results
-    .filter(t => t.price?.amount >= filters.minPrice && t.price?.amount <= filters.maxPrice)
+    .filter(t => {
+      const pkr = getPkrAmount(t);
+      return pkr >= filters.minPrice && pkr <= filters.maxPrice;
+    })
     .filter(t => filters.vehicleType === 'all' || t.category?.toLowerCase().includes(filters.vehicleType))
     .sort((a, b) => {
-      if (sortBy === 'price') return (a.price?.amount || 0) - (b.price?.amount || 0);
+      if (sortBy === 'price') return getPkrAmount(a) - getPkrAmount(b);
       if (sortBy === 'duration') return (a.duration || 0) - (b.duration || 0);
       return 0;
     });
@@ -105,7 +118,7 @@ const TransferResults = ({ results, onSelect, loading }) => {
                 <div>
                   <p className="text-xs text-gray-500">From</p>
                   <p className="text-2xl font-bold text-blue-600">
-                    {transfer.price?.currency} {transfer.price?.amount}
+                    {formatPKR(transfer.price?.amount ?? transfer.price?.totalAmount, transfer.price?.currency || transfer.price?.currencyId || 'EUR') || `PKR ${Math.round(getPkrAmount(transfer)).toLocaleString()}`}
                   </p>
                 </div>
                 <div className="flex gap-2">

@@ -1,9 +1,14 @@
 // Fixed CartSystem.jsx - Complete working version
 import React, { createContext, useContext, useReducer, useEffect, useState, useRef, useCallback } from "react";
-import { X, ShoppingCart, MapPin, Calendar, Trash2, User, Eye, EyeOff, Lock, Mail, Save, Bed, Info, XCircle, CreditCard  } from "lucide-react";
+import { X, ShoppingCart, MapPin, Trash2, User, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { AnimatedIcon } from './common/AnimatedIcon';
+import { useCurrency } from '../context/CurrencyContext';
+import { getApiBaseUrl } from '../utils/apiConfig';
+
+export const HOLD_STORAGE_KEY = 'telitrip_cart_hold_expires_at';
+export const HOLD_DURATION_MS = 15 * 60 * 1000;
 
 // User Data Context
 export const UserDataContext = createContext();
@@ -140,65 +145,220 @@ const getCookie = (name) => {
   }
 };
 
-// Sanitize cart items to prevent any NaN values from legacy storage
+// Sanitize cart items to prevent any NaN values from legacy storage without corrupting non-PKR currencies
 const cleanCartItems = (rawItems) => {
   if (!Array.isArray(rawItems)) return [];
   return rawItems
     .filter((item) => item && typeof item === "object")
     .map((item) => {
-      const rawVal = item.pricePkr ?? item.totalPrice ?? item.price ?? item.net ?? 0;
+      const itemCurrency = (item.currency || "PKR").toUpperCase();
+      const hasPkr = item.pricePkr !== undefined && item.pricePkr !== null && !isNaN(parseFloat(item.pricePkr)) && parseFloat(item.pricePkr) > 0;
+      const rawVal = hasPkr ? item.pricePkr : (item.totalPrice ?? item.price ?? item.net ?? 0);
       const numVal = parseFloat(rawVal);
       const validTotal = !isNaN(numVal) && numVal > 0 ? numVal : 0;
-      const nights = Math.max(1, parseInt(item.nights) || 1);
-      const validPerNight = validTotal > 0 ? validTotal / nights : 0;
+
+      if (hasPkr || itemCurrency === "PKR" || !item.currency) {
+        const nights = item.type === "activity" || item.type === "transfer" ? 1 : Math.max(1, parseInt(item.nights) || 1);
+        const validPerNight = validTotal > 0 ? validTotal / nights : 0;
+        return {
+          ...item,
+          totalPrice: validTotal,
+          pricePkr: validTotal,
+          price: item.type === "activity" || item.type === "transfer" ? validTotal : validPerNight,
+          pricePerNight: validPerNight,
+          currency: "PKR",
+        };
+      }
+
+      // Legacy non-PKR item lacking pricePkr: preserve originalAmount/originalCurrency for lazy conversion
       return {
         ...item,
-        totalPrice: validTotal,
-        pricePkr: validTotal,
-        price: validPerNight,
-        pricePerNight: validPerNight,
-        currency: item.currency || "PKR",
+        originalAmount: item.originalAmount ?? validTotal,
+        originalCurrency: item.originalCurrency || itemCurrency,
+        currency: itemCurrency,
       };
     });
 };
 
+const readStoredHoldExpiry = () => {
+  try {
+    const raw = localStorage.getItem(HOLD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = parseInt(raw, 10);
+    return !isNaN(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeStoredHoldExpiry = (timestamp) => {
+  try {
+    if (timestamp) {
+      localStorage.setItem(HOLD_STORAGE_KEY, String(timestamp));
+    } else {
+      localStorage.removeItem(HOLD_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+};
+
 // Cart Provider
 export const CartProvider = ({ children }) => {
+  const currencyCtx = useCurrency();
+  const convert = currencyCtx?.convert;
+  const rates = currencyCtx?.rates;
+
   const [state, dispatch] = useReducer(cartReducer, {
     items: cleanCartItems(getCookie("cart")),
   });
+
+  const [isHoldExpired, setIsHoldExpired] = useState(false);
+
+  const [holdExpiresAt, setHoldExpiresAt] = useState(() => {
+    const initialItems = cleanCartItems(getCookie("cart"));
+    if (initialItems.length === 0) return null;
+    const stored = readStoredHoldExpiry();
+    if (stored !== null) return stored;
+    const fresh = Date.now() + HOLD_DURATION_MS;
+    writeStoredHoldExpiry(fresh);
+    return fresh;
+  });
+
+  // Lazily normalize legacy non-PKR items lacking pricePkr once CurrencyContext is available
+  useEffect(() => {
+    if (!convert || state.items.length === 0) return;
+    const needsConversion = state.items.some(
+      (item) =>
+        (!item.pricePkr || parseFloat(item.pricePkr) <= 0) &&
+        item.currency &&
+        item.currency.toUpperCase() !== "PKR" &&
+        parseFloat(item.originalAmount ?? item.totalPrice ?? item.price ?? 0) > 0
+    );
+    if (!needsConversion) return;
+
+    const normalized = state.items.map((item) => {
+      if ((!item.pricePkr || parseFloat(item.pricePkr) <= 0) && item.currency && item.currency.toUpperCase() !== "PKR") {
+        const origAmt = parseFloat(item.originalAmount ?? item.totalPrice ?? item.price ?? 0);
+        const origCur = (item.originalCurrency || item.currency).toUpperCase();
+        const converted = convert(origAmt, origCur);
+        const pkrTotal = converted !== null && converted > 0 ? Math.round(converted * 100) / 100 : origAmt;
+        const nights = item.type === "activity" || item.type === "transfer" ? 1 : Math.max(1, parseInt(item.nights) || 1);
+        return {
+          ...item,
+          originalAmount: origAmt,
+          originalCurrency: origCur,
+          pricePkr: pkrTotal,
+          totalPrice: pkrTotal,
+          price: item.type === "activity" || item.type === "transfer" ? pkrTotal : pkrTotal / nights,
+          pricePerNight: pkrTotal / nights,
+          currency: "PKR",
+        };
+      }
+      return item;
+    });
+
+    dispatch({ type: "CLEAR_CART" });
+    normalized.forEach((it) => dispatch({ type: "ADD_ITEM", payload: it }));
+  }, [convert, rates, state.items]);
 
   useEffect(() => {
     setCookie("cart", state.items);
   }, [state.items]);
 
-  const addToCart = (item) => {
-    dispatch({ type: "ADD_ITEM", payload: item });
-  };
+  const resetHold = useCallback(() => {
+    const nextExpiry = Date.now() + HOLD_DURATION_MS;
+    writeStoredHoldExpiry(nextExpiry);
+    setHoldExpiresAt(nextExpiry);
+    setIsHoldExpired(false);
+    return nextExpiry;
+  }, []);
 
-  const removeFromCart = (item) => {
-    dispatch({ type: "REMOVE_ITEM", payload: item });
-  };
-
-  const clearCart = () => {
+  const expireHold = useCallback(() => {
     dispatch({ type: "CLEAR_CART" });
-  };
+    writeStoredHoldExpiry(null);
+    setHoldExpiresAt(null);
+    setIsHoldExpired(true);
+  }, []);
+
+  const getRemainingSeconds = useCallback(() => {
+    if (!holdExpiresAt) return 0;
+    return Math.max(0, Math.floor((holdExpiresAt - Date.now()) / 1000));
+  }, [holdExpiresAt]);
+
+  const addToCart = useCallback((item) => {
+    const rawCur = (item.currency || "PKR").toUpperCase();
+    let normalizedItem = item;
+    if ((!item.pricePkr || parseFloat(item.pricePkr) <= 0) && rawCur !== "PKR" && convert) {
+      const origAmt = parseFloat(item.originalAmount ?? item.totalPrice ?? item.price ?? 0);
+      const converted = convert(origAmt, rawCur);
+      if (converted !== null && converted > 0) {
+        const pkrTotal = Math.round(converted * 100) / 100;
+        const nights = item.type === "activity" || item.type === "transfer" ? 1 : Math.max(1, parseInt(item.nights) || 1);
+        normalizedItem = {
+          ...item,
+          originalAmount: origAmt,
+          originalCurrency: rawCur,
+          pricePkr: pkrTotal,
+          totalPrice: pkrTotal,
+          price: item.type === "activity" || item.type === "transfer" ? pkrTotal : pkrTotal / nights,
+          pricePerNight: pkrTotal / nights,
+          currency: "PKR",
+        };
+      }
+    }
+    dispatch({ type: "ADD_ITEM", payload: normalizedItem });
+    setIsHoldExpired(false);
+    if (state.items.length === 0 || !holdExpiresAt || holdExpiresAt <= Date.now()) {
+      resetHold();
+    }
+  }, [convert, state.items.length, holdExpiresAt, resetHold]);
+
+  const removeFromCart = useCallback((item) => {
+    dispatch({ type: "REMOVE_ITEM", payload: item });
+    const remainingCount = state.items.filter(
+      (it) =>
+        !(
+          it.id === item.id &&
+          it.checkIn === item.checkIn &&
+          it.checkOut === item.checkOut
+        )
+    ).length;
+    if (remainingCount === 0) {
+      writeStoredHoldExpiry(null);
+      setHoldExpiresAt(null);
+      setIsHoldExpired(false);
+    }
+  }, [state.items]);
+
+  const clearCart = useCallback(() => {
+    dispatch({ type: "CLEAR_CART" });
+    writeStoredHoldExpiry(null);
+    setHoldExpiresAt(null);
+    setIsHoldExpired(false);
+  }, []);
 
   const getTotalPrice = () => {
     return state.items.reduce((total, item) => {
       let val = 0;
-      if (item.type === "activity" || item.type === "transfer") {
-        const raw = item.pricePkr ?? item.totalPrice ?? item.price ?? 0;
+      const itemCur = (item.currency || "PKR").toUpperCase();
+      if (item.pricePkr !== undefined && item.pricePkr !== null && !isNaN(parseFloat(item.pricePkr)) && parseFloat(item.pricePkr) > 0) {
+        val = parseFloat(item.pricePkr);
+      } else if (itemCur !== "PKR" && convert) {
+        const raw = parseFloat(item.originalAmount ?? item.totalPrice ?? item.price ?? 0);
+        val = raw > 0 ? (convert(raw, itemCur) || raw) : 0;
+      } else if (item.type === "activity" || item.type === "transfer") {
+        const raw = item.totalPrice ?? item.price ?? 0;
         val = parseFloat(raw);
       } else {
-        const rawTotal = item.pricePkr ?? item.totalPrice ?? item.net;
+        const rawTotal = item.totalPrice ?? item.net;
         if (rawTotal !== undefined && rawTotal !== null && !isNaN(parseFloat(rawTotal))) {
           val = parseFloat(rawTotal);
         } else {
           const checkIn = new Date(item.checkIn);
           const checkOut = new Date(item.checkOut);
           const nights = Math.ceil((checkOut - checkIn) / (1000 * 60 * 60 * 24)) || 1;
-          const p = parseFloat(item.pricePkr ?? item.price ?? 0);
+          const p = parseFloat(item.price ?? 0);
           val = (!isNaN(p) ? p : 0) * nights;
         }
       }
@@ -219,6 +379,11 @@ export const CartProvider = ({ children }) => {
         clearCart,
         getTotalPrice,
         getTotalItems,
+        holdExpiresAt,
+        isHoldExpired,
+        resetHold,
+        expireHold,
+        getRemainingSeconds,
       }}
     >
       {children}
@@ -247,26 +412,6 @@ export const CartIcon = ({ onClick }) => {
       )}
     </button>
   );
-};
-
-// Rate class badge helper
-const getRateClassBadge = (rateClass) => {
-  switch (rateClass?.toLowerCase()) {
-    case "non-refundable":
-      return (
-        <span className="inline-flex items-center px-2 py-1 bg-red-100 text-red-800 rounded text-xs">
-          Non-Refundable
-        </span>
-      );
-    case "refundable":
-      return (
-        <span className="inline-flex items-center px-2 py-1 bg-green-100 text-green-800 rounded text-xs">
-          Refundable
-        </span>
-      );
-    default:
-      return null;
-  }
 };
 
 // Toast Notification Component
@@ -319,6 +464,8 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
       const payload = JSON.parse(atob(token.split('.')[1]));
 
       const googleData = {
+        credential: token,
+        idToken: token,
         email: payload.email,
         name: payload.name || `${payload.given_name || ''} ${payload.family_name || ''}`.trim(),
         googleId: payload.sub,
@@ -332,7 +479,7 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
       }
 
       const result = await axios.post(
-        `${import.meta.env.VITE_BASE_URL}/users/google-auth`,
+        `${getApiBaseUrl()}/users/google-auth`,
         googleData
       );
 
@@ -397,7 +544,7 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
 
     try {
       const response = await axios.post(
-        `${import.meta.env.VITE_BASE_URL}/users/login`,
+        `${getApiBaseUrl()}/users/login`,
         userData
       );
       
@@ -443,7 +590,7 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
 
     try {
       const response = await axios.post(
-        `${import.meta.env.VITE_BASE_URL}/users/register`,
+        `${getApiBaseUrl()}/users/register`,
         newUser
       );
       
@@ -664,63 +811,37 @@ const CartAuthModal = ({ isOpen, onClose, onAuthSuccess, defaultTab, returnUrl }
 };
 
 export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
-  const { items, removeFromCart, getTotalPrice } = useCart();
+  const { items, removeFromCart, expireHold, holdExpiresAt, isHoldExpired: cartHoldExpired, getTotalPrice, getRemainingSeconds } = useCart();
   const { user } = useContext(UserDataContext);
   const [showAuthModal, setShowAuthModal] = useState(false);
-  const [pkrRate, setPkrRate] = useState(null);
   const [pendingRemove, setPendingRemove] = useState(null);
-  const [timeLeft, setTimeLeft] = useState(899); // 14:59
+  const [timeLeft, setTimeLeft] = useState(() => getRemainingSeconds());
+  const [holdExpiredNotice, setHoldExpiredNotice] = useState(false);
 
   useEffect(() => {
-    if (!isOpen) return;
-    const timer = setInterval(() => {
-      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
+    if (!holdExpiresAt) {
+      setTimeLeft(0);
+      return;
+    }
+    const syncRemaining = () => {
+      const remaining = Math.max(0, Math.floor((holdExpiresAt - Date.now()) / 1000));
+      setTimeLeft(remaining);
+      if (remaining > 0) {
+        setHoldExpiredNotice(false);
+      } else if (items.length > 0) {
+        setHoldExpiredNotice(true);
+        expireHold();
+      }
+    };
+    syncRemaining();
+    const timer = setInterval(syncRemaining, 1000);
     return () => clearInterval(timer);
-  }, [isOpen]);
+  }, [holdExpiresAt, items.length, expireHold]);
 
   const formatTimer = (seconds) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  useEffect(() => {
-    const fetchRate = async () => {
-      try {
-        const API = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
-        const res = await fetch(`${API}/currency/rate`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.success) {
-            const r = data.data;
-            setPkrRate({
-              rates: r.rates || { AED: 75.39, EUR: 309.84, USD: 276.69 },
-              rate: r.rates?.AED || r.exchangeRate || 75.39,
-              commission: r.commissionPercentage || 0,
-              txFee: r.serviceChargePercentage ?? r.transactionFeePercentage ?? 1
-            });
-          }
-        }
-      } catch (e) { /* silent */ }
-    };
-    if (isOpen) fetchRate();
-  }, [isOpen]);
-
-  const toPKR = (amount, currency = 'AED') => {
-    if (!pkrRate || !amount) return null;
-    const cur = (currency || 'AED').toUpperCase();
-    const rate = pkrRate.rates?.[cur] || pkrRate.rate || 75.39;
-    const comm = pkrRate.commission || 0;
-    const retail = amount * (1 + comm / 100);
-    const base = retail * rate;
-    const fee = (base * (pkrRate.txFee || 1)) / 100;
-    return Math.round(base + fee);
-  };
-
-  const fmtPKR = (amount, currency = 'AED') => {
-    const pkr = toPKR(amount, currency);
-    return pkr !== null ? `PKR ${pkr.toLocaleString()}` : null;
   };
 
   const handleCheckoutClick = () => {
@@ -767,17 +888,6 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
     return diffDays || 1;
   };
 
-  // Format date
-  const formatDate = (dateString) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', { 
-      weekday: 'short', 
-      day: '2-digit', 
-      month: 'short', 
-      year: 'numeric' 
-    });
-  };
-
   // Format short date for mobile
   const formatShortDate = (dateString) => {
     const date = new Date(dateString);
@@ -811,9 +921,39 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
                 <div className="w-16 h-16 bg-gray-50 rounded-full flex items-center justify-center mb-4">
                   <ShoppingCart className="w-7 h-7 text-gray-300" />
                 </div>
-                <p className="text-[14px] font-medium text-gray-800 mb-1">Your cart is empty</p>
-                <p className="text-[12px] text-gray-400 mb-5">Search and add hotels or experiences</p>
-                <button onClick={onClose} className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-[13px] font-medium transition-colors cursor-pointer">Browse</button>
+                {holdExpiredNotice || cartHoldExpired ? (
+                  <>
+                    <p className="text-[14px] font-semibold text-red-600 mb-1">Your 15-minute hold expired</p>
+                    <p className="text-[12px] text-gray-500 mb-5">Your held inventory was released because the 15-minute timer reached 00:00.</p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          const last = items?.[0];
+                          const params = new URLSearchParams();
+                          if (last?.destination || last?.hotelName) params.set('destination', last.destination || last.hotelName);
+                          if (last?.checkIn) params.set('checkIn', last.checkIn);
+                          if (last?.checkOut) params.set('checkOut', last.checkOut);
+                          if (last?.adults) params.set('adults', String(last.adults));
+                          if (last?.children) params.set('children', String(last.children));
+                          if (last?.rooms) params.set('rooms', String(last.rooms));
+                          navigate(`/hotel-search${params.toString() ? `?${params.toString()}` : ''}`);
+                        }}
+                        className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-[13px] font-medium transition-colors cursor-pointer"
+                      >
+                        Re-search
+                      </button>
+                      <button onClick={onClose} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-[13px] font-medium transition-colors cursor-pointer">Close</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[14px] font-medium text-gray-800 mb-1">Your cart is empty</p>
+                    <p className="text-[12px] text-gray-400 mb-5">Search and add hotels or experiences</p>
+                    <button onClick={onClose} className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-[13px] font-medium transition-colors cursor-pointer">Browse</button>
+                  </>
+                )}
               </div>
             ) : (
               <div className="p-4 space-y-3">
@@ -830,15 +970,14 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
                   </span>
                 </div>
                 {items.map((item, index) => {
-                  console.log(`🛒 Cart item ${index}:`, { hotelName: item.hotelName, roomName: item.roomName, id: item.id });
                   const nights = calculateNights(item.checkIn, item.checkOut);
-                  const rawTotal = item.type === 'activity' 
+                  const isActivity = item.type === 'activity';
+                  const isTransfer = item.type === 'transfer';
+                  const rawTotal = (isActivity || isTransfer)
                     ? (item.pricePkr ?? item.totalPrice ?? item.price ?? 0)
                     : (item.pricePkr ?? item.totalPrice ?? item.net ?? ((item.price || 0) * nights));
                   const parsedTotal = parseFloat(rawTotal);
                   const totalPrice = (!isNaN(parsedTotal) && parsedTotal > 0) ? parsedTotal : 0;
-                  const isActivity = item.type === 'activity';
-                  const isTransfer = item.type === 'transfer';
 
                   return (
                     <div key={index} className="bg-white border border-gray-100 rounded-xl overflow-hidden hover:border-gray-200 transition-all">
@@ -899,7 +1038,7 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
                                     </span>
                                   );
                                 }
-                              } catch (_) {}
+                              } catch { /* ignore invalid date */ }
                             }
                             return (
                               <span className="text-[10px] px-2 py-0.5 bg-green-50 text-green-600 rounded-full font-medium">
@@ -937,7 +1076,11 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
                   <div className="text-xl font-bold text-gray-900">PKR {Math.round(getTotalPrice()).toLocaleString()}</div>
                 </div>
               </div>
-              <button onClick={handleCheckoutClick} className="w-full bg-blue-600 text-white py-2.5 rounded-lg font-semibold hover:bg-blue-700 transition-colors text-[14px]">
+              <button
+                onClick={handleCheckoutClick}
+                disabled={timeLeft === 0 || holdExpiredNotice || cartHoldExpired}
+                className="w-full bg-blue-600 text-white py-2.5 rounded-lg font-semibold hover:bg-blue-700 transition-colors text-[14px] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
                 Checkout
               </button>
               {!user?.email && <p className="text-[11px] text-center text-gray-400">Sign in required to proceed</p>}

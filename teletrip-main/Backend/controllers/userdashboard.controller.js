@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const userModel = require('../models/user.model');
 const bookingModel = require('../models/booking.model');
 const Payment = require('../models/payment.model');
@@ -8,15 +9,25 @@ const SupportTicket = require('../models/supportticket.model');
 const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const notificationService = require('../services/notification.service');
+const { escapeRegex, buildSafeSort } = require('../utils/querySanitizer.util');
 const moment = require('moment');
 
 
 const User = userModel;
 const Booking = bookingModel;
 
+const VALID_BOOKING_STATUSES = ['pending', 'confirmed', 'cancelled', 'completed', 'refunded', 'expired', 'on_hold'];
+
+function toObjectIdIfValid(id) {
+  if (!id) return id;
+  if (id instanceof mongoose.Types.ObjectId) return id;
+  return mongoose.Types.ObjectId.isValid(String(id)) ? new mongoose.Types.ObjectId(String(id)) : id;
+}
+
 // ========== DASHBOARD OVERVIEW ==========
 const getDashboardOverview = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id || req.user.id;
+  const userObjectId = toObjectIdIfValid(userId);
   console.log('Fetching dashboard overview for user:', userId);
   
   try {
@@ -44,11 +55,11 @@ const getDashboardOverview = asyncErrorHandler(async (req, res) => {
       Booking.find({ user: userId }).sort({ createdAt: -1 }).limit(5).lean(),
       Payment.find({ userId: userId }).sort({ createdAt: -1 }).limit(5).lean(),
       Booking.aggregate([
-        { $match: { user: userId, status: { $ne: 'cancelled' } } },
+        { $match: { user: userObjectId, status: { $ne: 'cancelled' } } },
         { $group: { _id: null, total: { $sum: '$pricing.totalAmount' } } }
       ]),
       Booking.aggregate([
-        { $match: { user: userId, status: { $ne: 'cancelled' } } },
+        { $match: { user: userObjectId, status: { $ne: 'cancelled' } } },
         { $group: { _id: null, average: { $avg: '$pricing.totalAmount' } } }
       ]),
       Payment.countDocuments({ 
@@ -125,7 +136,7 @@ const getDashboardOverview = asyncErrorHandler(async (req, res) => {
     return ApiResponse.success(res, dashboardData, 'Dashboard overview retrieved successfully');
   } catch (error) {
     console.error('Dashboard overview error:', error);
-    return ApiResponse.error(res, 'Failed to retrieve dashboard data: ' + error.message, 500);
+    return ApiResponse.error(res, 'Failed to retrieve dashboard data', 500);
   }
 });
 
@@ -134,7 +145,8 @@ const getDashboardOverview = asyncErrorHandler(async (req, res) => {
 // ========== USER PROFILE MANAGEMENT ==========
 const getProfile = asyncErrorHandler(async (req, res) => {
   try {
-    const user = await User.findById(req.user.id)
+    const userId = req.user._id || req.user.id;
+    const user = await User.findById(userId)
       .select('-password -refreshTokens');
       // ❌ REMOVED: .populate('preferences.favoriteHotels', 'name location images rating');
     
@@ -155,8 +167,20 @@ const getProfile = asyncErrorHandler(async (req, res) => {
       }
     }
 
-    // Add favorite hotels data to response
-    const userResponse = user.toObject();
+    // Add favorite hotels data to response (strip sensitive tokens/secrets)
+    const userResponse = user.toJSON ? user.toJSON() : { ...user };
+    delete userResponse.password;
+    delete userResponse.refreshTokens;
+    delete userResponse.passwordResetToken;
+    delete userResponse.passwordResetExpires;
+    delete userResponse.emailVerificationToken;
+    delete userResponse.emailVerificationExpires;
+    delete userResponse.phoneVerificationCode;
+    delete userResponse.phoneVerificationExpires;
+    delete userResponse.twoFactorSecret;
+    delete userResponse.twoFactorBackupCodes;
+    delete userResponse.failedLoginAttempts;
+    delete userResponse.accountLockedUntil;
     if (userResponse.preferences) {
       userResponse.preferences.favoriteHotelsData = favoriteHotels;
     }
@@ -169,12 +193,12 @@ const getProfile = asyncErrorHandler(async (req, res) => {
 });
 
 const updateProfile = asyncErrorHandler(async (req, res) => {
-  const { firstName, lastName, email, phone, dateOfBirth, gender, nationality, address } = req.body;
+  const userId = req.user._id || req.user.id;
+  const { firstName, lastName, phone, dateOfBirth, gender, nationality, address } = req.body;
 
   const updates = {
     'fullname.firstname': firstName,
     'fullname.lastname': lastName,
-    email,
     phone,
     dateOfBirth,
     gender,
@@ -186,7 +210,7 @@ const updateProfile = asyncErrorHandler(async (req, res) => {
   Object.keys(updates).forEach(key => updates[key] === undefined && delete updates[key]);
 
   const user = await User.findByIdAndUpdate(
-    req.user.id,
+    userId,
     { $set: updates },
     { new: true, runValidators: true }
   ).select('-password');
@@ -199,10 +223,22 @@ const updateProfile = asyncErrorHandler(async (req, res) => {
 });
 
 const updatePassword = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { currentPassword, newPassword } = req.body;
-  
-  const user = await User.findById(req.user.id);
-  
+
+  if (!currentPassword || !newPassword) {
+    return ApiResponse.error(res, 'Current password and new password are required', 400);
+  }
+
+  const user = await User.findById(userId).select('+password');
+  if (!user) {
+    return ApiResponse.error(res, 'User not found', 404);
+  }
+
+  if (!user.password || typeof user.password !== 'string') {
+    return ApiResponse.error(res, 'No existing password set for this account', 400);
+  }
+
   // Verify current password
   const isCurrentPasswordValid = await user.comparePassword(currentPassword);
   if (!isCurrentPasswordValid) {
@@ -213,8 +249,15 @@ const updatePassword = asyncErrorHandler(async (req, res) => {
   user.password = newPassword;
   await user.save();
 
-  // Send notification
-  await notificationService.sendPasswordChangeNotification(user.email, user.firstName);
+  // Send notification (best-effort)
+  try {
+    await notificationService.sendPasswordChangeNotification(
+      user.email,
+      user.fullname?.firstname || 'User'
+    );
+  } catch (notifyErr) {
+    console.warn('Failed to send password change notification:', notifyErr.message);
+  }
 
   return ApiResponse.success(res, null, 'Password updated successfully');
 });
@@ -224,11 +267,16 @@ const uploadProfilePicture = asyncErrorHandler(async (req, res) => {
     return ApiResponse.error(res, 'No file uploaded', 400);
   }
 
+  const userId = req.user._id || req.user.id;
   const user = await User.findByIdAndUpdate(
-    req.user.id,
+    userId,
     { profilePicture: req.file.path },
     { new: true }
   ).select('-password -refreshTokens');
+
+  if (!user) {
+    return ApiResponse.error(res, 'User not found', 404);
+  }
 
   return ApiResponse.success(res, { profilePicture: user.profilePicture }, 'Profile picture updated successfully');
 });
@@ -297,95 +345,193 @@ const getBookings = asyncErrorHandler(async (req, res) => {
   const { page = 1, limit = 10, status, sortBy = 'createdAt', sortOrder = 'desc' } = req.query;
   
   const userId = req.user._id || req.user.id;
-  console.log('Fetching bookings for user:', userId);
   
   const query = { user: userId };
-  if (status) query.status = status;
+  if (status) {
+    if (!VALID_BOOKING_STATUSES.includes(status)) {
+      return ApiResponse.error(res, 'Invalid booking status filter', 400);
+    }
+    query.status = status;
+  }
+
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+  const safeSort = buildSafeSort(
+    sortBy,
+    sortOrder,
+    ['createdAt', 'updatedAt', 'status', 'bookingReference', 'pricing.totalAmount'],
+    'createdAt'
+  );
 
   try {
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const skip = (pageNum - 1) * limitNum;
     
     const bookingData = await Booking.find(query)
-      .sort({ [sortBy]: sortOrder === 'desc' ? -1 : 1 })
+      .sort(safeSort)
       .skip(skip)
-      .limit(parseInt(limit))
+      .limit(limitNum)
       .lean();
     
     const total = await Booking.countDocuments(query);
-    console.log('Raw bookings found:', bookingData.length);
     
     // Transform the data for frontend
     const transformedBookings = bookingData.map(transformBookingData);
-    console.log('Transformed booking sample:', transformedBookings[0]);
     
     const result = {
       docs: transformedBookings,
       totalDocs: total,
-      limit: parseInt(limit),
-      page: parseInt(page),
-      totalPages: Math.ceil(total / parseInt(limit)),
-      hasNextPage: parseInt(page) < Math.ceil(total / parseInt(limit)),
-      hasPrevPage: parseInt(page) > 1
+      limit: limitNum,
+      page: pageNum,
+      totalPages: Math.ceil(total / limitNum),
+      hasNextPage: pageNum < Math.ceil(total / limitNum),
+      hasPrevPage: pageNum > 1
     };
     
     return ApiResponse.success(res, result, 'Bookings retrieved successfully');
   } catch (error) {
     console.error('Bookings query error:', error);
-    return ApiResponse.error(res, 'Failed to retrieve bookings: ' + error.message, 500);
+    return ApiResponse.error(res, 'Failed to retrieve bookings', 500);
   }
 });
 
 const getBookingDetails = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const booking = await Booking.findOne({
     _id: req.params.bookingId,
-    userId: req.user.id
-  }).populate([
-    { path: 'hotelId', select: 'name location images rating amenities description contactInfo' },
-    { path: 'payments', select: 'amount status paymentMethod transactionId createdAt' },
-    { path: 'userId', select: 'firstName lastName email phone' }
-  ]);
+    user: userId
+  }).populate('user', 'fullname email phone');
 
   if (!booking) {
     return ApiResponse.error(res, 'Booking not found', 404);
   }
 
-  return ApiResponse.success(res, booking, 'Booking details retrieved successfully');
+  const payments = await Payment.find({ bookingId: booking._id })
+    .select('amount status paymentMethod transactionId createdAt')
+    .lean();
+
+  const bookingObj = booking.toObject ? booking.toObject() : { ...booking };
+  bookingObj.payments = payments;
+
+  return ApiResponse.success(res, bookingObj, 'Booking details retrieved successfully');
 });
 
 const createBooking = asyncErrorHandler(async (req, res) => {
-  const bookingData = {
-    ...req.body,
-    userId: req.user.id,
-    bookingReference: `TT${Date.now()}${Math.floor(Math.random() * 1000)}`
-  };
+  const userId = req.user._id || req.user.id;
+  const { hotelId, checkInDate, checkOutDate, guests = 1, rooms = 1, totalAmount, specialRequests } = req.body;
 
   // Validate hotel availability
-  const hotel = await Hotel.findById(bookingData.hotelId);
+  const hotel = await Hotel.findById(hotelId);
   if (!hotel) {
     return ApiResponse.error(res, 'Hotel not found', 404);
   }
 
+  const checkIn = new Date(checkInDate);
+  const checkOut = new Date(checkOutDate);
+  if (Number.isNaN(checkIn.getTime()) || Number.isNaN(checkOut.getTime()) || checkOut <= checkIn) {
+    return ApiResponse.error(res, 'Valid check-in and check-out dates are required', 400);
+  }
+  const nights = Math.max(1, Math.ceil((checkOut - checkIn) / (1000 * 60 * 60 * 24)));
+  const numericTotal = Number(totalAmount);
+  if (!Number.isFinite(numericTotal) || numericTotal <= 0) {
+    return ApiResponse.error(res, 'Valid positive booking amount is required', 400);
+  }
+  const guestCount = Math.max(1, parseInt(guests, 10) || 1);
+  const roomCount = Math.max(1, parseInt(rooms, 10) || 1);
+
+  if (Array.isArray(hotel.rooms) && hotel.rooms.length > 0) {
+    const validPrices = hotel.rooms
+      .filter((r) => r && r.isAvailable !== false && Number.isFinite(Number(r.basePrice)) && Number(r.basePrice) > 0)
+      .map((r) => Number(r.basePrice));
+    if (validPrices.length > 0) {
+      const minRoomPrice = Math.min(...validPrices);
+      const serverFloor = minRoomPrice * nights * roomCount;
+      if (numericTotal < serverFloor) {
+        return ApiResponse.error(res, 'Booking total amount is below room rate', 400);
+      }
+    }
+  }
+
+  const bookingData = {
+    user: userId,
+    bookingType: 'hotel',
+    bookingReference: `TT${Date.now()}${Math.floor(Math.random() * 1000)}`,
+    status: 'pending',
+    payment: {
+      status: 'pending'
+    },
+    pricing: {
+      baseAmount: numericTotal,
+      totalAmount: numericTotal,
+      currency: 'PKR'
+    },
+    hotelBooking: {
+      hotelId: String(hotel._id),
+      hotelName: hotel.name,
+      hotelAddress: {
+        city: hotel.location?.city,
+        country: hotel.location?.country
+      },
+      checkIn,
+      checkOut,
+      nights,
+      rooms: [
+        {
+          roomName: 'Standard',
+          adults: guestCount,
+          children: 0
+        }
+      ],
+      specialRequests: typeof specialRequests === 'string' ? specialRequests.slice(0, 500) : undefined
+    },
+    guestInfo: {
+      primaryGuest: {
+        firstName: req.user.fullname?.firstname || 'Guest',
+        lastName: req.user.fullname?.lastname || 'User',
+        email: req.user.email || 'guest@telitrip.com',
+        phone: req.user.phone || '0000000000'
+      },
+      totalGuests: {
+        adults: guestCount,
+        children: 0,
+        infants: 0
+      }
+    }
+  };
+
   const booking = new Booking(bookingData);
   await booking.save();
-  
-  await booking.populate([
-    { path: 'hotelId', select: 'name location images rating' },
-    { path: 'userId', select: 'firstName lastName email phone' }
-  ]);
 
-  // Send confirmation email
-  await notificationService.sendBookingConfirmation(req.user.email, booking);
+  if (typeof booking.populate === 'function') {
+    await booking.populate('user', 'fullname email phone');
+  }
+
+  // Send confirmation email (best-effort)
+  try {
+    await notificationService.sendBookingConfirmation(req.user.email, {
+      bookingReference: booking.bookingReference,
+      checkInDate: checkIn,
+      checkOutDate: checkOut,
+      totalAmount: numericTotal,
+      guests: guestCount,
+      rooms: roomCount,
+      userId: { firstName: req.user.fullname?.firstname || 'Guest' },
+      hotelId: { name: hotel.name }
+    });
+  } catch (notifyErr) {
+    console.warn('Failed to send booking confirmation:', notifyErr.message);
+  }
 
   return ApiResponse.success(res, booking, 'Booking created successfully', 201);
 });
 
 const cancelBooking = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { bookingId } = req.params;
   const { reason } = req.body;
 
   const booking = await Booking.findOne({
     _id: bookingId,
-    user: req.user.id,
+    user: userId,
     status: { $in: ['pending', 'confirmed'] }
   });
 
@@ -479,47 +625,58 @@ const getPaymentHistory = asyncErrorHandler(async (req, res) => {
   const { page = 1, limit = 10, status, method, dateFrom, dateTo } = req.query;
   
   const userId = req.user._id || req.user.id;
-  console.log('Fetching payments for user:', userId);
   
   const query = { userId: userId };
   if (status) query.status = status;
   if (method) query.paymentMethod = method;
   if (dateFrom || dateTo) {
     query.createdAt = {};
-    if (dateFrom) query.createdAt.$gte = new Date(dateFrom);
-    if (dateTo) query.createdAt.$lte = new Date(dateTo);
+    if (dateFrom) {
+      const parsedFrom = new Date(dateFrom);
+      if (Number.isNaN(parsedFrom.getTime())) {
+        return ApiResponse.error(res, 'Invalid dateFrom filter', 400);
+      }
+      query.createdAt.$gte = parsedFrom;
+    }
+    if (dateTo) {
+      const parsedTo = new Date(dateTo);
+      if (Number.isNaN(parsedTo.getTime())) {
+        return ApiResponse.error(res, 'Invalid dateTo filter', 400);
+      }
+      query.createdAt.$lte = parsedTo;
+    }
   }
 
   try {
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
+    const skip = (pageNum - 1) * limitNum;
     
     const paymentData = await Payment.find(query)
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit))
+      .limit(limitNum)
       .lean();
     
     const total = await Payment.countDocuments(query);
-    console.log('Raw payments found:', paymentData.length);
     
     // Transform the data for frontend
     const transformedPayments = paymentData.map(transformPaymentData);
-    console.log('Transformed payment sample:', transformedPayments[0]);
     
     const result = {
       docs: transformedPayments,
       totalDocs: total,
-      limit: parseInt(limit),
-      page: parseInt(page),
-      totalPages: Math.ceil(total / parseInt(limit)),
-      hasNextPage: parseInt(page) < Math.ceil(total / parseInt(limit)),
-      hasPrevPage: parseInt(page) > 1
+      limit: limitNum,
+      page: pageNum,
+      totalPages: Math.ceil(total / limitNum),
+      hasNextPage: pageNum < Math.ceil(total / limitNum),
+      hasPrevPage: pageNum > 1
     };
     
     return ApiResponse.success(res, result, 'Payment history retrieved successfully');
   } catch (error) {
     console.error('Payment query error:', error);
-    return ApiResponse.error(res, 'Failed to retrieve payments: ' + error.message, 500);
+    return ApiResponse.error(res, 'Failed to retrieve payments', 500);
   }
 });
 
@@ -548,9 +705,21 @@ const searchHotels = asyncErrorHandler(async (req, res) => {
 
   // Location search (city, area, or coordinates)
   if (location) {
-    if (location.includes(',')) {
+    if (String(location).includes(',')) {
       // Assume coordinates format: "lat,lng"
-      const [lat, lng] = location.split(',').map(Number);
+      const parts = String(location).split(',').map((s) => Number(s.trim()));
+      const [lat, lng] = parts;
+      if (
+        parts.length !== 2 ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180
+      ) {
+        return ApiResponse.error(res, 'Invalid coordinates format', 400);
+      }
       searchCriteria['location.coordinates'] = {
         $near: {
           $geometry: { type: 'Point', coordinates: [lng, lat] },
@@ -558,12 +727,15 @@ const searchHotels = asyncErrorHandler(async (req, res) => {
         }
       };
     } else {
-      // Text search
-      searchCriteria.$or = [
-        { 'location.city': { $regex: location, $options: 'i' } },
-        { 'location.area': { $regex: location, $options: 'i' } },
-        { name: { $regex: location, $options: 'i' } }
-      ];
+      // Text search with escaped regex to prevent ReDoS
+      const safeLocation = escapeRegex(location);
+      if (safeLocation) {
+        searchCriteria.$or = [
+          { 'location.city': { $regex: safeLocation, $options: 'i' } },
+          { 'location.area': { $regex: safeLocation, $options: 'i' } },
+          { name: { $regex: safeLocation, $options: 'i' } }
+        ];
+      }
     }
   }
 
@@ -582,17 +754,28 @@ const searchHotels = asyncErrorHandler(async (req, res) => {
 
   // Amenities filter
   if (amenities) {
-    const amenitiesList = amenities.split(',');
-    searchCriteria.amenities = { $in: amenitiesList };
+    const amenitiesList = String(amenities).split(',').map((a) => a.trim()).filter(Boolean);
+    if (amenitiesList.length > 0) {
+      searchCriteria.amenities = { $in: amenitiesList };
+    }
   }
 
   // Hotel type
   if (hotelType) searchCriteria.type = hotelType;
 
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(50, Math.max(1, parseInt(limit, 10) || 20));
+  const safeSort = buildSafeSort(
+    sortBy,
+    sortOrder,
+    ['rating', 'createdAt', 'name', 'priceRange.min'],
+    'rating'
+  );
+
   const options = {
-    page: parseInt(page),
-    limit: parseInt(limit),
-    sort: { [sortBy]: sortOrder === 'desc' ? -1 : 1 }
+    page: pageNum,
+    limit: limitNum,
+    sort: safeSort
   };
 
   const hotels = await Hotel.paginate(searchCriteria, options);
@@ -602,7 +785,8 @@ const searchHotels = asyncErrorHandler(async (req, res) => {
 
 const getFavoriteHotels = asyncErrorHandler(async (req, res) => {
   try {
-    const user = await User.findById(req.user.id)
+    const userId = req.user._id || req.user.id;
+    const user = await User.findById(userId)
       .select('preferences.favoriteHotels');
 
     if (!user) {
@@ -626,6 +810,7 @@ const getFavoriteHotels = asyncErrorHandler(async (req, res) => {
 
 
 const addToFavorites = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { hotelId } = req.params;
   
   const hotel = await Hotel.findById(hotelId);
@@ -635,7 +820,10 @@ const addToFavorites = asyncErrorHandler(async (req, res) => {
 
   try {
     // ✅ FIXED: Ensure preferences object exists before updating
-    const user = await User.findById(req.user.id);
+    const user = await User.findById(userId);
+    if (!user) {
+      return ApiResponse.error(res, 'User not found', 404);
+    }
     
     if (!user.preferences) {
       user.preferences = { favoriteHotels: [] };
@@ -646,7 +834,7 @@ const addToFavorites = asyncErrorHandler(async (req, res) => {
     }
 
     // Add to favorites if not already present
-    if (!user.preferences.favoriteHotels.includes(hotelId)) {
+    if (!user.preferences.favoriteHotels.some(id => String(id) === String(hotelId))) {
       user.preferences.favoriteHotels.push(hotelId);
       await user.save();
     }
@@ -659,10 +847,14 @@ const addToFavorites = asyncErrorHandler(async (req, res) => {
 });
 
 const removeFromFavorites = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { hotelId } = req.params;
 
   try {
-    const user = await User.findById(req.user.id);
+    const user = await User.findById(userId);
+    if (!user) {
+      return ApiResponse.error(res, 'User not found', 404);
+    }
     
     if (user.preferences?.favoriteHotels) {
       user.preferences.favoriteHotels = user.preferences.favoriteHotels.filter(
@@ -682,7 +874,8 @@ const removeFromFavorites = asyncErrorHandler(async (req, res) => {
 // ========== TRAVEL PREFERENCES ==========
 const getPreferences = asyncErrorHandler(async (req, res) => {
   try {
-    const user = await User.findById(req.user.id)
+    const userId = req.user._id || req.user.id;
+    const user = await User.findById(userId)
       .select('preferences');
 
     if (!user) {
@@ -705,8 +898,9 @@ const getPreferences = asyncErrorHandler(async (req, res) => {
     }
 
     // Add favorite hotels data to preferences
+    const preferencesObj = preferences.toObject ? preferences.toObject() : { ...preferences };
     const preferencesResponse = {
-      ...preferences.toObject(),
+      ...preferencesObj,
       favoriteHotelsData
     };
 
@@ -719,25 +913,83 @@ const getPreferences = asyncErrorHandler(async (req, res) => {
 
 
 const updatePreferences = asyncErrorHandler(async (req, res) => {
-  const user = await User.findByIdAndUpdate(
-    req.user.id,
-    { $set: { preferences: req.body } },
-    { new: true, runValidators: true }
-  ).select('preferences');
+  const userId = req.user._id || req.user.id;
+  const body = req.body || {};
+  const setFields = {};
+
+  if (body.language !== undefined) setFields['preferences.language'] = body.language;
+  if (body.currency !== undefined) setFields['preferences.currency'] = body.currency;
+  if (body.timezone !== undefined) setFields['preferences.timezone'] = body.timezone;
+
+  if (body.notifications && typeof body.notifications === 'object') {
+    for (const key of ['email', 'sms', 'push', 'marketing', 'bookingUpdates', 'paymentAlerts']) {
+      if (body.notifications[key] !== undefined) {
+        setFields[`preferences.notifications.${key}`] = Boolean(body.notifications[key]);
+      }
+    }
+  }
+
+  if (body.roomPreferences && typeof body.roomPreferences === 'object') {
+    for (const key of ['bedType', 'smokingPreference', 'floorPreference', 'viewPreference']) {
+      if (body.roomPreferences[key] !== undefined) {
+        setFields[`preferences.travelPreferences.roomPreferences.${key}`] = body.roomPreferences[key];
+      }
+    }
+  }
+
+  if (body.travelPreferences && typeof body.travelPreferences === 'object') {
+    for (const key of ['seatPreference', 'mealPreference', 'accommodationType', 'roomPreference']) {
+      if (body.travelPreferences[key] !== undefined) {
+        setFields[`preferences.travelPreferences.${key}`] = body.travelPreferences[key];
+      }
+    }
+  }
+
+  if (body.budgetRange && typeof body.budgetRange === 'object') {
+    if (body.budgetRange.min !== undefined) setFields['preferences.budgetRange.min'] = Number(body.budgetRange.min);
+    if (body.budgetRange.max !== undefined) setFields['preferences.budgetRange.max'] = Number(body.budgetRange.max);
+  }
+
+  if (body.privacy && typeof body.privacy === 'object') {
+    if (body.privacy.profileVisibility !== undefined) setFields['preferences.privacy.profileVisibility'] = body.privacy.profileVisibility;
+    if (body.privacy.showBookingHistory !== undefined) setFields['preferences.privacy.showBookingHistory'] = Boolean(body.privacy.showBookingHistory);
+    if (body.privacy.allowDataSharing !== undefined) setFields['preferences.privacy.allowDataSharing'] = Boolean(body.privacy.allowDataSharing);
+  }
+
+  if (body.marketing && typeof body.marketing === 'object') {
+    for (const key of ['emailOffers', 'smsOffers', 'personalizedRecommendations']) {
+      if (body.marketing[key] !== undefined) {
+        setFields[`preferences.marketing.${key}`] = Boolean(body.marketing[key]);
+      }
+    }
+  }
+
+  const user = Object.keys(setFields).length > 0
+    ? await User.findByIdAndUpdate(
+        userId,
+        { $set: setFields },
+        { new: true, runValidators: true }
+      ).select('preferences')
+    : await User.findById(userId).select('preferences');
+
+  if (!user) {
+    return ApiResponse.error(res, 'User not found', 404);
+  }
 
   return ApiResponse.success(res, user.preferences, 'Preferences updated successfully');
 });
 
 // ========== NOTIFICATIONS ==========
 const getNotifications = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { page = 1, limit = 20, isRead } = req.query;
   
-  const query = { userId: req.user.id };
+  const query = { userId };
   if (isRead !== undefined) query.isRead = isRead === 'true';
 
   const options = {
-    page: parseInt(page),
-    limit: parseInt(limit),
+    page: Math.max(1, parseInt(page, 10) || 1),
+    limit: Math.min(100, Math.max(1, parseInt(limit, 10) || 20)),
     sort: { createdAt: -1 }
   };
 
@@ -747,10 +999,11 @@ const getNotifications = asyncErrorHandler(async (req, res) => {
 });
 
 const markNotificationAsRead = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { notificationId } = req.params;
   
   await Notification.findOneAndUpdate(
-    { _id: notificationId, userId: req.user.id },
+    { _id: notificationId, userId },
     { isRead: true, readAt: new Date() }
   );
 
@@ -759,11 +1012,12 @@ const markNotificationAsRead = asyncErrorHandler(async (req, res) => {
 
 // ========== REVIEWS & RATINGS ==========
 const getMyReviews = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { page = 1, limit = 10 } = req.query;
   
   const options = {
-    page: parseInt(page),
-    limit: parseInt(limit),
+    page: Math.max(1, parseInt(page, 10) || 1),
+    limit: Math.min(100, Math.max(1, parseInt(limit, 10) || 10)),
     sort: { createdAt: -1 },
     populate: [
       { path: 'hotelId', select: 'name location images' },
@@ -771,34 +1025,34 @@ const getMyReviews = asyncErrorHandler(async (req, res) => {
     ]
   };
 
-  const reviews = await Review.paginate({ userId: req.user.id }, options);
+  const reviews = await Review.paginate({ userId }, options);
   
   return ApiResponse.success(res, reviews, 'Reviews retrieved successfully');
 });
 
 const createReview = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { hotelId, bookingId, rating, comment, categories } = req.body;
   
   // Verify user has stayed at this hotel
   const booking = await Booking.findOne({
     _id: bookingId,
-    userId: req.user.id,
-    hotelId,
+    user: userId,
     status: 'completed'
   });
 
-  if (!booking) {
+  if (!booking || (booking.hotelBooking?.hotelId && String(booking.hotelBooking.hotelId) !== String(hotelId))) {
     return ApiResponse.error(res, 'You can only review hotels you have stayed at', 400);
   }
 
   // Check if review already exists
-  const existingReview = await Review.findOne({ userId: req.user.id, hotelId, bookingId });
+  const existingReview = await Review.findOne({ userId, hotelId, bookingId });
   if (existingReview) {
     return ApiResponse.error(res, 'You have already reviewed this stay', 400);
   }
 
   const review = new Review({
-    userId: req.user.id,
+    userId,
     hotelId,
     bookingId,
     rating,
@@ -813,10 +1067,11 @@ const createReview = asyncErrorHandler(async (req, res) => {
 
 // ========== SUPPORT & HELP ==========
 const createSupportTicket = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { subject, description, category, priority = 'medium', bookingId } = req.body;
   
   const ticket = new SupportTicket({
-    userId: req.user.id,
+    userId,
     ticketNumber: `SP${Date.now()}`,
     subject,
     description,
@@ -827,22 +1082,31 @@ const createSupportTicket = asyncErrorHandler(async (req, res) => {
   });
 
   await ticket.save();
+
+  if (typeof ticket.populate === 'function') {
+    await ticket.populate({ path: 'userId', model: userModel, select: 'fullname email' });
+  }
   
   // Send notification to support team
-  await notificationService.sendSupportTicketNotification(ticket);
+  try {
+    await notificationService.sendSupportTicketNotification(ticket);
+  } catch (notifyErr) {
+    console.warn('Failed to send support ticket notification:', notifyErr.message);
+  }
 
   return ApiResponse.success(res, ticket, 'Support ticket created successfully', 201);
 });
 
 const getMySupportTickets = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
   const { page = 1, limit = 10, status } = req.query;
   
-  const query = { userId: req.user.id };
+  const query = { userId };
   if (status) query.status = status;
 
   const options = {
-    page: parseInt(page),
-    limit: parseInt(limit),
+    page: Math.max(1, parseInt(page, 10) || 1),
+    limit: Math.min(100, Math.max(1, parseInt(limit, 10) || 10)),
     sort: { createdAt: -1 },
     populate: [
       { path: 'bookingId', select: 'bookingReference' }
@@ -856,16 +1120,17 @@ const getMySupportTickets = asyncErrorHandler(async (req, res) => {
 
 // ========== ANALYTICS & INSIGHTS ==========
 const getTravelInsights = asyncErrorHandler(async (req, res) => {
-  const userId = req.user.id;
-  const { year = new Date().getFullYear() } = req.query;
+  const userId = req.user._id || req.user.id;
+  const userObjectId = toObjectIdIfValid(userId);
+  const yearInt = parseInt(req.query.year, 10) || new Date().getUTCFullYear();
 
-  const startDate = new Date(`${year}-01-01`);
-  const endDate = new Date(`${year}-12-31`);
+  const startDate = new Date(Date.UTC(yearInt, 0, 1, 0, 0, 0, 0));
+  const endDate = new Date(Date.UTC(yearInt, 11, 31, 23, 59, 59, 999));
 
   const insights = await Booking.aggregate([
     {
       $match: {
-        userId: userId,
+        user: userObjectId,
         createdAt: { $gte: startDate, $lte: endDate },
         status: { $ne: 'cancelled' }
       }
@@ -874,33 +1139,30 @@ const getTravelInsights = asyncErrorHandler(async (req, res) => {
       $group: {
         _id: null,
         totalBookings: { $sum: 1 },
-        totalSpent: { $sum: '$totalAmount' },
-        averageStayDuration: { $avg: '$nights' },
-        totalNights: { $sum: '$nights' }
+        totalSpent: { $sum: { $ifNull: ['$pricing.totalAmount', 0] } },
+        averageStayDuration: {
+          $avg: { $ifNull: ['$hotelBooking.nights', { $ifNull: ['$travelDates.duration', 1] }] }
+        },
+        totalNights: {
+          $sum: { $ifNull: ['$hotelBooking.nights', { $ifNull: ['$travelDates.duration', 1] }] }
+        }
       }
     }
   ]);
 
-  // Get most visited cities
+  // Get most visited cities from embedded hotelBooking.hotelAddress.city
   const cities = await Booking.aggregate([
     {
       $match: {
-        userId: userId,
+        user: userObjectId,
         createdAt: { $gte: startDate, $lte: endDate },
-        status: { $ne: 'cancelled' }
-      }
-    },
-    {
-      $lookup: {
-        from: 'hotels',
-        localField: 'hotelId',
-        foreignField: '_id',
-        as: 'hotel'
+        status: { $ne: 'cancelled' },
+        'hotelBooking.hotelAddress.city': { $exists: true, $ne: '' }
       }
     },
     {
       $group: {
-        _id: '$hotel.location.city',
+        _id: '$hotelBooking.hotelAddress.city',
         visits: { $sum: 1 }
       }
     },
@@ -913,7 +1175,7 @@ const getTravelInsights = asyncErrorHandler(async (req, res) => {
   ]);
 
   const result = {
-    year: parseInt(year),
+    year: yearInt,
     summary: insights[0] || {},
     topDestinations: cities
   };
@@ -923,6 +1185,9 @@ const getTravelInsights = asyncErrorHandler(async (req, res) => {
 
 
 const testQueries = asyncErrorHandler(async (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return ApiResponse.error(res, 'Not found', 404);
+  }
   const userId = req.user._id || req.user.id;
   
   try {
@@ -946,10 +1211,9 @@ const testQueries = asyncErrorHandler(async (req, res) => {
       paymentSample: payments[0] || null
     });
   } catch (error) {
-    return res.json({
+    return res.status(500).json({
       success: false,
-      error: error.message,
-      userId: userId
+      message: 'Query test failed'
     });
   }
 });
@@ -957,11 +1221,11 @@ const testQueries = asyncErrorHandler(async (req, res) => {
 const getPendingPayments = asyncErrorHandler(async (req, res) => {
   const { page = 1, limit = 10 } = req.query;
   const userId = req.user._id || req.user.id;
-
-  console.log('📋 Fetching pending payments for user:', userId);
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.min(100, Math.max(1, parseInt(limit, 10) || 10));
 
   try {
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const skip = (pageNum - 1) * limitNum;
     
     const pendingPayments = await Payment.find({
       userId,
@@ -969,14 +1233,26 @@ const getPendingPayments = asyncErrorHandler(async (req, res) => {
       paymentMethod: 'pay_on_site',
       isDeleted: false
     })
-    .populate({
-      path: 'bookingId',
-      select: 'bookingReference hotelName checkInDate checkOutDate status hotelBooking'
-    })
     .sort({ createdAt: -1 })
     .skip(skip)
-    .limit(parseInt(limit))
+    .limit(limitNum)
     .lean();
+
+    const validBookingIds = pendingPayments
+      .map((p) => p.bookingId)
+      .filter((id) => id && mongoose.Types.ObjectId.isValid(String(id)));
+    if (validBookingIds.length > 0) {
+      const bookings = await Booking.find({ _id: { $in: validBookingIds } })
+        .select('bookingReference hotelName checkInDate checkOutDate status hotelBooking')
+        .lean();
+      const bookingMap = new Map(bookings.map((b) => [String(b._id), b]));
+      for (const p of pendingPayments) {
+        const matched = p.bookingId ? bookingMap.get(String(p.bookingId)) : null;
+        if (matched) {
+          p.bookingId = matched;
+        }
+      }
+    }
 
     const total = await Payment.countDocuments({
       userId,
@@ -985,17 +1261,15 @@ const getPendingPayments = asyncErrorHandler(async (req, res) => {
       isDeleted: false
     });
 
-    console.log(`✅ Found ${pendingPayments.length} pending payments`);
-
     const result = {
       payments: pendingPayments,
       pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
+        page: pageNum,
+        limit: limitNum,
         total,
-        pages: Math.ceil(total / parseInt(limit)),
-        hasNext: parseInt(page) < Math.ceil(total / parseInt(limit)),
-        hasPrev: parseInt(page) > 1
+        pages: Math.ceil(total / limitNum),
+        hasNext: pageNum < Math.ceil(total / limitNum),
+        hasPrev: pageNum > 1
       }
     };
 

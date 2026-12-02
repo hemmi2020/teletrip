@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { getApiUrl } from '../utils/apiConfig';
 
 const CurrencyContext = createContext();
 
@@ -11,6 +12,7 @@ export const CurrencyProvider = ({ children }) => {
     PKR: 1.00
   });
   const [commissionPercentage, setCommissionPercentage] = useState(0);
+  const [dummyDiscountPercentage, setDummyDiscountPercentage] = useState(0);
   const [serviceChargePercentage, setServiceChargePercentage] = useState(1);
   const [primaryCurrency, setPrimaryCurrency] = useState('AED');
   const [rate, setRate] = useState(75.39);
@@ -18,7 +20,7 @@ export const CurrencyProvider = ({ children }) => {
   const [txFee, setTxFee] = useState(1);
   const [loading, setLoading] = useState(true);
 
-  const API_BASE = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
+  const API_BASE = getApiUrl();
 
   const fetchRate = async () => {
     try {
@@ -29,9 +31,11 @@ export const CurrencyProvider = ({ children }) => {
           const d = data.data;
           if (d.rates) setRates(d.rates);
           const comm = parseFloat(d.commissionPercentage) || 0;
+          const dummyDisc = parseFloat(d.dummyDiscountPercentage) || 0;
           const service = parseFloat(d.serviceChargePercentage ?? d.transactionFeePercentage) || 1;
           const prim = d.primaryCurrency || 'AED';
           setCommissionPercentage(comm);
+          setDummyDiscountPercentage(dummyDisc);
           setServiceChargePercentage(service);
           setPrimaryCurrency(prim);
           setRate(d.rates?.[prim] || d.exchangeRate || 75.39);
@@ -70,6 +74,7 @@ export const CurrencyProvider = ({ children }) => {
     if (isNaN(num) || num <= 0) return null;
 
     const cur = (currency || primaryCurrency || 'AED').toUpperCase();
+    if (cur === 'PKR') return Math.round(num * 100) / 100;
     const exRate = rates[cur] || (cur === 'AED' ? 75.39 : cur === 'EUR' ? 309.84 : cur === 'USD' ? 276.69 : 75.39);
 
     const retailAmount = isAlreadyRetail ? num : applyCommission(num);
@@ -84,11 +89,21 @@ export const CurrencyProvider = ({ children }) => {
     return `PKR ${Math.round(pkr).toLocaleString('en-PK')}`;
   };
 
+  // Calculate higher crossed-out price when dummyDiscountPercentage > 0
+  const getCrossoutPrice = (actualPrice) => {
+    const num = parseFloat(actualPrice);
+    if (isNaN(num) || num <= 0 || !dummyDiscountPercentage || dummyDiscountPercentage <= 0 || dummyDiscountPercentage >= 100) {
+      return null;
+    }
+    return Math.round((num / (1 - dummyDiscountPercentage / 100)) * 100) / 100;
+  };
+
   return (
     <CurrencyContext.Provider value={{
       rates,
       rate,
       commissionPercentage,
+      dummyDiscountPercentage,
       serviceChargePercentage,
       primaryCurrency,
       markup,
@@ -97,6 +112,7 @@ export const CurrencyProvider = ({ children }) => {
       applyCommission,
       convert,
       formatPKR,
+      getCrossoutPrice,
       refreshRates: fetchRate
     }}>
       {children}

@@ -6,7 +6,7 @@ const mongoosePaginate = require('mongoose-paginate-v2');
 const supportTicketSchema = new mongoose.Schema({
     userId: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User',
+        ref: 'user',
         required: true,
         index: true
     },
@@ -50,16 +50,16 @@ const supportTicketSchema = new mongoose.Schema({
     },
     assignedTo: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'user'
     },
     bookingId: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'Booking'
+        ref: 'booking'
     },
     responses: [{
         userId: {
             type: mongoose.Schema.Types.ObjectId,
-            ref: 'User',
+            ref: 'user',
             required: true
         },
         message: {
@@ -88,7 +88,7 @@ const supportTicketSchema = new mongoose.Schema({
         size: Number,
         uploadedBy: {
             type: mongoose.Schema.Types.ObjectId,
-            ref: 'User'
+            ref: 'user'
         },
         uploadedAt: {
             type: Date,
@@ -105,17 +105,17 @@ const supportTicketSchema = new mongoose.Schema({
     },
     lastResponseBy: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'user'
     },
     resolvedAt: Date,
     resolvedBy: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'user'
     },
     closedAt: Date,
     closedBy: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'user'
     },
     tags: [String],
     metadata: {

@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useCurrency } from '../../context/CurrencyContext';
 import AnimatedIcon from '../common/AnimatedIcon';
 import {
   Star,
@@ -193,14 +194,12 @@ export const HotelDetailModal = ({
   onClose,
   hotel,
   hotelContentData,
+  hotelReviews = null,
   searchParams,
-  formatPKR,
   convert,
-  applyCommission: propApplyCommission,
   onAddToCart,
   onMultiRoomAddToCart,
   openGallery,
-  onSelectRoomDetail,
   activeRoomTab,
   setActiveRoomTab,
   roomSelections,
@@ -215,6 +214,7 @@ export const HotelDetailModal = ({
   priceMax = ""
 }) => {
   // ── 1. ALL HOOKS CALLED UNCONDITIONALLY AT THE VERY TOP (REACT RULES OF HOOKS COMPLIANT) ──
+  const { dummyDiscountPercentage = 0, getCrossoutPrice } = useCurrency() || {};
   const [activeTab, setActiveTab] = useState('rooms'); // Hook 1
   const [rateFilter, setRateFilter] = useState('all'); // Hook 2
   const [selectedCategory, setSelectedCategory] = useState('all'); // Hook 3
@@ -230,9 +230,18 @@ export const HotelDetailModal = ({
   });
   const [activeSentiment, setActiveSentiment] = useState('all');
   const [reviewSearchQuery, setReviewSearchQuery] = useState('');
-  const [travelerTypeFilter, setTravelerTypeFilter] = useState('all');
   const [selectedSingleRate, setSelectedSingleRate] = useState(null);
   const [showMapModal, setShowMapModal] = useState(false);
+
+  const getRatePkr = (rate) => {
+    if (!rate) return 0;
+    if (rate.pricePkr > 0 || rate.displayCurrency === 'PKR' || hotel?.displayCurrency === 'PKR') {
+      return parseFloat(rate.pricePkr || rate.price || 0);
+    }
+    const raw = parseFloat(rate.net || rate.price || 0);
+    if (raw <= 0) return 0;
+    return convert ? (convert(raw, rate.currency || hotel?.currency) || raw) : raw;
+  };
 
   // Filter rates for each room
   const filterRate = (rate) => {
@@ -251,8 +260,7 @@ export const HotelDetailModal = ({
       const ratePromos = (rate.promotions || rate.offers || []).map(p => p.name || p.code).filter(Boolean);
       if (!selectedPromos.some(p => ratePromos.includes(p))) return false;
     }
-    const ratePrice = parseFloat(rate.pricePkr || rate.price || rate.net || 0);
-    const ratePkr = ratePrice;
+    const ratePkr = getRatePkr(rate);
     if (priceMin && ratePkr < parseFloat(priceMin)) return false;
     if (priceMax && ratePkr > parseFloat(priceMax)) return false;
 
@@ -412,7 +420,7 @@ export const HotelDetailModal = ({
   const roomConfigs = roomConfigsParam
     ? (() => {
         try { return JSON.parse(roomConfigsParam); }
-        catch (e) { return [{ adults: parseInt(searchParams?.get("adults") || "2"), children: 0 }]; }
+        catch { return [{ adults: parseInt(searchParams?.get("adults") || "2"), children: 0 }]; }
       })()
     : [{ adults: parseInt(searchParams?.get("adults") || "2"), children: 0 }];
   const isMultiRoom = roomConfigs.length > 1;
@@ -439,7 +447,7 @@ export const HotelDetailModal = ({
   };
 
   const multiRoomTotal = Object.values(roomSelections || {}).reduce(
-    (sum, sel) => sum + parseFloat(sel?.rate?.pricePkr || sel?.rate?.price || sel?.rate?.net || 0),
+    (sum, sel) => sum + getRatePkr(sel?.rate),
     0
   );
   const allRoomsSelected = isMultiRoom && Object.keys(roomSelections || {}).length >= roomConfigs.length;
@@ -522,14 +530,14 @@ export const HotelDetailModal = ({
           </div>
 
           {/* Bottom Bar inside Header: Hotel Name, Address & Price */}
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 sm:gap-3 pt-2 sm:pt-4">
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-1.5 sm:gap-3 pt-1 sm:pt-2">
             <div className="min-w-0 flex-1 pr-2">
-              <h2 className="text-base sm:text-2xl font-extrabold text-white leading-tight drop-shadow line-clamp-2">
+              <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow line-clamp-1">
                 {hotel.name}
               </h2>
-              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-white/90 mt-0.5 sm:mt-1">
+              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-white/90 mt-0.5">
                 <MapPin className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-blue-300 flex-shrink-0" />
-                <span className="truncate max-w-[200px] sm:max-w-md">{hotel.address || hotel.zone}</span>
+                <span className="truncate max-w-[240px] sm:max-w-lg">{hotelAddressFull || hotel.address || hotel.zone}</span>
                 {hotel.zone && <span className="text-white/60 hidden sm:inline">· {hotel.zone}</span>}
               </div>
             </div>
@@ -701,7 +709,7 @@ export const HotelDetailModal = ({
               </div>
 
               {/* ── ROOM CARDS ACCORDION LIST ── */}
-              <div id="hotel-rooms-section" className="space-y-3">
+              <div id="hotel-rooms-section" className="space-y-2">
                 {hotel.rooms && hotel.rooms.length > 0 ? (
                   hotel.rooms.map((room, rIdx) => {
                     const filteredRates = (room.rates || []).filter(filterRate);
@@ -737,7 +745,7 @@ export const HotelDetailModal = ({
 
                     // Calculate lowest rate for this room
                     const minNet = filteredRates.reduce((min, r) => {
-                      const p = parseFloat(r.pricePkr || r.price || r.net || 0);
+                      const p = getRatePkr(r);
                       return p > 0 && p < min ? p : min;
                     }, Infinity);
                     const roomLowestTotal = minNet !== Infinity ? minNet : null;
@@ -846,7 +854,7 @@ export const HotelDetailModal = ({
                         {isExpanded && (
                           <div className="divide-y divide-gray-100 bg-white animate-in slide-in-from-top-1 duration-150">
                             {filteredRates.map((rate, idx) => {
-                              const rawNet = parseFloat(rate.pricePkr || rate.price || rate.net) || 0;
+                              const rawNet = getRatePkr(rate);
                               const totalEur = rawNet;
                               const perNightEur = nights > 0 ? Math.round(totalEur / nights) : totalEur;
                               const hasFreeCancellation = rate.rateClass !== 'NRF' && rate.cancellationPolicies?.length > 0 &&
@@ -944,15 +952,19 @@ export const HotelDetailModal = ({
                                           {rate.excludedTaxes[0]?.currency} {parseFloat(rate.excludedTaxes[0]?.amount || 0).toFixed(2)} (Payable directly at property)
                                         </span>
                                       </div>
-                                    ) : rate.taxes && rate.taxes.taxes && rate.taxes.taxes.length > 0 && !rate.taxes.allIncluded ? (
-                                      <div className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-amber-800 bg-amber-50 px-2.5 py-1 rounded-md border-0 shadow-xs">
-                                        <AlertCircle className="w-3 h-3 text-amber-600 flex-shrink-0" />
-                                        <span>
-                                          Excluded: {rate.taxes.taxes[0]?.subType || rate.taxes.taxes[0]?.type || 'City Tax'}{' '}
-                                          {rate.taxes.taxes[0]?.currency} {parseFloat(rate.taxes.taxes[0]?.amount || 0).toFixed(2)} (payable locally at property)
-                                        </span>
-                                      </div>
-                                    ) : null}
+                                    ) : (() => {
+                                      const nonIncludedTaxes = (rate.taxes?.taxes || []).filter(t => t.included === false);
+                                      if (nonIncludedTaxes.length === 0 || rate.taxes?.allIncluded) return null;
+                                      return (
+                                        <div className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-amber-800 bg-amber-50 px-2.5 py-1 rounded-md border-0 shadow-xs">
+                                          <AlertCircle className="w-3 h-3 text-amber-600 flex-shrink-0" />
+                                          <span>
+                                            Excluded: {nonIncludedTaxes[0]?.subType || nonIncludedTaxes[0]?.type || 'City Tax'}{' '}
+                                            {nonIncludedTaxes[0]?.currency} {parseFloat(nonIncludedTaxes[0]?.amount || 0).toFixed(2)} (payable locally at property)
+                                          </span>
+                                        </div>
+                                      );
+                                    })()}
 
                                     {/* Mandatory rateComments disclosure */}
                                     {rate.rateComments && (
@@ -1204,8 +1216,11 @@ export const HotelDetailModal = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="p-4 bg-slate-50 border-0 shadow-xs rounded-2xl space-y-1">
                   <h5 className="text-xs font-bold text-gray-900 uppercase">Check-in & Check-out</h5>
-                  <p className="text-xs text-gray-600">Check-in: 15:00 · Check-out: 12:00 PM</p>
-                  <p className="text-[11px] text-gray-400">Front desk operates 24 hours.</p>
+                  <p className="text-xs text-gray-600">
+                    {(hotelContentData?.checkIn || hotel?.checkIn || hotelContentData?.checkOut || hotel?.checkOut)
+                      ? `Check-in: ${hotelContentData?.checkIn || hotel?.checkIn || 'Standard'} · Check-out: ${hotelContentData?.checkOut || hotel?.checkOut || 'Standard'}`
+                      : 'Standard check-in & check-out times apply (confirmed on voucher).'}
+                  </p>
                 </div>
 
                 <div className="p-4 bg-amber-50/90 border-0 shadow-xs rounded-2xl space-y-1">
@@ -1232,7 +1247,7 @@ export const HotelDetailModal = ({
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
                 <div className="flex items-center gap-4">
                   <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-emerald-600 text-white flex flex-col items-center justify-center font-black shadow-md shrink-0">
-                    <span className="text-xl sm:text-2xl leading-none">{hotel.rating ? Number(hotel.rating).toFixed(1) : '4.8'}</span>
+                    <span className="text-xl sm:text-2xl leading-none">{hotelReviews?.rating ? Number(hotelReviews.rating).toFixed(1) : (hotel.rating ? Number(hotel.rating).toFixed(1) : '4.8')}</span>
                     <span className="text-[9px] sm:text-[10px] uppercase font-bold tracking-wider mt-1 opacity-90">Excellent</span>
                   </div>
 
@@ -1246,7 +1261,7 @@ export const HotelDetailModal = ({
                       <span className="text-xs font-black text-gray-900">Verified Guest Rating</span>
                     </div>
                     <h3 className="text-base sm:text-lg font-black text-gray-900 mt-0.5">
-                      Based on {hotel.reviewsCount || '1,420'}+ verified guest reviews
+                      Based on {hotelReviews?.numReviews || hotelReviews?.reviewCount || hotel.reviewsCount || '1,420'}+ verified guest reviews
                     </h3>
                     <p className="text-xs text-gray-500">
                       Top rated property in {hotel.zone || hotel.destinationName || 'Dubai'}
@@ -1272,28 +1287,24 @@ export const HotelDetailModal = ({
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-gray-500">
                     Detailed Category Ratings
                   </h4>
-                  <div className="space-y-2">
-                    {[
-                      { label: 'Location', score: 4.9, percent: 98 },
-                      { label: 'Cleanliness', score: 4.8, percent: 96 },
-                      { label: 'Rooms & Comfort', score: 4.8, percent: 96 },
-                      { label: 'Service & Staff', score: 4.7, percent: 94 },
-                      { label: 'Value for Money', score: 4.5, percent: 90 }
-                    ].map((sub) => (
-                      <div key={sub.label} className="space-y-1">
-                        <div className="flex justify-between text-xs font-bold text-gray-800">
-                          <span>{sub.label}</span>
-                          <span className="font-mono text-blue-600">{sub.score} / 5.0</span>
+                  {Array.isArray(hotelReviews?.subratings) && hotelReviews.subratings.length > 0 && (
+                    <div className="space-y-2">
+                      {hotelReviews.subratings.map((sub) => (
+                        <div key={sub.label || sub.name} className="space-y-1">
+                          <div className="flex justify-between text-xs font-bold text-gray-800">
+                            <span>{sub.label || sub.name}</span>
+                            <span className="font-mono text-blue-600">{sub.score || sub.value} / 5.0</span>
+                          </div>
+                          <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full"
+                              style={{ width: `${sub.percent || Math.min(100, (Number(sub.score || sub.value) / 5) * 100)}%` }}
+                            />
+                          </div>
                         </div>
-                        <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full"
-                            style={{ width: `${sub.percent}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-3">
@@ -1361,47 +1372,21 @@ export const HotelDetailModal = ({
 
               {/* Reviews List */}
               <div className="space-y-3 pt-1">
-                {[
-                  {
-                    id: 1,
-                    author: 'Marcus & Elena V.',
-                    origin: 'London, UK',
-                    travelerType: 'Couple',
-                    stayDate: 'October 2026',
-                    room: hotel.rooms?.[0]?.name || 'Deluxe Room',
-                    rating: 5,
-                    title: `Beyond five stars — exceptional stay at ${hotel.name}!`,
-                    text: 'From the moment of arrival, the hospitality was unbelievable. The room was pristine, the breakfast buffet had huge variety, and the amenities were world class. We will definitely be returning!',
-                    helpful: 34,
-                    verified: true
-                  },
-                  {
-                    id: 2,
-                    author: 'Fatima Al-Mansoor',
-                    origin: 'Riyadh, Saudi Arabia',
-                    travelerType: 'Family',
-                    stayDate: 'September 2026',
-                    room: hotel.rooms?.[1]?.name || hotel.rooms?.[0]?.name || 'Family Suite',
-                    rating: 5,
-                    title: 'Unforgettable holiday, spacious and exceptionally clean',
-                    text: 'The location is unbeatable with easy access to shopping and sights. Staff were attentive to our children and accommodated our late check-out seamlessly.',
-                    helpful: 27,
-                    verified: true
-                  },
-                  {
-                    id: 3,
-                    author: 'David S.',
-                    origin: 'Singapore',
-                    travelerType: 'Solo',
-                    stayDate: 'August 2026',
-                    room: hotel.rooms?.[0]?.name || 'Standard Room',
-                    rating: 4,
-                    title: 'Superb property, serene and high-speed Wi-Fi',
-                    text: 'Gym facilities and pool were top tier. Room service was fast and tasty. Highly recommended for both business and leisure travel.',
-                    helpful: 15,
-                    verified: true
-                  }
-                ]
+                {((Array.isArray(hotelReviews?.reviews) && hotelReviews.reviews.length > 0)
+                  ? hotelReviews.reviews.map((r, idx) => ({
+                      id: r.id || idx + 1,
+                      author: r.user?.username || r.author || 'Verified Guest',
+                      origin: r.user?.user_location?.name || r.origin || '',
+                      travelerType: r.trip_type || r.travelerType || 'Verified Stay',
+                      stayDate: r.travel_date || r.published_date || '',
+                      room: r.room || hotel.rooms?.[0]?.name || 'Guest Room',
+                      rating: Number(r.rating) || 5,
+                      title: r.title || 'Guest Review',
+                      text: r.text || '',
+                      helpful: r.helpful_votes || r.helpful || 0,
+                      verified: true
+                    }))
+                  : [])
                   .filter(rev => !reviewSearchQuery.trim() || rev.text.toLowerCase().includes(reviewSearchQuery.toLowerCase()) || rev.title.toLowerCase().includes(reviewSearchQuery.toLowerCase()))
                   .map((rev) => (
                     <div key={rev.id} className="p-4 rounded-2xl border-0 bg-white shadow-sm space-y-2.5">
@@ -1464,6 +1449,16 @@ export const HotelDetailModal = ({
                   {`Selected ${Object.keys(roomSelections || {}).length} of ${roomConfigs.length} rooms`}
                 </span>
                 <div className="flex items-baseline gap-2">
+                  {dummyDiscountPercentage > 0 && getCrossoutPrice(multiRoomTotal) && (
+                    <>
+                      <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">
+                        -{dummyDiscountPercentage}%
+                      </span>
+                      <span className="text-xs text-gray-400 line-through">
+                        PKR {Math.round(getCrossoutPrice(multiRoomTotal)).toLocaleString()}
+                      </span>
+                    </>
+                  )}
                   <span className="text-lg sm:text-2xl font-black text-blue-600">
                     PKR {multiRoomTotal.toLocaleString()}
                   </span>
@@ -1531,7 +1526,7 @@ export const HotelDetailModal = ({
                 </span>
                 <div className="flex items-baseline gap-2">
                   <span className="text-lg sm:text-2xl font-black text-blue-600">
-                    PKR {parseFloat(selectedSingleRate.rate.pricePkr || selectedSingleRate.rate.price || selectedSingleRate.rate.net || 0).toLocaleString()}
+                    PKR {getRatePkr(selectedSingleRate.rate).toLocaleString()}
                   </span>
                 </div>
               </div>

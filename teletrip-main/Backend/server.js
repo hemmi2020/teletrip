@@ -1,6 +1,7 @@
 const http = require('http');
 const { Server } = require('socket.io');
 const app = require('./app');
+const { corsOriginValidator } = require('./config/cors.config');
 
 const port = process.env.PORT || 3000;
 
@@ -9,15 +10,7 @@ const server = http.createServer(app);
 // Socket.IO setup with CORS matching frontend
 const io = new Server(server, {
   cors: {
-    origin: [
-      process.env.FRONTEND_URL,
-      'http://localhost:3000',
-      'http://localhost:5173',
-      'https://telitrip.onrender.com',
-      'https://www.telitrip.com',
-      'https://telitrip.com',
-      'https://telitrip-frontend.onrender.com'
-    ],
+    origin: corsOriginValidator,
     credentials: true,
     methods: ['GET', 'POST']
   },

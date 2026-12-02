@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const util = require('util');
+const { redactSensitive } = require('./querySanitizer.util');
 
 class EnhancedLogger {
   constructor() {
@@ -33,18 +34,19 @@ class EnhancedLogger {
   formatLogEntry(level, message, metadata = {}) {
     const timestamp = new Date().toISOString();
     const pid = process.pid;
+    const safeMetadata = redactSensitive(metadata || {});
     
     const logEntry = {
       timestamp,
       level: level.toUpperCase(),
       pid,
       message,
-      ...metadata
+      ...safeMetadata
     };
 
     // Format for console (human readable)
     const consoleFormat = `[${timestamp}] [${level.toUpperCase()}] [PID:${pid}] ${message}${
-      Object.keys(metadata).length > 0 ? '\n' + util.inspect(metadata, { colors: true, depth: 3 }) : ''
+      Object.keys(safeMetadata).length > 0 ? '\n' + util.inspect(safeMetadata, { colors: true, depth: 3 }) : ''
     }`;
 
     // Format for file (JSON)
@@ -141,8 +143,7 @@ class EnhancedLogger {
   }
 
   hblApiCall(method, url, requestData, responseData, duration, metadata = {}) {
-    const sanitizedRequest = { ...requestData };
-    delete sanitizedRequest.PASSWORD; // Remove sensitive data
+    const sanitizedRequest = redactSensitive(requestData || {});
 
     this.info('HBL API Call', {
       method,
@@ -155,7 +156,7 @@ class EnhancedLogger {
         hasSessionId: !!(responseData?.Data?.SESSION_ID)
       },
       duration: `${duration}ms`,
-      ...metadata
+      ...redactSensitive(metadata)
     });
   }
 

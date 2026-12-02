@@ -1,3 +1,4 @@
+const fetch = require('node-fetch');
 const paymentModel = require('../models/payment.model');
 const logger = require('../utils/logger.util');
 const { hblCircuitBreaker } = require('../middlewares/errorHandler.middleware');
@@ -118,7 +119,10 @@ class EnhancedPaymentService {
       updatedAt: new Date()
     });
 
-    const redirectUrl = `${process.env.HBL_SANDBOX_REDIRECT_URL}${sessionId}`;
+    const redirectBase = process.env.NODE_ENV === 'production'
+      ? process.env.HBL_PRODUCTION_REDIRECT_URL
+      : process.env.HBL_SANDBOX_REDIRECT_URL;
+    const redirectUrl = `${redirectBase || ''}${sessionId}`;
 
     return {
       paymentId,
@@ -760,14 +764,38 @@ class EnhancedPaymentService {
 
   // Call HBL API (simplified version)
   async callHBLAPI(requestData) {
-    // Your existing callHBLPayAPI logic here
-    const response = await fetch(process.env.HBL_SANDBOX_API_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestData)
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    try {
+      const apiUrl = process.env.NODE_ENV === 'production'
+        ? process.env.HBL_PRODUCTION_API_URL
+        : process.env.HBL_SANDBOX_API_URL;
+      const response = await fetch(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestData),
+        signal: controller.signal
+      });
+      const responseText = await response.text();
+      let parsed;
+      try {
+        parsed = JSON.parse(responseText);
+      } catch {
+        throw new Error(`Invalid JSON response from HBLPay (status ${response.status})`);
+      }
+      if (!response.ok) {
+        throw new Error(parsed?.ResponseMessage || `HBLPay HTTP ${response.status}`);
+      }
+      return parsed;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
 
-    return await response.json();
+  async getPaymentStats(userId, period = '30d') {
+    const days = period === '7d' ? 7 : period === '90d' ? 90 : period === '1y' ? 365 : 30;
+    const startDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    return await paymentModel.getPaymentStats(userId, { startDate, endDate: new Date() });
   }
 
   // Cleanup expired payments

@@ -1,55 +1,52 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { CartProvider, UserProvider } from './components/CartSystem';
+import WhatsAppWidget from './components/WhatsAppWidget';
 import { HelmetProvider } from 'react-helmet-async';
 import { CurrencyProvider } from './context/CurrencyContext';
 import { SiteAccessProvider, useSiteAccess } from './context/SiteAccessContext';
 import ComingSoonGate from './components/gate/ComingSoonGate';
 import StaffPreviewBadge from './components/gate/StaffPreviewBadge';
 
-// Pages
+// Core eager pages
 import Home from './Home';
-import Login from './Login';
-import Signup from './Signup';
-import HotelSearchResults from './HotelSearchResults';
-import HotelDetails from './HotelDetails';
-import ActivitySearchResults from './ActivitySearchResults';
-import ActivityDetails from './ActivityDetails';
-import TransferSearch from './TransferSearch';
-import Checkout from './Checkout';
-import AccountDashboard from './AccountDashboard';
-import BookingManagement from './components/hotels/BookingManagement';
-import BookingDetails from './components/hotels/BookingDetails';
-import PaymentSuccess from './components/PaymentSuccess';
-import PaymentCancel from './components/PaymentCancel';
-import PaymentSuccessOnSite from './PaymentSuccessOnSite';
-import Contact from './Contact';
-import About from './About';
-import FAQs from './FAQs';
-import PrivacyPolicy from './PrivacyPolicy';
-import Terms from './Terms';
-import CancellationPolicy from './CancellationPolicy';
-
-// Admin
-import AdminLogin from './components/AdminLogin';
-import AdminDashboard from './AdminDashboard';
-import ProtectedAdminRoute from './components/ProtectedAdminRoute';
-
-// Destination pages
-import DestinationsListingPage from './pages/DestinationsListingPage';
-import DestinationPage from './pages/DestinationPage';
-
-// Error pages
 import NotFound from './pages/NotFound';
 import ErrorPage from './pages/ErrorPage';
+import ProtectedAdminRoute from './components/ProtectedAdminRoute';
 
-// Design Lab (Interactive Exploration & Audit)
-import DesignLabHub from './design-lab/DesignLabHub';
-import DesignLabPage from './design-lab/DesignLabPage';
-import HotelModalLab from './design-lab/HotelModalLab';
-import CartCheckoutLab from './design-lab/CartCheckoutLab';
-import ReviewsLab from './design-lab/ReviewsLab';
-import HeroSearchLab from './design-lab/HeroSearchLab';
+// Lazy-loaded pages & heavy routes
+const Login = lazy(() => import('./Login'));
+const Signup = lazy(() => import('./Signup'));
+const HotelSearchResults = lazy(() => import('./HotelSearchResults'));
+const HotelDetails = lazy(() => import('./HotelDetails'));
+const ActivitySearchResults = lazy(() => import('./ActivitySearchResults'));
+const ActivityDetails = lazy(() => import('./ActivityDetails'));
+const TransferSearch = lazy(() => import('./TransferSearch'));
+const Checkout = lazy(() => import('./Checkout'));
+const AccountDashboard = lazy(() => import('./AccountDashboard'));
+const BookingManagement = lazy(() => import('./components/hotels/BookingManagement'));
+const BookingDetails = lazy(() => import('./components/hotels/BookingDetails'));
+const PaymentSuccess = lazy(() => import('./components/PaymentSuccess'));
+const PaymentCancel = lazy(() => import('./components/PaymentCancel'));
+const PaymentSuccessOnSite = lazy(() => import('./PaymentSuccessOnSite'));
+const Contact = lazy(() => import('./Contact'));
+const About = lazy(() => import('./About'));
+const FAQs = lazy(() => import('./FAQs'));
+const PrivacyPolicy = lazy(() => import('./PrivacyPolicy'));
+const Terms = lazy(() => import('./Terms'));
+const CancellationPolicy = lazy(() => import('./CancellationPolicy'));
+const AdminLogin = lazy(() => import('./components/AdminLogin'));
+const AdminDashboard = lazy(() => import('./AdminDashboard'));
+const DestinationsListingPage = lazy(() => import('./pages/DestinationsListingPage'));
+const DestinationPage = lazy(() => import('./pages/DestinationPage'));
+
+// Lazy-loaded Design Lab
+const DesignLabHub = lazy(() => import('./design-lab/DesignLabHub'));
+const DesignLabPage = lazy(() => import('./design-lab/DesignLabPage'));
+const HotelModalLab = lazy(() => import('./design-lab/HotelModalLab'));
+const CartCheckoutLab = lazy(() => import('./design-lab/CartCheckoutLab'));
+const ReviewsLab = lazy(() => import('./design-lab/ReviewsLab'));
+const HeroSearchLab = lazy(() => import('./design-lab/HeroSearchLab'));
 
 // Error Boundary
 class ErrorBoundary extends React.Component {
@@ -93,11 +90,14 @@ class ErrorBoundary extends React.Component {
 const AppContent = () => {
   const { isUnlocked, isLoading } = useSiteAccess();
 
-  // Design Lab routes must ALWAYS be publicly viewable without passcode gate so client review links work instantly
-  const isDesignLabRoute = typeof window !== 'undefined' && (
-    window.location.pathname.startsWith('/design-lab') || 
-    window.location.pathname.startsWith('/__design_lab')
-  );
+  // Design Lab routes only bypass gate in dev or when explicitly enabled
+  const allowDesignLabPublic =
+    import.meta.env.DEV || import.meta.env.VITE_ENABLE_DESIGN_LAB === 'true';
+  const isDesignLabRoute =
+    allowDesignLabPublic &&
+    typeof window !== 'undefined' &&
+    (window.location.pathname.startsWith('/design-lab') ||
+      window.location.pathname.startsWith('/__design_lab'));
 
   if (isLoading && !isDesignLabRoute) {
     return (
@@ -115,6 +115,7 @@ const AppContent = () => {
     <>
       <StaffPreviewBadge />
       <div className="pb-14 md:pb-0">
+        <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-8 h-8 rounded-full border-2 border-blue-600/20 border-t-blue-600 animate-spin" /></div>}>
         <Routes>
           <Route path="/" element={<Navigate to="/home" replace />} />
           <Route path="/login" element={<Login />} />
@@ -146,21 +147,22 @@ const AppContent = () => {
           <Route path="/admin/login" element={<AdminLogin />} />
           <Route path="/admin/dashboard" element={<ProtectedAdminRoute><AdminDashboard /></ProtectedAdminRoute>} />
           <Route path="/admin" element={<Navigate to="/admin/login" replace />} />
-          {/* Design Lab Audit Suite - Dedicated URLs for Client Review */}
-          <Route path="/__design_lab" element={<DesignLabHub />} />
-          <Route path="/design-lab" element={<DesignLabHub />} />
-          <Route path="/design-lab/search" element={<DesignLabPage />} />
-          <Route path="/__design_lab/search" element={<DesignLabPage />} />
-          <Route path="/design-lab/hotel-modal" element={<HotelModalLab />} />
-          <Route path="/__design_lab/hotel-modal" element={<HotelModalLab />} />
-          <Route path="/design-lab/cart" element={<CartCheckoutLab />} />
-          <Route path="/__design_lab/cart" element={<CartCheckoutLab />} />
-          <Route path="/design-lab/reviews" element={<ReviewsLab />} />
-          <Route path="/__design_lab/reviews" element={<ReviewsLab />} />
-          <Route path="/design-lab/hero-search" element={<HeroSearchLab />} />
-          <Route path="/__design_lab/hero-search" element={<HeroSearchLab />} />
+          {/* Design Lab Audit Suite - Gated behind DEV or VITE_ENABLE_DESIGN_LAB */}
+          <Route path="/__design_lab" element={allowDesignLabPublic ? <DesignLabHub /> : <NotFound />} />
+          <Route path="/design-lab" element={allowDesignLabPublic ? <DesignLabHub /> : <NotFound />} />
+          <Route path="/design-lab/search" element={allowDesignLabPublic ? <DesignLabPage /> : <NotFound />} />
+          <Route path="/__design_lab/search" element={allowDesignLabPublic ? <DesignLabPage /> : <NotFound />} />
+          <Route path="/design-lab/hotel-modal" element={allowDesignLabPublic ? <HotelModalLab /> : <NotFound />} />
+          <Route path="/__design_lab/hotel-modal" element={allowDesignLabPublic ? <HotelModalLab /> : <NotFound />} />
+          <Route path="/design-lab/cart" element={allowDesignLabPublic ? <CartCheckoutLab /> : <NotFound />} />
+          <Route path="/__design_lab/cart" element={allowDesignLabPublic ? <CartCheckoutLab /> : <NotFound />} />
+          <Route path="/design-lab/reviews" element={allowDesignLabPublic ? <ReviewsLab /> : <NotFound />} />
+          <Route path="/__design_lab/reviews" element={allowDesignLabPublic ? <ReviewsLab /> : <NotFound />} />
+          <Route path="/design-lab/hero-search" element={allowDesignLabPublic ? <HeroSearchLab /> : <NotFound />} />
+          <Route path="/__design_lab/hero-search" element={allowDesignLabPublic ? <HeroSearchLab /> : <NotFound />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
+        </Suspense>
       </div>
     </>
   );
@@ -176,6 +178,7 @@ const App = () => {
               <UserProvider>
                 <CartProvider>
                   <AppContent />
+                  <WhatsAppWidget />
                 </CartProvider>
               </UserProvider>
             </BrowserRouter>

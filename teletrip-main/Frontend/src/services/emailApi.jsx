@@ -2,14 +2,15 @@
 // Email Management API service for admin dashboard
 
 import axios from 'axios';
+import { getApiBaseUrl, attachSiteAccessInterceptor } from '../utils/apiConfig';
 
-const API_BASE_URL = import.meta.env.VITE_BASE_URL || 'http://localhost:3000';
+const API_BASE_URL = getApiBaseUrl();
 
 // Create axios instance for email management
-const emailApi = axios.create({
+const emailApi = attachSiteAccessInterceptor(axios.create({
   baseURL: API_BASE_URL,
   timeout: 30000,
-});
+}));
 
 // Request interceptor - attach admin auth token
 emailApi.interceptors.request.use(
@@ -163,4 +164,5 @@ export const EmailManagementAPI = {
   },
 };
 
+export { emailApi };
 export default EmailManagementAPI;

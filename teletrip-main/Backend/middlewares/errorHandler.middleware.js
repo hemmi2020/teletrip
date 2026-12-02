@@ -1,5 +1,15 @@
 const logger = require('../utils/logger.util');
 const ApiResponse = require('../utils/response.util');
+const { redactSensitive, isSensitiveKey } = require('../utils/querySanitizer.util');
+
+function escapeHtmlAttr(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 // Enhanced async error handler with detailed logging
 const asyncErrorHandler = (fn) => {
@@ -26,15 +36,15 @@ const asyncErrorHandler = (fn) => {
 const globalErrorHandler = (error, req, res, next) => {
   const requestId = req.requestId || require('crypto').randomUUID();
 
-  // Log the error with full context
+  // Log the error with redacted context
   logger.error('Global error handler triggered', error, {
     requestId,
     method: req.method,
     url: req.url,
-    body: req.body,
-    query: req.query,
+    body: redactSensitive(req.body),
+    query: redactSensitive(req.query),
     params: req.params,
-    userId: req.user?.id,
+    userId: req.user?.id || req.user?._id,
     userAgent: req.headers['user-agent'],
     ip: req.ip,
     stack: error.stack
@@ -51,7 +61,9 @@ const globalErrorHandler = (error, req, res, next) => {
   }
 
   if (error.code === 11000) {
-    const field = Object.keys(error.keyPattern)[0];
+    const field = error.keyPattern && typeof error.keyPattern === 'object'
+      ? (Object.keys(error.keyPattern)[0] || 'field')
+      : 'field';
     return ApiResponse.error(res, `${field} already exists`, 409);
   }
 
@@ -99,18 +111,21 @@ const validateRequest = (schema) => {
     });
 
     if (error) {
-      const validationErrors = error.details.map(detail => ({
-        field: detail.path.join('.'),
-        message: detail.message,
-        value: detail.context?.value
-      }));
+      const validationErrors = error.details.map(detail => {
+        const field = detail.path.join('.');
+        return {
+          field,
+          message: detail.message,
+          value: isSensitiveKey(field) ? '[REDACTED]' : detail.context?.value
+        };
+      });
 
       logger.warn('Request validation failed', {
         requestId: req.requestId,
         url: req.url,
         method: req.method,
         errors: validationErrors,
-        body: req.body
+        body: redactSensitive(req.body)
       });
 
       return ApiResponse.error(res, 'Validation failed', 400, { errors: validationErrors });
@@ -175,8 +190,8 @@ const cspErrorHandler = (req, res, next) => {
       https://digitalbankingportal.hbl.com;
   `.replace(/\s+/g, ' ').trim());
 
-  // Add headers to prevent CSP issues
-  res.setHeader('X-Frame-Options', 'ALLOWALL');
+  // Rely on CSP frame-ancestors instead of non-standard X-Frame-Options: ALLOWALL
+  res.removeHeader('X-Frame-Options');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
@@ -210,8 +225,8 @@ const paymentRequestValidator = (req, res, next) => {
       logger.warn('Payment request validation failed', {
         requestId,
         errors,
-        body: req.body,
-        userId: req.user?.id
+        body: redactSensitive(req.body),
+        userId: req.user?.id || req.user?._id
       });
 
       return ApiResponse.error(res, 'Invalid payment request', 400, { errors });
@@ -223,14 +238,14 @@ const paymentRequestValidator = (req, res, next) => {
       amount: parseFloat(amount),
       currency: currency.toUpperCase(),
       bookingId,
-      userId: req.user?.id
+      userId: req.user?.id || req.user?._id
     });
 
     next();
   } catch (error) {
     logger.error('Payment validation middleware error', error, {
       requestId,
-      body: req.body
+      body: redactSensitive(req.body)
     });
     return ApiResponse.error(res, 'Validation error occurred', 500);
   }
@@ -372,8 +387,11 @@ const hblCircuitBreaker = new CircuitBreaker({
 // Fallback mechanism for payment page
 const paymentFallbackHandler = (req, res, next) => {
   const { sessionId } = req.query;
+  const frontendUrl = process.env.FRONTEND_URL || '/';
+  const safeFrontendUrl = escapeHtmlAttr(frontendUrl);
+  const isValidSessionId = typeof sessionId === 'string' && /^[a-zA-Z0-9_-]{8,128}$/.test(sessionId);
 
-  if (!sessionId) {
+  if (!isValidSessionId) {
     return res.status(400).send(`
       <!DOCTYPE html>
       <html>
@@ -400,11 +418,24 @@ const paymentFallbackHandler = (req, res, next) => {
       <body>
           <h1 class="error">Payment Session Invalid</h1>
           <p>The payment session is missing or invalid.</p>
-          <a href="${process.env.FRONTEND_URL}" class="retry-btn">Return to Home</a>
+          <a href="${safeFrontendUrl}" class="retry-btn">Return to Home</a>
       </body>
       </html>
     `);
   }
+
+  const hblRedirectBase = (
+    process.env.NODE_ENV === 'production'
+      ? process.env.HBL_PRODUCTION_REDIRECT_URL
+      : process.env.HBL_SANDBOX_REDIRECT_URL
+  ) || 'https://testpaymentapi.hbl.com/hblpay/site/index.html#/checkout?data=';
+  const separator = hblRedirectBase.includes('data=')
+    ? ''
+    : (hblRedirectBase.includes('?') ? '&data=' : '?data=');
+  const checkoutUrl = `${hblRedirectBase}${separator}${encodeURIComponent(sessionId)}`;
+  const safeCheckoutUrlAttr = escapeHtmlAttr(checkoutUrl);
+  const safeCancelUrlAttr = escapeHtmlAttr(`${frontendUrl.replace(/\/+$/, '')}/payment/cancel`);
+  const safeCheckoutUrlJson = JSON.stringify(checkoutUrl).replace(/</g, '\\u003c');
 
   // Create fallback payment page
   const fallbackHtml = `
@@ -474,9 +505,9 @@ const paymentFallbackHandler = (req, res, next) => {
             <div id="fallback-options" style="display: none;">
                 <h3>Having trouble accessing the payment page?</h3>
                 <p>If the automatic redirect doesn't work, you can:</p>
-                <a href="https://testpaymentapi.hbl.com/hblpay/site/index.html#/checkout?data=${sessionId}" 
-                   class="manual-btn" target="_blank">Open Payment Page Manually</a>
-                <a href="${process.env.FRONTEND_URL}/payment/cancel" class="retry-btn">Cancel Payment</a>
+                <a id="manual-checkout-link" href="${safeCheckoutUrlAttr}" 
+                   class="manual-btn" target="_blank" rel="noopener noreferrer">Open Payment Page Manually</a>
+                <a href="${safeCancelUrlAttr}" class="retry-btn">Cancel Payment</a>
                 
                 <div class="error">
                     <h4>Common Issues:</h4>
@@ -494,7 +525,8 @@ const paymentFallbackHandler = (req, res, next) => {
             // Automatic redirect with fallback
             setTimeout(() => {
                 try {
-                    window.location.href = 'https://testpaymentapi.hbl.com/hblpay/site/index.html#/checkout?data=${sessionId}';
+                    const redirectUrl = ${safeCheckoutUrlJson};
+                    window.location.href = redirectUrl;
                 } catch (error) {
                     console.error('Redirect failed:', error);
                     document.getElementById('status').className = 'status error';

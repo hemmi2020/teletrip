@@ -7,8 +7,61 @@ const notificationService = require('../services/notification.service');
 const { addLog } = require('../services/certificationLogger');
 const { getMTLSAgent } = require('../config/mtls.config');
 const { getHotelContent } = require('../services/hotelbeds.content.service');
+const PricingEngine = require('../services/pricingEngine.service');
+const currencyService = require('../services/currency.service');
+const activitiesService = require('../services/activities.service');
+const mongoose = require('mongoose');
 const crypto = require('crypto');
 const fetch = require('node-fetch');
+
+function idOrRefFilter(bookingId) {
+  return mongoose.Types.ObjectId.isValid(bookingId)
+    ? { $or: [{ _id: bookingId }, { bookingReference: bookingId }] }
+    : { bookingReference: bookingId };
+}
+
+function safeJsonParse(text) {
+  if (!text || typeof text !== 'string') return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function mapHbxError(status, responseText, fallbackMsg = 'Hotel supplier request failed') {
+  const parsed = safeJsonParse(responseText);
+  const rawMsg = parsed?.error?.message || '';
+  if (status === 401 || status === 403) {
+    return { statusCode: 502, message: 'Hotel supplier authentication error' };
+  }
+  if (status === 429) {
+    return { statusCode: 429, message: 'Too many requests to hotel supplier. Please retry shortly.' };
+  }
+  if (status >= 500) {
+    return { statusCode: 502, message: 'Hotel supplier service temporarily unavailable' };
+  }
+  if (rawMsg) {
+    if (rawMsg === 'Insufficient allotment') {
+      return { statusCode: 409, message: 'This room is no longer available. Please search again.' };
+    }
+    if (rawMsg.includes('Price has changed') || rawMsg.includes('price difference')) {
+      return { statusCode: 409, message: 'Room price or availability has changed. Please search again.' };
+    }
+    return { statusCode: status || 400, message: rawMsg };
+  }
+  return { statusCode: status || 502, message: fallbackMsg };
+}
 // Hotelbeds API configuration
 const HOTELBEDS_API_KEY = process.env.HOTELBEDS_API_KEY;
 const HOTELBEDS_SECRET = process.env.HOTELBEDS_SECRET;
@@ -77,47 +130,68 @@ async function confirmHotelbedsBooking(bookingData, rateKey) {
     };
 
     // ✅ MANDATORY: Use MTLS agent for booking flow
+    const apiKey = process.env.HOTELBEDS_API_KEY || HOTELBEDS_API_KEY;
+    const secret = process.env.HOTELBEDS_SECRET || HOTELBEDS_SECRET;
+    if (!apiKey || !secret) {
+        const err = new Error('Hotelbeds credentials not configured');
+        err.statusCode = 503;
+        throw err;
+    }
+    const baseUrl = process.env.HOTELBEDS_BASE_URL || HOTELBEDS_BASE_URL;
+    const freshTimestamp = Math.floor(Date.now() / 1000);
+    const freshSignature = generateHotelbedsSignature(apiKey, secret, freshTimestamp);
+
     const agent = getMTLSAgent();
     const fetchOptions = {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'Api-key': HOTELBEDS_API_KEY,
-            'X-Signature': signature,
+            'Api-key': apiKey,
+            'X-Signature': freshSignature,
             'Accept': 'application/json',
             'Accept-Encoding': 'gzip'
         },
-        body: JSON.stringify(hotelbedsRequest)
+        body: JSON.stringify(hotelbedsRequest),
+        timeout: 65000
     };
     if (agent) fetchOptions.agent = agent;
 
-    const response = await fetch(`${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings`, fetchOptions);
+    const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/bookings`, fetchOptions, 65000);
     const responseText = await response.text();
-    const responseData = responseText ? JSON.parse(responseText) : null;
+    const responseData = safeJsonParse(responseText);
 
     // Log for certification
     addLog({
       step: 'Booking',
       request: {
         method: 'POST',
-        url: `${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings`,
-        headers: { 'Content-Type': 'application/json', 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
+        url: `${baseUrl}/hotel-api/1.0/bookings`,
+        headers: { 'Content-Type': 'application/json', 'Api-key': apiKey, 'X-Signature': freshSignature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
         body: hotelbedsRequest
       },
       response: {
         status: response.status,
-        body: responseData
+        body: responseData || responseText
       }
     });
 
     if (!response.ok) {
-        throw new Error(`Hotelbeds booking failed: ${responseText}`);
+        const mapped = mapHbxError(response.status, responseText, 'Hotelbeds booking failed');
+        const err = new Error(mapped.message);
+        err.statusCode = mapped.statusCode;
+        throw err;
+    }
+
+    if (!responseData) {
+        const err = new Error('Invalid response received from hotel supplier');
+        err.statusCode = 502;
+        throw err;
     }
 
     return responseData;
 }
 
-// Create booking - WITH HOTELBEDS API INTEGRATION
+// Create booking - ALWAYS creates a pending local booking; HBX confirmation happens only after payment verification
 module.exports.createBooking = asyncErrorHandler(async (req, res) => {
   const {
     hotelName,
@@ -132,8 +206,8 @@ module.exports.createBooking = asyncErrorHandler(async (req, res) => {
     boardType = 'Room Only',
     rateClass = 'NOR',
     rateKey,
-    specialRequests,
-    items = []
+    quoteId,
+    specialRequests
   } = req.body;
 
   // Validate rateKey
@@ -144,35 +218,70 @@ module.exports.createBooking = asyncErrorHandler(async (req, res) => {
   // Get user ID from JWT token (already available in req.user)
   const userId = req.user._id;
 
+  // Verify pricing against server Quote via PricingEngine when quoteId or rateKey quote exists
+  let verifiedTotal = Number(totalAmount);
+  let verifiedCurrency = (req.body.currency || 'PKR').toUpperCase();
+  let verifiedCurrencyConversion = req.body.currencyConversion || null;
+
+  const verifiedQuote = await PricingEngine.getVerifiedAmount(quoteId || null, rateKey);
+  if (quoteId && !verifiedQuote.valid) {
+    return ApiResponse.badRequest(res, 'Invalid or expired pricing quote');
+  }
+
+  if (verifiedQuote.valid && verifiedQuote.amountPkr > 0) {
+    verifiedTotal = verifiedQuote.amountPkr;
+    verifiedCurrency = 'PKR';
+  } else if (process.env.NODE_ENV === 'production') {
+    return ApiResponse.badRequest(res, 'Valid server pricing quote is required');
+  } else {
+    if (!Number.isFinite(verifiedTotal) || verifiedTotal <= 0) {
+      return ApiResponse.badRequest(res, 'A valid pricing quote or positive totalAmount is required');
+    }
+    if (verifiedCurrency !== 'PKR') {
+      try {
+        const converted = await currencyService.convertCurrency(verifiedTotal, verifiedCurrency);
+        if (converted && converted.totalPKR > 0) {
+          verifiedTotal = converted.totalPKR;
+          verifiedCurrency = 'PKR';
+          verifiedCurrencyConversion = converted;
+        }
+      } catch (convErr) {
+        console.warn('Currency conversion fallback warning in createBooking:', convErr.message);
+      }
+    }
+  }
+
   // Calculate nights
   const checkInDate = new Date(checkIn);
   const checkOutDate = new Date(checkOut);
-  const nights = Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24));
+  const nights = Math.max(1, Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24)));
 
-  // Create booking data matching your schema structure
+  const normalizedSpecialRequests = typeof specialRequests === 'string'
+    ? (specialRequests.trim() ? { other: specialRequests.trim() } : {})
+    : (specialRequests && typeof specialRequests === 'object' ? specialRequests : {});
+
+  // Create booking data matching schema structure
   const bookingData = {
-    // Required fields
-    user: userId,                    // ✅ Correct field name
-    bookingType: 'hotel',           // ✅ Required field
+    user: userId,
+    bookingType: 'hotel',
     bookingReference: generateBookingReference('hotel'),
-    bookingId: undefined,            // ✅ Will be auto-generated if not provided
-     // ✅ Will be auto-generated if not provided
-    
-    // Status 
+    bookingId: undefined,
+
+    // Always pending prior to verified payment
     status: 'pending',
-    
-    currencyConversion: req.body.currencyConversion || null,
+
+    currencyConversion: verifiedCurrencyConversion,
 
     // Pricing structure (required)
     pricing: {
-      basePrice: totalAmount,       // ✅ Required field
-      totalAmount: totalAmount,     // ✅ Required field
-      currency: req.body.currency || 'AED',
+      basePrice: verifiedTotal,
+      totalAmount: verifiedTotal,
+      currency: verifiedCurrency,
       taxes: 0,
       fees: 0,
       discounts: 0
     },
-    
+
     // Hotel booking details
     hotelBooking: {
       hotelName: hotelName,
@@ -183,18 +292,19 @@ module.exports.createBooking = asyncErrorHandler(async (req, res) => {
         roomName: roomName,
         boardName: boardType,
         rateClass: rateClass,
+        rateKey: rateKey,
         adults: guests || 1,
         children: children,
         childAges: childAges,
-        netPrice: totalAmount,
-        sellingPrice: totalAmount
+        netPrice: verifiedTotal,
+        sellingPrice: verifiedTotal
       }],
       hotelAddress: {
         city: location ? location.split(',')[0] : '',
-        country: location ? location.split(',')[1] : ''
+        country: location ? (location.split(',')[1] || '').trim() : ''
       }
     },
-    
+
     // Guest information
     guestInfo: {
       primaryGuest: {
@@ -209,211 +319,249 @@ module.exports.createBooking = asyncErrorHandler(async (req, res) => {
         infants: 0
       }
     },
-    
-    // Store rateKey and special requests
+
     rateKey: rateKey,
-    specialRequests: specialRequests,
-    
+    specialRequests: normalizedSpecialRequests,
+
     // Payment information
     payment: {
       status: 'pending',
       method: null,
       paidAmount: 0
     },
-    
+
     // Travel dates
     travelDates: {
       departureDate: checkInDate,
       returnDate: checkOutDate,
       duration: nights
     },
-    
+
     // Source tracking
     source: {
       platform: 'web'
     }
   };
 
-  const isTestEnv = (process.env.HOTELBEDS_BASE_URL || '').includes('test') || (process.env.HOTELBEDS_ENV || 'test').toLowerCase() === 'test';
-  const shouldConfirmWithHotelbeds = req.body.directConfirm === true || req.query.direct === 'true' || isTestEnv;
-
-  if (shouldConfirmWithHotelbeds) {
-    try {
-      // Direct confirmation requested (e.g. certification tests / direct B2B book)
-      console.log('📞 Calling Hotelbeds Booking API (direct confirmation)...');
-      const hotelbedsResponse = await confirmHotelbedsBooking(bookingData, rateKey);
-    
-    // ⚠️ STEP 2: Store Hotelbeds booking reference and certification data
-    const hbBooking = hotelbedsResponse.booking;
-    const hbHotel = hbBooking.hotel || {};
-    const hbSupplier = hbHotel.supplier || hbBooking.supplier || {};
-    const hbInvoice = hbBooking.invoiceCompany || {};
-    const hbRooms = hbHotel.rooms || [];
-    const hbRate = hbRooms[0]?.rates?.[0] || {};
-    const hbPaxes = hbRooms[0]?.paxes || [];
-    const hbChildAges = hbPaxes.filter(p => p.type === 'CH').map(p => p.age);
-    
-    bookingData.hotelbedsReference = hbBooking.reference;
-    bookingData.status = 'confirmed';
-    const resolvedSupplierCurrency = (hbBooking.currency || hbHotel.currency || req.body.currency || 'AED').toUpperCase();
-    bookingData.pricing.currency = resolvedSupplierCurrency;
-    bookingData.hotelBooking.currency = resolvedSupplierCurrency;
-    if (bookingData.currencyConversion) {
-      bookingData.currencyConversion.originalCurrency = resolvedSupplierCurrency;
-      bookingData.currencyConversion.fromCurrency = resolvedSupplierCurrency;
-    }
-    
-    // Extract certification-required fields from Hotelbeds response
-    bookingData.hotelBooking.hotelCode = hbHotel.code || null;
-    bookingData.hotelBooking.categoryCode = hbHotel.categoryCode || null;
-    bookingData.hotelBooking.categoryName = hbHotel.categoryName || null;
-    bookingData.hotelBooking.destinationCode = hbHotel.destinationCode || null;
-    bookingData.hotelBooking.destinationName = hbHotel.destinationName || null;
-    bookingData.hotelBooking.zoneName = hbHotel.zoneName || null;
-    bookingData.hotelBooking.latitude = hbHotel.latitude || null;
-    bookingData.hotelBooking.longitude = hbHotel.longitude || null;
-    bookingData.hotelBooking.confirmationNumber = hbBooking.reference || null;
-
-    // ✅ MANDATORY: Fetch hotel phone from Content API for voucher display
-    try {
-        const hotelContent = await getHotelContent(hbHotel.code);
-        if (hotelContent && hotelContent.phones && hotelContent.phones.length > 0) {
-            const phoneNumber = hotelContent.phones[0].phoneNumber;
-            bookingData.hotelBooking.hotelPhone = phoneNumber;
-            console.log('📞 Hotel phone fetched for voucher:', phoneNumber);
-        }
-        // ✅ MANDATORY: Store paid facilities (hotel + room) for voucher display
-        const allPaidFacilities = [
-            ...(hotelContent?.paidFacilities || []),
-            ...(hotelContent?.roomPaidFacilities || [])
-        ];
-        if (allPaidFacilities.length > 0) {
-            bookingData.hotelBooking.paidFacilities = allPaidFacilities;
-            console.log('💰 Paid facilities stored for voucher:', allPaidFacilities.length);
-        }
-    } catch (phoneErr) {
-        console.warn('⚠️ Could not fetch hotel content for voucher:', phoneErr.message);
-    }
-    bookingData.hotelBooking.totalNet = hbBooking.totalNet || null;
-    bookingData.hotelBooking.supplier = hbSupplier ? {
-      name: hbSupplier.name,
-      vatNumber: hbSupplier.vatNumber
-    } : null;
-    bookingData.hotelBooking.invoiceCompany = hbInvoice ? {
-      code: hbInvoice.code,
-      company: hbInvoice.company,
-      registrationNumber: hbInvoice.registrationNumber
-    } : null;
-    
-    // Update room details from actual Hotelbeds response
-    if (hbRooms.length > 0) {
-      bookingData.hotelBooking.rooms = hbRooms.map((hbRoom, idx) => {
-        const roomRate = hbRoom.rates?.[0] || {};
-        const roomPaxes = hbRoom.paxes || [];
-        const roomChildAges = roomPaxes.filter(p => p.type === 'CH').map(p => p.age);
-        return {
-          roomName: hbRoom.name || roomName,
-          roomCode: hbRoom.code || null,
-          boardCode: roomRate.boardCode || null,
-          boardName: roomRate.boardName || boardType,
-          rateComments: roomRate.rateComments || null,
-          adults: roomRate.adults || roomPaxes.filter(p => p.type === 'AD').length || guests || 1,
-          children: roomRate.children || roomPaxes.filter(p => p.type === 'CH').length || children,
-          childAges: roomChildAges.length > 0 ? roomChildAges : childAges,
-          netPrice: parseFloat(roomRate.net) || totalAmount,
-          sellingPrice: parseFloat(roomRate.net) || totalAmount,
-          paymentType: roomRate.paymentType || null,
-          cancellationPolicies: roomRate.cancellationPolicies || [],
-          taxes: roomRate.taxes || null,
-          rateClass: roomRate.rateClass || rateClass,
-          paxes: roomPaxes
-        };
-      });
-    }
-    
-    // Update guest info with actual paxes from Hotelbeds
-    bookingData.guestInfo.totalGuests.children = hbPaxes.filter(p => p.type === 'CH').length || children;
-    
-    bookingData.backup = {
-      hotelbedsResponse: hotelbedsResponse
-    };
-    
-    // STEP 3: Save to local database
-    const booking = await bookingModel.create(bookingData);
-    
-    // Send confirmation notification (optional)
-    try {
-      await notificationService.sendBookingNotification(
-        userId, 
-        'bookingCreated', 
-        { ...booking.toObject(), userDetails: req.user }
-      );
-    } catch (notificationError) {
-      console.log('Notification failed:', notificationError.message);
-    }
-
-    return ApiResponse.created(res, {
-      booking,
-      hotelbedsReference: hotelbedsResponse.booking.reference,
-      voucher: hotelbedsResponse.booking
-    }, 'Booking confirmed successfully');
-    
-    } catch (error) {
-      console.error('Booking creation error:', error);
-      if (error.message && error.message.includes('Hotelbeds')) {
-        return ApiResponse.error(res, 'Booking failed: ' + error.message, 500);
-      }
-      throw error;
-    }
-  } else {
-    // Deferred confirmation: booking saved as pending prior to payment
-    console.log('ℹ️ Saving pending booking record prior to payment collection...');
-    bookingData.status = 'pending';
-    const booking = await bookingModel.create(bookingData);
-    return ApiResponse.created(res, {
-      booking,
-      bookingId: booking._id,
-      reference: booking.bookingReference
-    }, 'Pending booking created successfully');
-  }
+  // Deferred confirmation: ALWAYS save pending booking prior to payment verification
+  console.log('ℹ️ Saving pending booking record prior to payment collection...');
+  const booking = await bookingModel.create(bookingData);
+  return ApiResponse.created(res, {
+    booking,
+    bookingId: booking._id,
+    reference: booking.bookingReference
+  }, 'Pending booking created successfully');
 });
+
+function extractActivitySupplierPrice(hbxData, activityCode, modalityCode, selectedTime) {
+  const list = Array.isArray(hbxData?.activities)
+    ? hbxData.activities
+    : (hbxData?.activity ? [hbxData.activity] : []);
+  if (list.length === 0) return null;
+
+  const act = list.find(a => a?.code === activityCode) || list[0];
+  const modalities = Array.isArray(act?.modalities) ? act.modalities : [];
+  const mod = modalityCode
+    ? (modalities.find(m => m?.code === modalityCode) || null)
+    : (modalities[0] || null);
+  const targetMod = mod || modalities[0];
+  if (!targetMod) return null;
+
+  // 1. Try operationDates -> sessions
+  const opDates = Array.isArray(targetMod.operationDates) ? targetMod.operationDates : [];
+  for (const op of opDates) {
+    const sessions = Array.isArray(op?.sessions) ? op.sessions : [];
+    const matchedSession = selectedTime
+      ? (sessions.find(s => s?.time === selectedTime) || sessions[0])
+      : sessions[0];
+    const sessAmt = Number(matchedSession?.totalAmount?.amount);
+    if (Number.isFinite(sessAmt) && sessAmt > 0) {
+      return {
+        amount: sessAmt,
+        currency: (matchedSession.totalAmount.currency || 'EUR').toUpperCase(),
+        modalityName: targetMod.name || null
+      };
+    }
+  }
+
+  // 2. Try rates array
+  const rates = Array.isArray(targetMod.rates) ? targetMod.rates : [];
+  for (const r of rates) {
+    const amt = Number(r?.totalAmount?.amount ?? r?.amount);
+    if (Number.isFinite(amt) && amt > 0) {
+      return {
+        amount: amt,
+        currency: (r?.totalAmount?.currency || r?.currency || 'EUR').toUpperCase(),
+        modalityName: targetMod.name || null
+      };
+    }
+  }
+
+  // 3. Try amountsFrom array
+  const amountsFrom = Array.isArray(targetMod.amountsFrom) ? targetMod.amountsFrom : [];
+  for (const a of amountsFrom) {
+    const amt = Number(a?.amount);
+    if (Number.isFinite(amt) && amt > 0) {
+      return {
+        amount: amt,
+        currency: (a?.currency || 'EUR').toUpperCase(),
+        modalityName: targetMod.name || null
+      };
+    }
+  }
+
+  return null;
+}
 
 // Create activity booking
 module.exports.createActivityBooking = asyncErrorHandler(async (req, res) => {
   const { holder, activities, clientReference } = req.body;
   const userId = req.user._id;
 
-  if (!holder || !activities || activities.length === 0) {
+  if (!holder || !Array.isArray(activities) || activities.length === 0) {
     return ApiResponse.badRequest(res, 'Holder info and activities are required');
   }
 
+  const parsedDates = [];
+  for (const act of activities) {
+    if (!act?.code) {
+      return ApiResponse.badRequest(res, 'Each activity must include a valid activity code');
+    }
+    if (!Array.isArray(act?.paxes) || act.paxes.length === 0) {
+      return ApiResponse.badRequest(res, 'Each activity must include at least one pax');
+    }
+    const d = new Date(act?.date);
+    if (!act?.date || isNaN(d.getTime())) {
+      return ApiResponse.badRequest(res, 'Each activity must have a valid ISO date');
+    }
+    parsedDates.push(d);
+  }
+
+  const verifiedActivities = [];
+  let totalAmount = 0;
+  let lastConversion = null;
+
+  for (let i = 0; i < activities.length; i++) {
+    const act = activities[i];
+    const actDate = parsedDates[i];
+    const dateStr = actDate.toISOString().split('T')[0];
+    const modalityCode = act.modality || act.modalityCode || null;
+
+    let priceInfo = null;
+    let lookupError = null;
+
+    try {
+      const availData = await activitiesService.checkAvailability({
+        activityCode: act.code,
+        modalityCode,
+        from: dateStr,
+        to: dateStr,
+        paxes: act.paxes
+      });
+      priceInfo = extractActivitySupplierPrice(availData, act.code, modalityCode, act.selectedTime);
+    } catch (availErr) {
+      lookupError = availErr;
+      if (availErr.statusCode === 429 || availErr.statusCode === 503) {
+        return ApiResponse.error(res, availErr.message || 'Activity supplier temporarily unavailable', availErr.statusCode);
+      }
+    }
+
+    if (!priceInfo) {
+      try {
+        const detailData = await activitiesService.getActivityDetails(act.code, dateStr, dateStr);
+        priceInfo = extractActivitySupplierPrice(detailData, act.code, modalityCode, act.selectedTime);
+      } catch (detailErr) {
+        lookupError = lookupError || detailErr;
+      }
+    }
+
+    if (!priceInfo || !Number.isFinite(priceInfo.amount) || priceInfo.amount <= 0) {
+      if (lookupError) {
+        const errStatus = lookupError.statusCode === 504 || lookupError.name === 'AbortError'
+          ? 504
+          : (lookupError.statusCode >= 500 || !lookupError.statusCode ? 502 : 400);
+        return ApiResponse.error(res, 'Unable to verify authoritative activity price from supplier', errStatus);
+      }
+      return ApiResponse.badRequest(res, `Unable to verify authoritative price for activity ${act.code}`);
+    }
+
+    const supplierCurrency = priceInfo.currency || 'EUR';
+    let itemPkr = priceInfo.amount;
+    if (supplierCurrency !== 'PKR') {
+      const converted = await currencyService.convertCurrency(priceInfo.amount, supplierCurrency);
+      if (!converted || !Number.isFinite(converted.totalPKR) || converted.totalPKR <= 0) {
+        return ApiResponse.error(res, 'Unable to compute verified PKR pricing for activity', 502);
+      }
+      itemPkr = Math.ceil(converted.totalPKR);
+      lastConversion = converted;
+    } else {
+      itemPkr = Math.ceil(priceInfo.amount);
+    }
+
+    totalAmount += itemPkr;
+    verifiedActivities.push({
+      code: act.code,
+      modality: modalityCode || '',
+      modalityCode: modalityCode || '',
+      modalityName: act.modalityName || priceInfo.modalityName || '',
+      name: act.name || act.code,
+      date: actDate,
+      selectedTime: act.selectedTime || null,
+      duration: act.duration || null,
+      paxes: act.paxes,
+      pricePkr: itemPkr,
+      supplierPrice: priceInfo.amount,
+      supplierCurrency
+    });
+  }
+
+  if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+    return ApiResponse.badRequest(res, 'Activity booking total must be greater than zero');
+  }
+
   const bookingReference = generateBookingReference('activity');
-  const totalAmount = activities.reduce((sum, act) => sum + (act.price || 0), 0);
+  const minDate = new Date(Math.min(...parsedDates.map(d => d.getTime())));
+  const maxDate = new Date(Math.max(...parsedDates.map(d => d.getTime())));
+  const durationDays = Math.max(1, Math.ceil((maxDate - minDate) / (1000 * 60 * 60 * 24)) || 1);
+
+  const holderPayload = {
+    name: holder.name,
+    surname: holder.surname || holder.name?.split(' ').slice(1).join(' ') || '',
+    email: holder.email,
+    phone: holder.phone || ''
+  };
 
   const bookingData = {
     user: userId,
     bookingType: 'activity',
     bookingReference,
     status: 'pending',
-    
+    currencyConversion: lastConversion,
+
     pricing: {
       basePrice: totalAmount,
       totalAmount,
-      currency: activities[0]?.currency || 'AED',
+      currency: 'PKR',
       taxes: 0,
       fees: 0,
       discounts: 0
+    },
+
+    activityBooking: {
+      holder: holderPayload,
+      activities: verifiedActivities,
+      clientReference: clientReference || bookingReference
     },
     
     guestInfo: {
       primaryGuest: {
         firstName: holder.name?.split(' ')[0] || holder.name,
-        lastName: holder.name?.split(' ').slice(1).join(' ') || '',
+        lastName: holder.name?.split(' ').slice(1).join(' ') || holder.surname || '',
         email: holder.email,
-        phone: holder.phone
+        phone: holder.phone || ''
       },
       totalGuests: {
-        adults: activities.reduce((sum, act) => sum + (act.paxes?.length || 1), 0),
+        adults: verifiedActivities.reduce((sum, act) => sum + (act.paxes?.length || 1), 0),
         children: 0,
         infants: 0
       }
@@ -426,9 +574,9 @@ module.exports.createActivityBooking = asyncErrorHandler(async (req, res) => {
     },
     
     travelDates: {
-      departureDate: new Date(activities[0]?.date),
-      returnDate: new Date(activities[activities.length - 1]?.date),
-      duration: 1
+      departureDate: minDate,
+      returnDate: maxDate,
+      duration: durationDays
     },
     
     source: {
@@ -437,9 +585,9 @@ module.exports.createActivityBooking = asyncErrorHandler(async (req, res) => {
     
     backup: {
       originalBookingData: {
-        holder,
-        activities,
-        clientReference
+        holder: holderPayload,
+        activities: verifiedActivities,
+        clientReference: clientReference || bookingReference
       }
     }
   };
@@ -463,11 +611,12 @@ module.exports.createActivityBooking = asyncErrorHandler(async (req, res) => {
       status: 'pending',
       voucher: {
         reference: booking.bookingReference,
-        activities: activities.map(a => ({
+        activities: verifiedActivities.map(a => ({
           code: a.code,
           name: a.name,
           date: a.date,
-          paxes: a.paxes
+          paxes: a.paxes,
+          pricePkr: a.pricePkr
         }))
       }
     }, 'Activity booking created successfully');
@@ -557,7 +706,7 @@ module.exports.getBookingDetails = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id;
 
   const booking = await bookingModel.findOne({
-    $or: [{ _id: bookingId }, { bookingReference: bookingId }], // ✅ Changed to bookingReference
+    ...idOrRefFilter(bookingId),
     user: userId // ✅ Changed from userId to user
   }).lean();
 
@@ -591,19 +740,19 @@ module.exports.getBookingDetails = asyncErrorHandler(async (req, res) => {
 module.exports.updateBooking = asyncErrorHandler(async (req, res) => {
   const { bookingId } = req.params;
   const userId = req.user._id;
-  const updates = req.body;
+  const updates = req.body || {};
 
   const booking = await bookingModel.findOne({
-    $or: [{ _id: bookingId }, { bookingReference: bookingId }], // ✅ Changed to bookingReference
-    user: userId // ✅ Changed from userId to user
+    ...idOrRefFilter(bookingId),
+    user: userId
   });
 
   if (!booking) {
     return ApiResponse.notFound(res, 'Booking not found');
   }
 
-  if (booking.status === 'cancelled' || booking.status === 'completed') {
-    return ApiResponse.badRequest(res, 'Cannot update cancelled or completed booking');
+  if (booking.status !== 'pending') {
+    return ApiResponse.badRequest(res, `Cannot update ${booking.status} booking`);
   }
 
   // Check if check-in date is not in the past
@@ -612,22 +761,53 @@ module.exports.updateBooking = asyncErrorHandler(async (req, res) => {
     return ApiResponse.badRequest(res, 'Cannot update to a past date');
   }
 
-  // Update booking - handle nested structure
+  // Allowlist of mutable fields for pending bookings ONLY (never pricing, payment, status, user, or references)
   if (updates.checkIn || updates.checkOut || updates.hotelName || updates.roomName) {
     if (!booking.hotelBooking) booking.hotelBooking = {};
-    
+
     if (updates.checkIn) booking.hotelBooking.checkIn = new Date(updates.checkIn);
     if (updates.checkOut) booking.hotelBooking.checkOut = new Date(updates.checkOut);
-    if (updates.hotelName) booking.hotelBooking.hotelName = updates.hotelName;
+    if (booking.hotelBooking.checkIn && booking.hotelBooking.checkOut) {
+      const nights = Math.max(
+        1,
+        Math.ceil((new Date(booking.hotelBooking.checkOut) - new Date(booking.hotelBooking.checkIn)) / (1000 * 60 * 60 * 24))
+      );
+      booking.hotelBooking.nights = nights;
+      booking.travelDates = {
+        ...(booking.travelDates || {}),
+        departureDate: booking.hotelBooking.checkIn,
+        returnDate: booking.hotelBooking.checkOut,
+        duration: nights
+      };
+    }
+    if (updates.hotelName) booking.hotelBooking.hotelName = String(updates.hotelName).trim();
     if (updates.roomName && booking.hotelBooking.rooms && booking.hotelBooking.rooms[0]) {
-      booking.hotelBooking.rooms[0].roomName = updates.roomName;
+      booking.hotelBooking.rooms[0].roomName = String(updates.roomName).trim();
     }
   }
 
-  if (updates.totalAmount) {
-    if (!booking.pricing) booking.pricing = {};
-    booking.pricing.totalAmount = updates.totalAmount;
-    booking.pricing.basePrice = updates.totalAmount;
+  if (updates.specialRequests !== undefined) {
+    if (typeof updates.specialRequests === 'string') {
+      if (!booking.specialRequests || typeof booking.specialRequests !== 'object') {
+        booking.specialRequests = {};
+      }
+      booking.specialRequests.other = updates.specialRequests.trim();
+    } else if (updates.specialRequests && typeof updates.specialRequests === 'object') {
+      booking.specialRequests = {
+        ...(booking.specialRequests || {}),
+        ...(updates.specialRequests.other !== undefined ? { other: String(updates.specialRequests.other) } : {}),
+        ...(updates.specialRequests.roomPreferences !== undefined ? { roomPreferences: String(updates.specialRequests.roomPreferences) } : {})
+      };
+    }
+  }
+
+  if (updates.guestInfo?.primaryGuest) {
+    if (!booking.guestInfo) booking.guestInfo = { primaryGuest: {} };
+    if (!booking.guestInfo.primaryGuest) booking.guestInfo.primaryGuest = {};
+    const pg = updates.guestInfo.primaryGuest;
+    if (pg.firstName !== undefined) booking.guestInfo.primaryGuest.firstName = String(pg.firstName).trim();
+    if (pg.lastName !== undefined) booking.guestInfo.primaryGuest.lastName = String(pg.lastName).trim();
+    if (pg.phone !== undefined) booking.guestInfo.primaryGuest.phone = String(pg.phone).trim();
   }
 
   await booking.save();
@@ -640,7 +820,7 @@ module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id;
 
   const booking = await bookingModel.findOne({
-    $or: [{ _id: bookingId }, { bookingReference: bookingId }],
+    ...idOrRefFilter(bookingId),
     user: userId
   });
 
@@ -664,28 +844,35 @@ module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
 
   if (hotelbedsReference) {
     try {
+      const apiKey = process.env.HOTELBEDS_API_KEY || HOTELBEDS_API_KEY;
+      const secret = process.env.HOTELBEDS_SECRET || HOTELBEDS_SECRET;
+      if (!apiKey || !secret) {
+        return ApiResponse.error(res, 'Hotelbeds credentials not configured', 503);
+      }
+      const baseUrl = process.env.HOTELBEDS_BASE_URL || HOTELBEDS_BASE_URL;
       const timestamp = Math.floor(Date.now() / 1000);
-      const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+      const signature = generateHotelbedsSignature(apiKey, secret, timestamp);
 
-      const url = `${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings/${hotelbedsReference}?cancellationFlag=CANCELLATION`;
+      const url = `${baseUrl}/hotel-api/1.0/bookings/${hotelbedsReference}?cancellationFlag=CANCELLATION`;
       
       // ✅ MANDATORY: Use MTLS agent for cancellation flow
       const agent = getMTLSAgent();
       const fetchOptions = {
         method: 'DELETE',
         headers: {
-          'Api-key': HOTELBEDS_API_KEY,
+          'Api-key': apiKey,
           'X-Signature': signature,
           'Accept': 'application/json',
           'Accept-Encoding': 'gzip'
-        }
+        },
+        timeout: 30000
       };
       if (agent) fetchOptions.agent = agent;
       
-      const response = await fetch(url, fetchOptions);
+      const response = await fetchWithTimeout(url, fetchOptions, 30000);
 
       const responseText = await response.text();
-      const responseBody = responseText ? JSON.parse(responseText) : null;
+      const responseBody = safeJsonParse(responseText);
 
       // Log for certification
       addLog({
@@ -693,24 +880,31 @@ module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
         request: {
           method: 'DELETE',
           url,
-          headers: { 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' }
+          headers: { 'Api-key': apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' }
         },
         response: {
           status: response.status,
-          body: responseBody
+          body: responseBody || responseText
         }
       });
 
       if (!response.ok) {
         console.error('Hotelbeds cancellation failed:', responseText);
-        return ApiResponse.error(res, 'Failed to cancel booking with hotel provider', 500);
+        const mapped = mapHbxError(response.status, responseText, 'Failed to cancel booking with hotel provider');
+        const errStatus = mapped.statusCode === 429 ? 429 : (mapped.statusCode >= 500 ? mapped.statusCode : 502);
+        return ApiResponse.error(res, mapped.message, errStatus);
       }
 
       hotelbedsResponse = responseBody;
       console.log('✅ Hotelbeds booking cancelled:', hotelbedsResponse);
     } catch (error) {
       console.error('Hotelbeds cancellation error:', error);
-      return ApiResponse.error(res, 'Failed to cancel booking with hotel provider', 500);
+      const isTimeout = error.name === 'AbortError' || error.type === 'request-timeout';
+      return ApiResponse.error(
+        res,
+        isTimeout ? 'Hotel supplier request timed out. Please try again.' : 'Failed to cancel booking with hotel provider',
+        isTimeout ? 504 : 502
+      );
     }
   }
 
@@ -811,7 +1005,7 @@ module.exports.generateVoucher = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id;
 
   const booking = await bookingModel.findOne({
-    $or: [{ _id: bookingId }, { bookingReference: bookingId }],
+    ...idOrRefFilter(bookingId),
     user: userId
   }).populate('user', 'fullname email phone');
 

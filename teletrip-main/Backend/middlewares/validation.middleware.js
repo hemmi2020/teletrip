@@ -1,16 +1,20 @@
 const { validationResult } = require('express-validator');
 const ApiResponse = require('../utils/response.util');
 const DateUtil = require('../utils/date.util');
+const { isSensitiveKey } = require('../utils/querySanitizer.util');
 
 // General validation middleware
 const validateRequest = (req, res, next) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
-    const formattedErrors = errors.array().map(error => ({
-      field: error.path || error.param,
-      message: error.msg,
-      value: error.value
-    }));
+    const formattedErrors = errors.array().map(error => {
+      const field = error.path || error.param;
+      return {
+        field,
+        message: error.msg,
+        value: isSensitiveKey(field) ? '[REDACTED]' : error.value
+      };
+    });
     
     return ApiResponse.badRequest(res, 'Validation failed', formattedErrors);
   }

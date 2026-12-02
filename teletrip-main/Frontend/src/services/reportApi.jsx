@@ -1,10 +1,22 @@
 import axios from 'axios';
+import { getApiUrl, SITE_ACCESS_STORAGE_KEY } from '../utils/apiConfig';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_URL = getApiUrl();
 
-const getAuthHeaders = () => ({
-  headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
-});
+const getAuthHeaders = () => {
+  const headers = {
+    Authorization: `Bearer ${localStorage.getItem('adminToken')}`
+  };
+  try {
+    const siteToken = localStorage.getItem(SITE_ACCESS_STORAGE_KEY);
+    if (siteToken) {
+      headers['x-site-access-token'] = siteToken;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { headers };
+};
 
 export const reportApi = {
   // Generate custom report

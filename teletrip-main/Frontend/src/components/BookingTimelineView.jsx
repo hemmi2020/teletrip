@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Clock, CheckCircle, XCircle, Calendar, CreditCard, Mail, User, Home } from 'lucide-react';
+import { getApiUrl } from '../utils/apiConfig';
 
 const BookingTimelineView = ({ bookingId }) => {
   const [timeline, setTimeline] = useState([]);
@@ -11,7 +12,7 @@ const BookingTimelineView = ({ bookingId }) => {
 
   const fetchTimeline = async () => {
     try {
-      const response = await fetch(`${import.meta.env.VITE_BASE_URL}/api/bookings/${bookingId}/timeline`);
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/timeline`);
       const data = await response.json();
       setTimeline(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -74,7 +75,7 @@ const BookingTimelineView = ({ bookingId }) => {
           <div className="absolute left-6 top-0 bottom-0 w-0.5 bg-gray-200"></div>
 
           <div className="space-y-6">
-            {timeline.map((event, index) => {
+            {timeline.map((event) => {
               const IconComponent = getIcon(event.icon);
               const { date, time } = formatTimestamp(event.timestamp);
 

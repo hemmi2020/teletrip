@@ -1,13 +1,27 @@
 import axios from 'axios';
+import { getApiBaseUrl, attachSiteAccessInterceptor } from '../utils/apiConfig';
 
-const API_URL = import.meta.env.VITE_BASE_URL || 'http://localhost:3000';
+const API_URL = getApiBaseUrl();
 
-const transfersApi = axios.create({
+const transfersApi = attachSiteAccessInterceptor(axios.create({
   baseURL: `${API_URL}/api/transfers`,
   headers: {
     'Content-Type': 'application/json',
   },
   withCredentials: true,
+}));
+
+transfersApi.interceptors.request.use((config) => {
+  try {
+    const token = localStorage.getItem('token');
+    if (token) {
+      config.headers = config.headers || {};
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return config;
 });
 
 export const searchTransfers = async (searchParams) => {

@@ -178,6 +178,40 @@ const bookingSchema = new mongoose.Schema({
     confirmationNumber: String
   },
 
+  // Activity booking details
+  activityBooking: {
+    holder: {
+      name: String,
+      surname: String,
+      email: String,
+      phone: String
+    },
+    activities: [{
+      code: String,
+      modality: String,
+      modalityCode: String,
+      modalityName: String,
+      name: String,
+      date: Date,
+      from: String,
+      to: String,
+      selectedTime: String,
+      duration: String,
+      paxes: [mongoose.Schema.Types.Mixed],
+      pricePkr: Number,
+      supplierPrice: Number,
+      supplierCurrency: String
+    }],
+    clientReference: String,
+    confirmationNumber: String,
+    voucher: mongoose.Schema.Types.Mixed,
+    cancellationPolicies: [{
+      amount: Number,
+      from: Date,
+      currency: String
+    }]
+  },
+
   // Flight booking details
   flightBooking: {
     airline: String,
@@ -571,6 +605,10 @@ bookingSchema.virtual('daysUntilTravel').get(function() {
   const departure = new Date(this.travelDates.departureDate);
   const diffTime = departure - now;
   return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+});
+
+bookingSchema.virtual('paymentStatus').get(function() {
+  return this.payment?.status || 'pending';
 });
 
 // Pre-save middleware

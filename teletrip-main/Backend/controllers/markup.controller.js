@@ -3,11 +3,12 @@ const AdminActivity = require('../models/adminactivity.model');
 const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const MarkupEngine = require('../services/markupEngine.service');
+const { escapeRegex } = require('../utils/querySanitizer.util');
 
 // GET all markup rules
 const getMarkupRules = asyncErrorHandler(async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page) || 1);
-  const limit = Math.min(Math.max(1, parseInt(req.query.limit) || 20), 100);
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 20), 100);
   const skip = (page - 1) * limit;
 
   const query = {};
@@ -18,18 +19,21 @@ const getMarkupRules = asyncErrorHandler(async (req, res) => {
     query.isActive = req.query.isActive === 'true';
   }
   if (req.query.search) {
-    const searchRegex = new RegExp(req.query.search, 'i');
-    query.$or = [
-      { name: searchRegex },
-      { description: searchRegex },
-      { targetDestination: searchRegex }
-    ];
+    const safeSearch = escapeRegex(req.query.search);
+    if (safeSearch) {
+      const searchRegex = new RegExp(safeSearch, 'i');
+      query.$or = [
+        { name: searchRegex },
+        { description: searchRegex },
+        { targetDestination: searchRegex }
+      ];
+    }
   }
 
   const [rules, total] = await Promise.all([
     MarkupRule.find(query)
-      .populate('createdBy', 'name email')
-      .populate('updatedBy', 'name email')
+      .populate('createdBy', 'fullname email')
+      .populate('updatedBy', 'fullname email')
       .sort({ priority: -1, createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -68,6 +72,11 @@ const createMarkupRule = asyncErrorHandler(async (req, res) => {
     return ApiResponse.badRequest(res, 'Name and markup value are required');
   }
 
+  const parsedMarkupValue = Number(markupValue);
+  if (!Number.isFinite(parsedMarkupValue) || parsedMarkupValue < 0) {
+    return ApiResponse.badRequest(res, 'Markup value must be a finite non-negative number');
+  }
+
   const rule = await MarkupRule.create({
     name: name.trim(),
     description: description ? description.trim() : '',
@@ -76,7 +85,7 @@ const createMarkupRule = asyncErrorHandler(async (req, res) => {
     targetHotelId: targetHotelId ? targetHotelId.trim() : undefined,
     targetStarRating: targetStarRating ? Number(targetStarRating) : undefined,
     calculationType: calculationType || 'percentage',
-    markupValue: Number(markupValue),
+    markupValue: parsedMarkupValue,
     currency: (currency || 'USD').toUpperCase(),
     priority: Number(priority) || 0,
     isActive: isActive !== false,
@@ -116,11 +125,25 @@ const updateMarkupRule = asyncErrorHandler(async (req, res) => {
     'markupValue', 'currency', 'priority', 'isActive'
   ];
 
-  updatable.forEach(field => {
+  for (const field of updatable) {
     if (req.body[field] !== undefined) {
-      existing[field] = req.body[field];
+      if (field === 'markupValue') {
+        const val = Number(req.body[field]);
+        if (!Number.isFinite(val) || val < 0) {
+          return ApiResponse.badRequest(res, 'Markup value must be a finite non-negative number');
+        }
+        existing[field] = val;
+      } else if (field === 'priority') {
+        const val = Number(req.body[field]);
+        if (!Number.isFinite(val)) {
+          return ApiResponse.badRequest(res, 'Priority must be a valid number');
+        }
+        existing[field] = val;
+      } else {
+        existing[field] = req.body[field];
+      }
     }
-  });
+  }
   existing.updatedBy = req.user?._id || req.user?.id;
   await existing.save();
 

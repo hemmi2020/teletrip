@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { UserDataContext } from "./components/CartSystem";
 import { useContext } from "react";
 import axios from "axios";
+import { getApiBaseUrl } from "./utils/apiConfig";
 
 const Login = () => {
   const [email, setEmail] = useState('');
@@ -11,7 +12,7 @@ const Login = () => {
   const [error, setError] = useState('');
 
   const Navigate = useNavigate();
-  const { user, setUser } = useContext(UserDataContext);
+  const { setUser } = useContext(UserDataContext);
   
 
   const submitHandler = async (e) => {
@@ -25,7 +26,7 @@ const Login = () => {
     };
 
     try {
-      const response = await axios.post(`${import.meta.env.VITE_BASE_URL}/users/login`, userData);
+      const response = await axios.post(`${getApiBaseUrl()}/users/login`, userData);
       console.log("Login response:", response.data);
 
       if (response.status === 200 || response.status === 201) {

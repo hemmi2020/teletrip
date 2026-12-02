@@ -240,3 +240,11 @@ label:has(input[type="radio"]), summary { cursor: pointer; }
 
 /* ─── Calendar ──────────────────────────────────────────────────────────────── */
 .rdrCalendarWrapper, .rdrDateRangePickerWrapper { z-index: 50; }
+
+/* Ensure react-datepicker month/year headers are dark black */
+.react-datepicker__current-month,
+.react-datepicker-time__header,
+.react-datepicker-year-header {
+  color: #111827 !important;
+  font-weight: 700 !important;
+}

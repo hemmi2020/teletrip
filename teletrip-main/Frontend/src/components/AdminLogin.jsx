@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Lock, Mail, Eye, EyeOff, Shield, AlertCircle, Loader2, AlertTriangle } from 'lucide-react';
 import axios from 'axios';
+import { getApiBaseUrl } from '../utils/apiConfig';
 
 const AdminLogin = () => {
   const navigate = useNavigate();
@@ -50,7 +51,7 @@ const AdminLogin = () => {
     }
 
     try {
-      const API_URL = import.meta.env.VITE_BASE_URL || 'http://localhost:3000';
+      const API_URL = getApiBaseUrl();
       
       console.log('🔍 Attempting login to:', `${API_URL}/users/login`);
       

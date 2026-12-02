@@ -10,6 +10,7 @@ const designLabFeedbackSchema = new mongoose.Schema({
   overallDirection: { type: String, default: '' },
   commentsCount: { type: Number, default: 0 },
   comments: [{
+    id: String,
     variant: String,
     tag: String,
     text: String,
@@ -20,6 +21,7 @@ const designLabFeedbackSchema = new mongoose.Schema({
   }],
   markdown: { type: String, default: '' },
   targetName: { type: String, default: 'HotelSearchExperience' },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'user' },
   clientMeta: {
     ip: String,
     userAgent: String

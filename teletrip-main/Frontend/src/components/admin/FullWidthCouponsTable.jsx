@@ -4,7 +4,7 @@ import {
   CheckCircle, XCircle, AlertCircle, Copy, Check, 
   Calendar, DollarSign, Percent, Clock, X, Save
 } from 'lucide-react';
-import { AdminDashboardAPI, formatDate, formatDateTime } from '../../services/adminApi';
+import { AdminDashboardAPI, formatDate } from '../../services/adminApi';
 
 const STATUS_FILTERS = [
   { id: 'all', label: 'All Coupons' },
@@ -50,10 +50,10 @@ export default function FullWidthCouponsTable({ showToast }) {
       if (result.success && result.data) {
         setCoupons(result.data.coupons || []);
       } else {
-        showToast?.('error', result.error || 'Failed to fetch coupons');
+        showToast?.(result.error || 'Failed to fetch coupons', 'error');
       }
-    } catch (err) {
-      showToast?.('error', 'Error loading coupons');
+    } catch {
+      showToast?.('Error loading coupons', 'error');
     } finally {
       setLoading(false);
     }
@@ -110,13 +110,13 @@ export default function FullWidthCouponsTable({ showToast }) {
     try {
       const result = await AdminDashboardAPI.toggleCoupon(id);
       if (result.success) {
-        showToast?.('success', 'Coupon status updated');
+        showToast?.('Coupon status updated', 'success');
         fetchCoupons();
       } else {
-        showToast?.('error', result.error || 'Failed to toggle status');
+        showToast?.(result.error || 'Failed to toggle status', 'error');
       }
-    } catch (err) {
-      showToast?.('error', 'Error updating coupon');
+    } catch {
+      showToast?.('Error updating coupon', 'error');
     }
   };
 
@@ -125,20 +125,20 @@ export default function FullWidthCouponsTable({ showToast }) {
     try {
       const result = await AdminDashboardAPI.deleteCoupon(id);
       if (result.success) {
-        showToast?.('success', 'Coupon deleted');
+        showToast?.('Coupon deleted', 'success');
         fetchCoupons();
       } else {
-        showToast?.('error', result.error || 'Failed to delete coupon');
+        showToast?.(result.error || 'Failed to delete coupon', 'error');
       }
-    } catch (err) {
-      showToast?.('error', 'Error deleting coupon');
+    } catch {
+      showToast?.('Error deleting coupon', 'error');
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!formData.code.trim()) {
-      showToast?.('error', 'Please enter a coupon code');
+      showToast?.('Please enter a coupon code', 'error');
       return;
     }
     setSubmitting(true);
@@ -160,14 +160,14 @@ export default function FullWidthCouponsTable({ showToast }) {
       }
 
       if (result.success) {
-        showToast?.('success', editingCoupon ? 'Coupon updated' : 'Coupon created');
+        showToast?.(editingCoupon ? 'Coupon updated' : 'Coupon created', 'success');
         setIsModalOpen(false);
         fetchCoupons();
       } else {
-        showToast?.('error', result.error || 'Failed to save coupon');
+        showToast?.(result.error || 'Failed to save coupon', 'error');
       }
-    } catch (err) {
-      showToast?.('error', 'Error saving coupon');
+    } catch {
+      showToast?.('Error saving coupon', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -420,7 +420,7 @@ export default function FullWidthCouponsTable({ showToast }) {
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4 text-xs">
+            <form noValidate onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block font-semibold text-gray-700 mb-1">Coupon Code (Uppercase) *</label>

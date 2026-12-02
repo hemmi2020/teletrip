@@ -1,23 +1,13 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
+import { getApiBaseUrl, SITE_ACCESS_STORAGE_KEY } from '../utils/apiConfig';
 
 const SiteAccessContext = createContext(null);
-
-const STORAGE_KEY = 'telitrip_site_access_token';
-
-// Compute backend API base
-const getBackendBase = () => {
-  const viteApi = import.meta.env.VITE_API_BASE_URL || '';
-  if (viteApi) {
-    return viteApi.replace(/\/api\/?$/, '');
-  }
-  return '';
-};
 
 // Helper to get stored token
 const getStoredToken = () => {
   try {
-    return localStorage.getItem(STORAGE_KEY) || null;
+    return localStorage.getItem(SITE_ACCESS_STORAGE_KEY) || null;
   } catch {
     return null;
   }
@@ -27,10 +17,10 @@ const getStoredToken = () => {
 const storeToken = (token) => {
   try {
     if (token) {
-      localStorage.setItem(STORAGE_KEY, token);
+      localStorage.setItem(SITE_ACCESS_STORAGE_KEY, token);
       axios.defaults.headers.common['x-site-access-token'] = token;
     } else {
-      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(SITE_ACCESS_STORAGE_KEY);
       delete axios.defaults.headers.common['x-site-access-token'];
     }
   } catch {
@@ -59,22 +49,32 @@ axios.interceptors.request.use((config) => {
 if (typeof window !== 'undefined' && window.fetch && !window.__telitrip_fetch_patched) {
   const originalFetch = window.fetch;
   window.fetch = async (...args) => {
-    let [resource, config] = args;
+    const [resource, initConfig] = args;
     const token = getStoredToken();
 
     const url = typeof resource === 'string' ? resource : resource?.url || '';
-    const isBackendReq = url.startsWith('/api') || url.includes('/api/') || url.includes('telitrip-backend.onrender.com') || url.includes('localhost:3000') || url.includes('localhost:5000');
+    const backendBase = getApiBaseUrl();
+    const isBackendReq =
+      url.startsWith('/api') ||
+      url.startsWith('/users') ||
+      url.includes('/api/') ||
+      (backendBase && url.startsWith(backendBase)) ||
+      url.includes('localhost:3000') ||
+      url.includes('127.0.0.1:3000');
 
     if (token && isBackendReq) {
-      config = config || {};
-      const headers = new Headers(config.headers || (typeof resource === 'object' && resource.headers ? resource.headers : {}));
+      const nextConfig = { ...(initConfig || {}) };
+      const headers = new Headers(
+        nextConfig.headers || (typeof resource === 'object' && resource?.headers ? resource.headers : {})
+      );
       if (!headers.has('x-site-access-token')) {
         headers.set('x-site-access-token', token);
       }
-      config.headers = headers;
+      nextConfig.headers = headers;
+      return originalFetch(resource, nextConfig);
     }
 
-    return originalFetch(resource, config);
+    return originalFetch(...args);
   };
   window.__telitrip_fetch_patched = true;
 }
@@ -85,10 +85,10 @@ export const SiteAccessProvider = ({ children }) => {
   const [isGateEnabled, setIsGateEnabled] = useState(true);
   const [error, setError] = useState(null);
 
-  // Strict passcode verification
+  // Strict server-side passcode verification
   const verifyPasscode = useCallback(async (passcode) => {
     setError(null);
-    const clean = (passcode || '').trim().toLowerCase();
+    const clean = (passcode || '').trim();
 
     if (!clean) {
       const msg = 'Please enter the preview passcode';
@@ -96,35 +96,32 @@ export const SiteAccessProvider = ({ children }) => {
       return { success: false, message: msg };
     }
 
-    // STRICT PASSCODE CHECK: Typing random text will NEVER unlock the site
-    const isValidPasscode = clean === 'telitrip2026' || clean === 'teletrip2026';
-    if (!isValidPasscode) {
-      const msg = 'Incorrect passcode. Please check and try again.';
-      setError(msg);
-      return { success: false, message: msg };
-    }
-
-    // Passcode is verified! Call backend to fetch official HMAC token
     try {
-      const backendUrl = getBackendBase();
+      const backendUrl = getApiBaseUrl();
       const res = await window.fetch(`${backendUrl}/api/site-access/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ passcode: clean })
       });
 
-      const data = await res.json();
-      const validToken = data?.token || 'preview_' + btoa(JSON.stringify({ v: 1, p: clean, exp: Date.now() + 7 * 86400000 }));
-      storeToken(validToken);
-      setIsUnlocked(true);
-      setError(null);
-      return { success: true };
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success) {
+        if (data.token) {
+          storeToken(data.token);
+        }
+        setIsUnlocked(true);
+        setError(null);
+        return { success: true };
+      }
+
+      const msg = data?.message || 'Incorrect passcode. Please check and try again.';
+      setError(msg);
+      return { success: false, message: msg };
     } catch {
-      const validToken = 'preview_' + btoa(JSON.stringify({ v: 1, p: clean, exp: Date.now() + 7 * 86400000 }));
-      storeToken(validToken);
-      setIsUnlocked(true);
-      setError(null);
-      return { success: true };
+      const msg = 'Unable to verify passcode. Please try again.';
+      setError(msg);
+      return { success: false, message: msg };
     }
   }, []);
 
@@ -137,13 +134,8 @@ export const SiteAccessProvider = ({ children }) => {
   // Initial check on mount
   useEffect(() => {
     const checkInitialAccess = async () => {
-      // In local development or on localhost, automatically unlock the site so developers and previewers don't get blocked
-      if (
-        import.meta.env.DEV ||
-        window.location.hostname === 'localhost' ||
-        window.location.hostname === '127.0.0.1' ||
-        window.location.hostname.includes('192.168.')
-      ) {
+      // Strictly auto-unlock only in dev or test environments
+      if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
         setIsUnlocked(true);
         setIsLoading(false);
         return;
@@ -151,7 +143,7 @@ export const SiteAccessProvider = ({ children }) => {
 
       setIsLoading(true);
 
-      // 1. Check for 1-click preview link in URL (e.g. ?preview=PASSCODE or ?access=PASSCODE)
+      // 1. Check for preview link in URL (e.g. ?preview=PASSCODE or ?access=PASSCODE)
       const urlParams = new URLSearchParams(window.location.search);
       const urlPasscode = urlParams.get('preview') || urlParams.get('access');
 
@@ -168,41 +160,22 @@ export const SiteAccessProvider = ({ children }) => {
         }
       }
 
-      // 2. Check stored token
+      // 2. Always verify gate status and any stored token with backend
       const storedToken = getStoredToken();
-      if (!storedToken) {
-        setIsUnlocked(false);
-        setIsLoading(false);
-        return;
-      }
-
-      // 3. Stored token validation
-      if (storedToken.startsWith('preview_') || storedToken.startsWith('fallback_')) {
-        try {
-          const raw = atob(storedToken.replace(/^(preview_|fallback_)/, ''));
-          const payload = JSON.parse(raw);
-          const p = (payload?.p || '').toLowerCase();
-          if ((p === 'telitrip2026' || p === 'teletrip2026') && payload?.exp > Date.now()) {
-            axios.defaults.headers.common['x-site-access-token'] = storedToken;
-            setIsUnlocked(true);
-            setIsLoading(false);
-            return;
-          }
-        } catch {
-          // invalid token
-        }
-      }
-
-      // 4. Verify token with backend
       try {
-        const backendUrl = getBackendBase();
+        const backendUrl = getApiBaseUrl();
+        const headers = storedToken ? { 'x-site-access-token': storedToken } : {};
         const res = await window.fetch(`${backendUrl}/api/site-access/status`, {
-          headers: { 'x-site-access-token': storedToken }
+          headers,
+          credentials: 'include'
         });
         if (res.ok) {
-          const data = await res.json();
-          if (data.unlocked === true || data.enabled === false) {
-            axios.defaults.headers.common['x-site-access-token'] = storedToken;
+          const data = await res.json().catch(() => ({}));
+          setIsGateEnabled(data.enabled !== false);
+          if (data.enabled === false || data.unlocked === true) {
+            if (storedToken) {
+              axios.defaults.headers.common['x-site-access-token'] = storedToken;
+            }
             setIsUnlocked(true);
           } else {
             storeToken(null);
@@ -213,13 +186,8 @@ export const SiteAccessProvider = ({ children }) => {
           setIsUnlocked(false);
         }
       } catch {
-        if (storedToken.startsWith('preview_')) {
-          axios.defaults.headers.common['x-site-access-token'] = storedToken;
-          setIsUnlocked(true);
-        } else {
-          storeToken(null);
-          setIsUnlocked(false);
-        }
+        storeToken(null);
+        setIsUnlocked(false);
       } finally {
         setIsLoading(false);
       }

@@ -4,15 +4,38 @@
  */
 
 const crypto = require('crypto');
+const fetch = require('node-fetch');
 const bookingModel = require('../models/booking.model');
 const { getMTLSAgent } = require('../config/mtls.config');
 
-const HOTELBEDS_API_KEY = process.env.HOTELBEDS_API_KEY || '106700a0f2f1e2aa1d4c2b16daae70b2';
-const HOTELBEDS_SECRET = process.env.HOTELBEDS_SECRET || '018e478aa6';
-const HOTELBEDS_ENV = (process.env.HOTELBEDS_ENV || 'test').toLowerCase();
-const HOTELBEDS_BASE_URL = process.env.HOTELBEDS_BASE_URL || (
-  HOTELBEDS_ENV === 'live' ? 'https://api-mtls.hotelbeds.com' : 'https://api-mtls.test.hotelbeds.com'
-);
+function getHotelbedsCredentials() {
+  const apiKey = process.env.HOTELBEDS_API_KEY;
+  const secret = process.env.HOTELBEDS_SECRET;
+  if (!apiKey || !secret) {
+    throw new Error('Hotelbeds credentials not configured');
+  }
+  return { apiKey, secret };
+}
+
+function getHotelbedsBaseUrl() {
+  const env = (process.env.HOTELBEDS_ENV || 'test').toLowerCase();
+  return process.env.HOTELBEDS_BASE_URL || (
+    env === 'live' ? 'https://api-mtls.hotelbeds.com' : 'https://api-mtls.test.hotelbeds.com'
+  );
+}
+
+if (!process.env.HOTELBEDS_API_KEY || !process.env.HOTELBEDS_SECRET) {
+  console.warn('[HCN] ⚠️ HOTELBEDS_API_KEY or HOTELBEDS_SECRET is not configured in process.env!');
+}
+
+function safeJsonParse(text) {
+  if (!text || typeof text !== 'string') return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
 
 function generateSignature(apiKey, secret, timestamp) {
   return crypto.createHash('sha256').update(apiKey + secret + timestamp).digest('hex');
@@ -23,19 +46,24 @@ function generateSignature(apiKey, secret, timestamp) {
  * @param {string} bookingReference - Hotelbeds booking reference
  */
 async function fetchBookingDetail(bookingReference) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
   try {
+    const { apiKey, secret } = getHotelbedsCredentials();
+    const baseUrl = getHotelbedsBaseUrl();
     const timestamp = Math.floor(Date.now() / 1000);
-    const signature = generateSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+    const signature = generateSignature(apiKey, secret, timestamp);
 
     const agent = getMTLSAgent();
-    const response = await fetch(`${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings/${bookingReference}`, {
+    const response = await fetch(`${baseUrl}/hotel-api/1.0/bookings/${bookingReference}`, {
       method: 'GET',
       headers: {
-        'Api-key': HOTELBEDS_API_KEY,
+        'Api-key': apiKey,
         'X-Signature': signature,
         'Accept': 'application/json',
         'Accept-Encoding': 'gzip'
       },
+      signal: controller.signal,
       ...(agent && { agent })
     });
 
@@ -44,11 +72,19 @@ async function fetchBookingDetail(bookingReference) {
       throw new Error(`Hotelbeds API error ${response.status}: ${errorText}`);
     }
 
-    const data = await response.json();
+    const responseText = await response.text();
+    const data = safeJsonParse(responseText);
+    if (!data) {
+      const err = new Error('Invalid response received from hotel supplier');
+      err.statusCode = 502;
+      throw err;
+    }
     return data.booking;
   } catch (error) {
     console.error(`[HCN] Failed to fetch booking detail for ${bookingReference}:`, error.message);
     throw error;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 

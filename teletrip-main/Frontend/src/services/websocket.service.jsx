@@ -1,6 +1,7 @@
 import { io } from 'socket.io-client';
+import { getApiBaseUrl } from '../utils/apiConfig';
 
-const SOCKET_URL = import.meta.env.VITE_BASE_URL || 'http://localhost:3000';
+const SOCKET_URL = getApiBaseUrl();
 
 class WebSocketService {
   constructor() {

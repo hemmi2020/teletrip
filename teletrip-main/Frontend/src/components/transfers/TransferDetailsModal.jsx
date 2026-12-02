@@ -1,11 +1,16 @@
-import { X, Users, Luggage, Wifi, Clock, MapPin, AlertCircle, Check, Car } from 'lucide-react';
+import { X, Users, Luggage, Clock, MapPin, AlertCircle, Check, Car } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { useCurrency } from '../../context/CurrencyContext';
 
 const TransferDetailsModal = ({ transfer, onClose, onBook }) => {
+  const { formatPKR } = useCurrency();
   if (!transfer) return null;
+  const rawAmt = parseFloat(transfer.price?.amount ?? transfer.price?.totalAmount ?? 0);
+  const rawCur = (transfer.price?.currency || transfer.price?.currencyId || 'EUR').toUpperCase();
+  const formattedPrice = formatPKR(rawAmt, rawCur) || `PKR ${Math.round(rawAmt).toLocaleString()}`;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black bg-opacity-50 animate-fadeIn">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 animate-fadeIn">
       <div className="bg-white rounded-lg max-w-4xl w-full max-h-[90vh] overflow-y-auto animate-slideUp">
         <div className="sticky top-0 bg-white border-b px-6 py-4 flex justify-between items-center">
           <h2 className="text-2xl font-bold">{transfer.vehicle}</h2>
@@ -123,7 +128,7 @@ const TransferDetailsModal = ({ transfer, onClose, onBook }) => {
             <div className="border rounded-lg p-4">
               <div className="flex justify-between mb-2">
                 <span className="text-gray-600">Base Fare</span>
-                <span className="font-semibold">{transfer.price?.currency} {transfer.price?.amount}</span>
+                <span className="font-semibold">{formattedPrice}</span>
               </div>
               <div className="flex justify-between mb-2">
                 <span className="text-gray-600">Taxes & Fees</span>
@@ -132,7 +137,7 @@ const TransferDetailsModal = ({ transfer, onClose, onBook }) => {
               <div className="border-t pt-2 mt-2 flex justify-between">
                 <span className="font-bold text-lg">Total</span>
                 <span className="font-bold text-lg text-blue-600">
-                  {transfer.price?.currency} {transfer.price?.amount}
+                  {formattedPrice}
                 </span>
               </div>
             </div>

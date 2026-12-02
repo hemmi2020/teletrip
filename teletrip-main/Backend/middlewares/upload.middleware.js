@@ -26,10 +26,11 @@ const storage = multer.diskStorage({
     cb(null, uploadPath);
   },
   filename: function (req, file, cb) {
-    // Create unique filename with timestamp and original extension
+    // Create unique filename with sanitized base name and lowercased extension
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const extension = path.extname(file.originalname);
-    const baseName = path.basename(file.originalname, extension);
+    const extension = path.extname(file.originalname).toLowerCase();
+    const rawBaseName = path.basename(file.originalname, extension);
+    const baseName = rawBaseName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'upload';
     
     cb(null, `${baseName}-${uniqueSuffix}${extension}`);
   }
@@ -95,10 +96,11 @@ const handleUploadError = (error, req, res, next) => {
   }
   
   // Handle custom file filter errors
-  if (error.message.includes('Only image files') || error.message.includes('Invalid file type')) {
+  const msg = error?.message || '';
+  if (msg.includes('Only image files') || msg.includes('Invalid file type')) {
     return res.status(400).json({
       success: false,
-      message: error.message,
+      message: msg,
       error: 'INVALID_FILE_TYPE'
     });
   }

@@ -40,9 +40,8 @@ const Modal = ({ isOpen, onClose, title, children, size = 'lg' }) => {
 
 // Payment Details Modal
 export const PaymentDetailsModal = ({ isOpen, onClose, payment }) => {
-  if (!payment) return null;
-
   const { formatPKR } = useCurrency();
+  if (!payment) return null;
   const paymentCurrency = (
     payment.currencyConversion?.originalCurrency ||
     payment.currency ||
@@ -321,7 +320,6 @@ export const HotelDetailsModal = ({ isOpen, onClose, hotel }) => {
 // Support Ticket Modal
 export const SupportTicketModal = ({ isOpen, onClose, ticket, onSendMessage }) => {
   const [message, setMessage] = useState('');
-  const [isEditing, setIsEditing] = useState(false);
 
   if (!ticket) return null;
 

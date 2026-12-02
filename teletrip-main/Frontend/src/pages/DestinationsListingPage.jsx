@@ -4,8 +4,9 @@ import { Helmet } from 'react-helmet-async';
 import { MapPin, Filter, ChevronDown } from 'lucide-react';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
+import { getApiUrl } from '../utils/apiConfig';
 
-const API_BASE = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
+const API_BASE = getApiUrl();
 
 const PLACEHOLDER_GRADIENT = 'linear-gradient(135deg, #1e293b 0%, #334155 50%, #1e293b 100%)';
 

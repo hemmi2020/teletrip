@@ -2,18 +2,48 @@ const crypto = require('crypto');
 
 class ActivitiesService {
   constructor() {
-    this.apiKey = process.env.ACTIVITIES_API_KEY;
-    this.secret = process.env.ACTIVITIES_SECRET;
-    this.baseUrl = 'https://api.test.hotelbeds.com/activity-api/3.0';
+    this._defaultApiKey = process.env.ACTIVITIES_API_KEY || process.env.HOTELBEDS_API_KEY;
+    this._defaultSecret = process.env.ACTIVITIES_SECRET || process.env.HOTELBEDS_SECRET;
+  }
+
+  get apiKey() {
+    return process.env.ACTIVITIES_API_KEY || process.env.HOTELBEDS_API_KEY || this._defaultApiKey;
+  }
+
+  get secret() {
+    return process.env.ACTIVITIES_SECRET || process.env.HOTELBEDS_SECRET || this._defaultSecret;
+  }
+
+  get baseUrl() {
+    if (process.env.ACTIVITIES_BASE_URL) {
+      return process.env.ACTIVITIES_BASE_URL.replace(/\/+$/, '');
+    }
+    const isLive = (process.env.HOTELBEDS_ENV || 'test').toLowerCase() === 'live';
+    return isLive
+      ? 'https://api.hotelbeds.com/activity-api/3.0'
+      : 'https://api.test.hotelbeds.com/activity-api/3.0';
+  }
+
+  async fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    const fetch = (await import('node-fetch')).default;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
   // Get 3-letter destination code from coordinates
   async getDestinationCodeFromCoords(latitude, longitude) {
     try {
-      const fetch = (await import('node-fetch')).default;
-      const url = `https://api.opencagedata.com/geocode/v1/json?q=${latitude}+${longitude}&key=${process.env.GEOCODING_API_KEY}`;
+      const url = `https://api.opencagedata.com/geocode/v1/json?q=${encodeURIComponent(latitude)}+${encodeURIComponent(longitude)}&key=${encodeURIComponent(process.env.GEOCODING_API_KEY || '')}`;
       
-      const response = await fetch(url);
+      const response = await this.fetchWithTimeout(url, {}, 10000);
+      if (!response.ok) {
+        return 'LON';
+      }
       const data = await response.json();
       
       if (data.results && data.results[0]) {
@@ -67,44 +97,83 @@ class ActivitiesService {
 
 
 
-  generateSignature(timestamp) {
-    const stringToSign = this.apiKey + this.secret + timestamp;
+  generateSignature(timestamp, apiKey = this.apiKey, secret = this.secret) {
+    const stringToSign = apiKey + secret + timestamp;
     return crypto.createHash('sha256').update(stringToSign).digest('hex');
   }
 
   getAuthHeaders() {
+    const apiKey = process.env.ACTIVITIES_API_KEY || process.env.HOTELBEDS_API_KEY;
+    const secret = process.env.ACTIVITIES_SECRET || process.env.HOTELBEDS_SECRET;
+    if (!apiKey || !secret) {
+      const err = new Error('Activities API credentials not configured');
+      err.statusCode = 503;
+      throw err;
+    }
     const timestamp = Math.floor(Date.now() / 1000);
-    const signature = this.generateSignature(timestamp);
+    const signature = this.generateSignature(timestamp, apiKey, secret);
     
     return {
       'Accept': 'application/json',
       'Content-Type': 'application/json',
-      'Api-key': this.apiKey,
+      'Api-key': apiKey,
       'X-Signature': signature,
       'Accept-Encoding': 'gzip'
     };
   }
 
-  async makeRequest(endpoint, method = 'GET', body = null) {
-    const fetch = (await import('node-fetch')).default;
-    
-    const options = {
-      method,
-      headers: this.getAuthHeaders()
-    };
+  async makeRequest(endpoint, method = 'GET', body = null, { timeoutMs = 15000, retries = 3, retryOnError = true } = {}) {
+    const isIdempotent = method === 'GET' || endpoint === '/activities' || endpoint === '/activities/availability';
+    const maxAttempts = (isIdempotent && retryOnError) ? Math.max(1, retries) : 1;
+    let lastError;
 
-    if (body && method !== 'GET') {
-      options.body = JSON.stringify(body);
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const options = {
+          method,
+          headers: this.getAuthHeaders()
+        };
+
+        if (body && method !== 'GET') {
+          options.body = JSON.stringify(body);
+        }
+
+        const response = await this.fetchWithTimeout(`${this.baseUrl}${endpoint}`, options, timeoutMs);
+
+        if (!response.ok) {
+          const errorText = await response.text();
+          const err = new Error(`API Error: ${response.status} - ${errorText}`);
+          err.statusCode = response.status;
+          const isRetryableStatus = response.status === 429 || response.status === 502 || response.status === 503 || response.status === 504;
+          if (isRetryableStatus && attempt < maxAttempts - 1) {
+            const delay = response.status === 429 ? 2000 : 1000 * Math.pow(2, attempt);
+            await new Promise(resolve => setTimeout(resolve, delay));
+            lastError = err;
+            continue;
+          }
+          throw err;
+        }
+
+        return await response.json();
+      } catch (error) {
+        lastError = error;
+        if (error.statusCode === 503 && error.message.includes('credentials not configured')) {
+          throw error;
+        }
+        const isTimeout = error.name === 'AbortError' || error.type === 'request-timeout';
+        if (isTimeout && !error.statusCode) {
+          error.statusCode = 504;
+        }
+        const isRetryable = !error.statusCode || error.statusCode === 429 || error.statusCode >= 500 || isTimeout;
+        if (isRetryable && attempt < maxAttempts - 1) {
+          const delay = error.statusCode === 429 ? 2000 : 1000 * Math.pow(2, attempt);
+          await new Promise(resolve => setTimeout(resolve, delay));
+          continue;
+        }
+        throw error;
+      }
     }
-
-    const response = await fetch(`${this.baseUrl}${endpoint}`, options);
-    
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`API Error: ${response.status} - ${errorText}`);
-    }
-
-    return await response.json();
+    throw lastError;
   }
 
   async searchActivities(params) {
@@ -132,13 +201,15 @@ class ActivitiesService {
     };
 
     console.log(`Searching activities at ${latitude}, ${longitude} (code: ${destinationCode})`);
-    return await this.makeRequest('/activities', 'POST', payload);
+    return await this.makeRequest('/activities', 'POST', payload, { timeoutMs: 15000, retries: 3 });
   }
 
   async getActivityDetails(activityCode, from, to, language = 'en') {
     return await this.makeRequest(
-      `/activities/${activityCode}/details?from=${from}&to=${to}&language=${language}`,
-      'GET'
+      `/activities/${encodeURIComponent(activityCode)}/details?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&language=${encodeURIComponent(language)}`,
+      'GET',
+      null,
+      { timeoutMs: 15000, retries: 3 }
     );
   }
 
@@ -157,21 +228,7 @@ class ActivitiesService {
     }
 
     const payload = { activities: [activity] };
-
-    // Retry logic for rate limits
-    let retries = 3;
-    while (retries > 0) {
-      try {
-        return await this.makeRequest('/activities/availability', 'POST', payload);
-      } catch (error) {
-        if (error.message.includes('429') && retries > 1) {
-          await new Promise(resolve => setTimeout(resolve, 2000));
-          retries--;
-        } else {
-          throw error;
-        }
-      }
-    }
+    return await this.makeRequest('/activities/availability', 'POST', payload, { timeoutMs: 15000, retries: 3 });
   }
 
   async createBooking(bookingData) {
@@ -195,11 +252,12 @@ class ActivitiesService {
       clientReference: clientReference || `ACT_${Date.now()}`
     };
 
-    return await this.makeRequest('/bookings', 'POST', payload);
+    // Never retry non-idempotent POST /bookings
+    return await this.makeRequest('/bookings', 'POST', payload, { timeoutMs: 30000, retries: 1, retryOnError: false });
   }
 
   async getBooking(bookingReference) {
-    return await this.makeRequest(`/bookings/${bookingReference}`, 'GET');
+    return await this.makeRequest(`/bookings/${encodeURIComponent(bookingReference)}`, 'GET', null, { timeoutMs: 15000, retries: 2 });
   }
 }
 

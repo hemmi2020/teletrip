@@ -30,4 +30,13 @@ export default [
       ],
     },
   },
+  {
+    files: ['playwright.config.js', 'src/**/__tests__/**/*.{js,jsx}'],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+        ...globals.node,
+      },
+    },
+  },
 ]

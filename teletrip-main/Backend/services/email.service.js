@@ -59,7 +59,7 @@ class EmailService {
         pass: process.env.SMTP_PASS,
       },
       tls: {
-        rejectUnauthorized: false, // Allow self-signed certs on shared hosting
+        rejectUnauthorized: process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false',
         minVersion: 'TLSv1.2'
       },
       connectionTimeout: 15000, // 15s connection timeout

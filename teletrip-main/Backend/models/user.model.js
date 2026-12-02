@@ -170,6 +170,23 @@ profilePicture: {
     default: 'active',
     index: true // Create index for status queries
   },
+  statusChangeReason: String,
+  statusChangedAt: Date,
+  statusChangedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'user'
+  },
+  isDeleted: {
+    type: Boolean,
+    default: false,
+    index: true
+  },
+  deletedAt: Date,
+  deletedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'user'
+  },
+  deletionReason: String,
   
   isEmailVerified: {
     type: Boolean,
@@ -501,9 +518,9 @@ userSchema.virtual('isLocked').get(function() {
 // Pre-save middleware
 userSchema.pre('save', async function(next) {
   // Hash password if modified
-  if (this.isModified('password')) {
+  if (this.isModified('password') && this.password) {
     this.password = await bcrypt.hash(this.password, 12);
-    this.passwordChangedAt = Date.now() - 1000; // Subtract 1 second for JWT timing
+    this.passwordChangedAt = this.isNew ? Date.now() - 1000 : Date.now();
   }
   
   // Generate loyalty member ID
@@ -528,7 +545,14 @@ userSchema.methods.isPasswordChangedAfter = function(JWTTimestamp) {
 };
 
 userSchema.methods.generateAuthToken = function (){
-    const token = jwt.sign({_id: this._id}, process.env.JWT_SECRET, {expiresIn: process.env.JWT_EXPIRES_IN});
+    if (!process.env.JWT_SECRET) {
+      throw new Error('JWT_SECRET is not configured');
+    }
+    const token = jwt.sign(
+      { _id: this._id },
+      process.env.JWT_SECRET,
+      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+    );
     return token;
   }
 

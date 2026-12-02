@@ -40,7 +40,7 @@ const Modal = ({ isOpen, onClose, title, children, size = 'lg' }) => {
 };
 
 // User Profile Modal
-export const UserProfileModal = ({ isOpen, onClose, user, onUpdate }) => {
+export const UserProfileModal = ({ isOpen, onClose, user }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState(user || {});
   const [userBookings, setUserBookings] = useState([]);
@@ -74,11 +74,6 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate }) => {
     }
   };
 
-  const handleSave = () => {
-    onUpdate(formData);
-    setIsEditing(false);
-  };
-  
   if (!user) return null;
 
   const userData = {
@@ -237,9 +232,8 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate }) => {
 
 // Booking Details Modal
 export const BookingDetailsModal = ({ isOpen, onClose, booking }) => {
-  if (!booking) return null;
-
   const { formatPKR } = useCurrency();
+  if (!booking) return null;
   const bookingCurrency = (
     booking.currencyConversion?.originalCurrency ||
     booking.currencyConversion?.fromCurrency ||

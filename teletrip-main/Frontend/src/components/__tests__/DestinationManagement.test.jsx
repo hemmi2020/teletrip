@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import DestinationManagement from '../DestinationManagement';
 
@@ -127,7 +127,7 @@ describe('DestinationManagement', () => {
 
       // fetch should only have been called once (for the initial admin load)
       const postCalls = global.fetch.mock.calls.filter(
-        ([url, opts]) => opts && opts.method === 'POST'
+        ([, opts]) => opts && opts.method === 'POST'
       );
       expect(postCalls).toHaveLength(0);
     });
@@ -253,7 +253,7 @@ describe('DestinationManagement', () => {
 
       await waitFor(() => {
         const deleteCalls = global.fetch.mock.calls.filter(
-          ([url, opts]) => opts && opts.method === 'DELETE'
+          ([, opts]) => opts && opts.method === 'DELETE'
         );
         expect(deleteCalls).toHaveLength(1);
         expect(deleteCalls[0][0]).toContain('/destinations/dest1');

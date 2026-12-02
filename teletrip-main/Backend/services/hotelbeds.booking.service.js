@@ -27,15 +27,60 @@ function generateHotelbedsSignature(apiKey, secret, timestamp) {
   return crypto.createHash('sha256').update(stringToSign).digest('hex');
 }
 
+function safeJsonParse(text) {
+  if (!text || typeof text !== 'string') return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function mapHotelbedsHttpError(status, responseText) {
+  const parsed = safeJsonParse(responseText);
+  const rawMsg = parsed?.error?.message || '';
+  if (status === 401 || status === 403) {
+    return 'Hotel supplier authentication error';
+  }
+  if (status === 429) {
+    return 'Too many requests to hotel supplier. Please retry shortly.';
+  }
+  if (status >= 500) {
+    return 'Hotel supplier service temporarily unavailable';
+  }
+  if (rawMsg) {
+    if (rawMsg === 'Insufficient allotment') {
+      return 'This room is no longer available. Please search again.';
+    }
+    if (rawMsg.includes('Price has changed') || rawMsg.includes('price difference')) {
+      return 'Room price has changed. Please search again for updated pricing.';
+    }
+    return rawMsg;
+  }
+  return responseText || `Hotelbeds API error (${status})`;
+}
+
 /**
  * Confirm booking with Hotelbeds
  * @param {Object} bookingRequest - Hotelbeds booking request payload
  * @returns {Promise<Object>} - Booking confirmation result
  */
 async function confirmBookingWithHotelbeds(bookingRequest) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 65000);
   try {
+    const apiKey = process.env.HOTELBEDS_API_KEY || HOTELBEDS_API_KEY;
+    const secret = process.env.HOTELBEDS_SECRET || HOTELBEDS_SECRET;
+    if (!apiKey || !secret) {
+      return {
+        success: false,
+        statusCode: 503,
+        error: 'Hotelbeds credentials not configured'
+      };
+    }
+
     const timestamp = Math.floor(Date.now() / 1000);
-    const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+    const signature = generateHotelbedsSignature(apiKey, secret, timestamp);
 
     console.log('📞 [HOTELBEDS] Calling POST /bookings API...');
     console.log('📦 [HOTELBEDS] Request:', JSON.stringify(bookingRequest, null, 2));
@@ -118,10 +163,11 @@ async function confirmBookingWithHotelbeds(bookingRequest) {
       });
     }
 
-    const url = `${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings`;
+    const baseUrl = process.env.HOTELBEDS_BASE_URL || HOTELBEDS_BASE_URL;
+    const url = `${baseUrl}/hotel-api/1.0/bookings`;
     const headers = {
       'Content-Type': 'application/json',
-      'Api-key': HOTELBEDS_API_KEY,
+      'Api-key': apiKey,
       'X-Signature': signature,
       'Accept': 'application/json',
       'Accept-Encoding': 'gzip'
@@ -133,6 +179,7 @@ async function confirmBookingWithHotelbeds(bookingRequest) {
       headers,
       body: JSON.stringify(bookingRequest),
       timeout: 65000,
+      signal: controller.signal,
       ...(agent && { agent })
     });
 
@@ -140,50 +187,44 @@ async function confirmBookingWithHotelbeds(bookingRequest) {
     console.log('📥 [HOTELBEDS] Response status:', response.status);
     console.log('📥 [HOTELBEDS] Response body:', responseText);
 
+    const parsedBody = safeJsonParse(responseText);
+
     // Log for certification
     addLog({
       step: 'Booking',
       request: {
         method: 'POST',
         url,
-        headers: { 'Content-Type': 'application/json', 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
+        headers: { 'Content-Type': 'application/json', 'Api-key': apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
         body: bookingRequest
       },
       response: {
         status: response.status,
-        body: JSON.parse(responseText)
+        body: parsedBody || responseText
       }
     });
 
     if (!response.ok) {
       console.error('❌ [HOTELBEDS] Booking failed:', response.status, responseText);
-      
-      let errorMessage = 'Hotel booking failed';
-      try {
-        const errorData = JSON.parse(responseText);
-        if (errorData.error?.message) {
-          errorMessage = errorData.error.message;
-          
-          // User-friendly error messages
-          if (errorMessage === 'Insufficient allotment') {
-            errorMessage = 'This room is no longer available. Please search again.';
-          } else if (errorMessage.includes('Price has changed') || errorMessage.includes('price difference')) {
-            errorMessage = 'Room price has changed. Please search again for updated pricing.';
-          }
-        }
-      } catch (e) {
-        // Use raw error text if JSON parsing fails
-        errorMessage = responseText;
-      }
-      
+      const errorMessage = mapHotelbedsHttpError(response.status, responseText);
       return {
         success: false,
+        statusCode: (response.status === 401 || response.status === 403 || response.status >= 500) ? 502 : response.status,
         error: errorMessage,
         rawError: responseText
       };
     }
 
-    const hotelbedsResponse = JSON.parse(responseText);
+    if (!parsedBody) {
+      return {
+        success: false,
+        statusCode: 502,
+        error: 'Invalid response received from hotel supplier',
+        rawError: responseText
+      };
+    }
+
+    const hotelbedsResponse = parsedBody;
     const bookingReference = hotelbedsResponse.booking?.reference;
 
     console.log('✅ [HOTELBEDS] Booking confirmed successfully!');
@@ -199,10 +240,14 @@ async function confirmBookingWithHotelbeds(bookingRequest) {
 
   } catch (error) {
     console.error('❌ [HOTELBEDS] Exception:', error.message);
+    const isTimeout = error.name === 'AbortError' || error.type === 'request-timeout';
     return {
       success: false,
-      error: error.message
+      statusCode: isTimeout ? 504 : 502,
+      error: isTimeout ? 'Hotel supplier request timed out. Please try again.' : error.message
     };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -213,15 +258,28 @@ async function confirmBookingWithHotelbeds(bookingRequest) {
  * @returns {Promise<Object>} - Cancellation result
  */
 async function cancelBookingWithHotelbeds(bookingReference, cancellationFlag = 'CANCELLATION') {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
   try {
+    const apiKey = process.env.HOTELBEDS_API_KEY || HOTELBEDS_API_KEY;
+    const secret = process.env.HOTELBEDS_SECRET || HOTELBEDS_SECRET;
+    if (!apiKey || !secret) {
+      return {
+        success: false,
+        statusCode: 503,
+        error: 'Hotelbeds credentials not configured'
+      };
+    }
+
     const timestamp = Math.floor(Date.now() / 1000);
-    const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+    const signature = generateHotelbedsSignature(apiKey, secret, timestamp);
 
     console.log('🚫 [HOTELBEDS] Cancelling booking:', bookingReference);
 
-    const url = `${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings/${bookingReference}?cancellationFlag=${cancellationFlag}`;
+    const baseUrl = process.env.HOTELBEDS_BASE_URL || HOTELBEDS_BASE_URL;
+    const url = `${baseUrl}/hotel-api/1.0/bookings/${bookingReference}?cancellationFlag=${cancellationFlag}`;
     const headers = {
-      'Api-key': HOTELBEDS_API_KEY,
+      'Api-key': apiKey,
       'X-Signature': signature,
       'Accept': 'application/json',
       'Accept-Encoding': 'gzip'
@@ -232,10 +290,12 @@ async function cancelBookingWithHotelbeds(bookingReference, cancellationFlag = '
       method: 'DELETE',
       headers,
       timeout: 30000,
+      signal: controller.signal,
       ...(agent && { agent })
     });
 
     const responseText = await response.text();
+    const parsedBody = safeJsonParse(responseText);
 
     // Log for certification
     addLog({
@@ -243,11 +303,11 @@ async function cancelBookingWithHotelbeds(bookingReference, cancellationFlag = '
       request: {
         method: 'DELETE',
         url,
-        headers: { 'Api-key': HOTELBEDS_API_KEY, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' }
+        headers: { 'Api-key': apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' }
       },
       response: {
         status: response.status,
-        body: responseText ? JSON.parse(responseText) : null
+        body: parsedBody || responseText || null
       }
     });
 
@@ -255,11 +315,20 @@ async function cancelBookingWithHotelbeds(bookingReference, cancellationFlag = '
       console.error('❌ [HOTELBEDS] Cancellation failed:', response.status, responseText);
       return {
         success: false,
-        error: responseText
+        statusCode: (response.status === 401 || response.status === 403 || response.status >= 500) ? 502 : response.status,
+        error: mapHotelbedsHttpError(response.status, responseText)
       };
     }
 
-    const cancellationResponse = JSON.parse(responseText);
+    if (!parsedBody) {
+      return {
+        success: false,
+        statusCode: 502,
+        error: 'Invalid response received from hotel supplier'
+      };
+    }
+
+    const cancellationResponse = parsedBody;
     console.log('✅ [HOTELBEDS] Booking cancelled:', cancellationResponse.booking?.cancellationReference);
 
     const cancellationFee = parseFloat(cancellationResponse.booking?.cancellationAmount || cancellationResponse.booking?.totalNet || 0);
@@ -275,10 +344,14 @@ async function cancelBookingWithHotelbeds(bookingReference, cancellationFlag = '
 
   } catch (error) {
     console.error('❌ [HOTELBEDS] Cancellation exception:', error.message);
+    const isTimeout = error.name === 'AbortError' || error.type === 'request-timeout';
     return {
       success: false,
-      error: error.message
+      statusCode: isTimeout ? 504 : 502,
+      error: isTimeout ? 'Hotel supplier request timed out. Please try again.' : error.message
     };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -288,22 +361,36 @@ async function cancelBookingWithHotelbeds(bookingReference, cancellationFlag = '
  * @returns {Promise<Object>} - Booking details
  */
 async function getBookingDetails(bookingReference) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30000);
   try {
-    const timestamp = Math.floor(Date.now() / 1000);
-    const signature = generateHotelbedsSignature(HOTELBEDS_API_KEY, HOTELBEDS_SECRET, timestamp);
+    const apiKey = process.env.HOTELBEDS_API_KEY || HOTELBEDS_API_KEY;
+    const secret = process.env.HOTELBEDS_SECRET || HOTELBEDS_SECRET;
+    if (!apiKey || !secret) {
+      return {
+        success: false,
+        statusCode: 503,
+        error: 'Hotelbeds credentials not configured'
+      };
+    }
 
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = generateHotelbedsSignature(apiKey, secret, timestamp);
+
+    const baseUrl = process.env.HOTELBEDS_BASE_URL || HOTELBEDS_BASE_URL;
     const agent = getMTLSAgent();
     const response = await fetch(
-      `${HOTELBEDS_BASE_URL}/hotel-api/1.0/bookings/${bookingReference}`,
+      `${baseUrl}/hotel-api/1.0/bookings/${bookingReference}`,
       {
         method: 'GET',
         headers: {
-          'Api-key': HOTELBEDS_API_KEY,
+          'Api-key': apiKey,
           'X-Signature': signature,
           'Accept': 'application/json',
           'Accept-Encoding': 'gzip'
         },
         timeout: 30000,
+        signal: controller.signal,
         ...(agent && { agent })
       }
     );
@@ -312,21 +399,34 @@ async function getBookingDetails(bookingReference) {
       const errorText = await response.text();
       return {
         success: false,
-        error: errorText
+        statusCode: (response.status === 401 || response.status === 403 || response.status >= 500) ? 502 : response.status,
+        error: mapHotelbedsHttpError(response.status, errorText)
       };
     }
 
-    const bookingData = await response.json();
+    const text = await response.text();
+    const bookingData = safeJsonParse(text);
+    if (!bookingData) {
+      return {
+        success: false,
+        statusCode: 502,
+        error: 'Invalid response received from hotel supplier'
+      };
+    }
     return {
       success: true,
       booking: bookingData.booking
     };
 
   } catch (error) {
+    const isTimeout = error.name === 'AbortError' || error.type === 'request-timeout';
     return {
       success: false,
-      error: error.message
+      statusCode: isTimeout ? 504 : 502,
+      error: isTimeout ? 'Hotel supplier request timed out. Please try again.' : error.message
     };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 

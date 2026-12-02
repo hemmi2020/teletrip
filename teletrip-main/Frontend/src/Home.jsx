@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { useNavigate, Link } from "react-router-dom";
 import { motion } from "framer-motion";
+import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import Header from "./components/Header";
 import HeroSection from "./components/HeroSection";
@@ -8,6 +8,7 @@ import WhyTeliTripSlider from "./components/WhyTeliTripSlider";
 import Slider from "./components/Slider";
 import Footer from "./components/Footer";
 import Carousel from "./components/Carousel";
+import { getApiUrl } from "./utils/apiConfig";
 import {
   Hotel,
   Car,
@@ -192,21 +193,12 @@ const fallbackDestinations = [
 ];
 
 const Home = () => {
-  const navigate = useNavigate();
-  const [isMobile, setIsMobile] = useState(false);
   const [destinations, setDestinations] = useState(fallbackDestinations);
   const destinationsScrollRef = useRef(null);
   const [isDestinationsHovered, setIsDestinationsHovered] = useState(false);
 
-  useEffect(() => {
-    const checkMobile = () => setIsMobile(window.innerWidth < 768);
-    checkMobile();
-    window.addEventListener('resize', checkMobile);
-    return () => window.removeEventListener('resize', checkMobile);
-  }, []);
-
   // Fetch destinations from backend and merge with fallback data
-  const API_BASE = (import.meta.env.VITE_BASE_URL || 'http://localhost:3000') + '/api';
+  const API_BASE = getApiUrl();
   useEffect(() => {
     fetch(`${API_BASE}/destinations`)
       .then(r => r.json())

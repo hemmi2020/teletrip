@@ -14,8 +14,6 @@ const PaymentSuccessOnSite = () => {
 
   const {
     bookingReference,
-    paymentId,
-    orderId,
     amount,
     currency = 'PKR',
     message,
@@ -24,25 +22,59 @@ const PaymentSuccessOnSite = () => {
     bookingType = 'hotel'
   } = bookingData;
 
+  const isTransfer = bookingType === 'transfer';
+  const isActivity = bookingType === 'activity';
+
   const roomsList = bookingDetails.roomsList || [];
-  const originalCurrency = bookingDetails.currency || (bookingDetails.roomsList?.[0]?.currency) || 'AED';
+  const originalCurrency = bookingDetails.currency || (bookingDetails.roomsList?.[0]?.currency) || 'PKR';
   const totalNetEUR = bookingDetails.totalNetEUR || 0;
   const nights = bookingDetails.nights ||
     (bookingDetails.checkIn && bookingDetails.checkOut
-      ? Math.ceil((new Date(bookingDetails.checkOut) - new Date(bookingDetails.checkIn)) / (1000 * 60 * 60 * 24))
+      ? Math.max(1, Math.ceil((new Date(bookingDetails.checkOut) - new Date(bookingDetails.checkIn)) / (1000 * 60 * 60 * 24)))
       : 1);
 
   const paidFacilities = bookingDetails.paidFacilities || bookingData.paidFacilities || [];
-
-  const fmtDate = (d) => {
-    if (!d) return 'N/A';
-    return new Date(d).toLocaleDateString('en-GB', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
-  };
 
   const fmtShortDate = (d) => {
     if (!d) return 'N/A';
     return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   };
+
+  const defaultHeroMessage = isTransfer
+    ? 'Your transfer is reserved. Please visit the Telitrip office to complete payment before pickup.'
+    : isActivity
+      ? 'Your experience is reserved. Please visit the Telitrip office to complete payment before the activity date.'
+      : 'Your hotel room is reserved. Please visit the Telitrip office to complete payment before check-in.';
+
+  const defaultPendingNotice = isTransfer
+    ? 'Your transfer will be confirmed with the operator once payment is received at the Telitrip office.'
+    : isActivity
+      ? 'Your activity will be confirmed once payment is received at the Telitrip office.'
+      : 'Your room will be confirmed with the hotel once payment is received at the Telitrip office.';
+
+  const defaultInstructions = isTransfer
+    ? [
+        'Your transfer booking is reserved',
+        'Payment must be completed at the Telitrip office before pickup',
+        'Please bring a valid ID and payment method (cash or card accepted)',
+        'Transfer voucher and pickup details will be confirmed once payment is received',
+        'You can view this booking in your dashboard'
+      ]
+    : isActivity
+      ? [
+          'Your activity booking is reserved',
+          'Payment must be completed at the Telitrip office before the scheduled date',
+          'Please bring a valid ID and payment method (cash or card accepted)',
+          'Booking will be confirmed once payment is received',
+          'You can view this booking in your dashboard'
+        ]
+      : [
+          'Your hotel room is reserved',
+          'Payment must be completed at the Telitrip office before check-in',
+          'Please bring a valid ID and payment method (cash or card accepted)',
+          'Booking will be confirmed once payment is received',
+          'You can view this booking in your dashboard'
+        ];
 
   // Supplier notice (mandatory per Hotelbeds certification)
   const supplierName = bookingDetails.supplierName || bookingDetails.invoiceCompany || 'HOTELBEDS DMCC';
@@ -64,10 +96,10 @@ const PaymentSuccessOnSite = () => {
             </div>
             <h1 className="text-2xl md:text-3xl font-bold text-gray-900 tracking-tight mb-2"
               style={{ fontFamily: '"Apfel Grotezk", "Inter", -apple-system, sans-serif', letterSpacing: '-0.03em' }}>
-              Booking Reserved
+              {isTransfer ? 'Transfer Reserved' : isActivity ? 'Experience Reserved' : 'Booking Reserved'}
             </h1>
             <p className="text-gray-500 text-sm md:text-base max-w-md mx-auto">
-              {message || 'Your hotel room is reserved. Please visit the Telitrip office to complete payment before check-in.'}
+              {message || defaultHeroMessage}
             </p>
           </div>
 
@@ -79,7 +111,7 @@ const PaymentSuccessOnSite = () => {
             <div>
               <h3 className="text-sm font-semibold text-amber-900">Payment Required</h3>
               <p className="text-sm text-amber-800 mt-0.5 leading-relaxed">
-                This booking is currently <strong>RESERVED</strong>. Your room will be confirmed with the hotel once payment is received at the Telitrip office.
+                This booking is currently <strong>RESERVED</strong>. {defaultPendingNotice}
               </p>
             </div>
           </div>
@@ -104,38 +136,42 @@ const PaymentSuccessOnSite = () => {
           {/* Hotel & Dates Card */}
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 md:p-6 mb-6">
             <h2 className="text-lg font-bold text-gray-900 mb-4 tracking-tight" style={{ letterSpacing: '-0.02em' }}>
-              {bookingDetails.hotelName || 'Hotel Booking'}
+              {bookingDetails.hotelName || (isTransfer ? 'Transfer Booking' : isActivity ? 'Activity Booking' : 'Hotel Booking')}
             </h2>
 
             {/* Date strip */}
             <div className="flex items-center gap-3 bg-gray-50 rounded-xl p-4 mb-5">
               <div className="flex-1">
-                <p className="text-[10px] font-semibold tracking-widest uppercase text-gray-400 mb-1" style={{ letterSpacing: '0.12em' }}>Check-in</p>
-                <p className="text-sm font-semibold text-gray-900">{fmtShortDate(bookingDetails.checkIn)}</p>
+                <p className="text-[10px] font-semibold tracking-widest uppercase text-gray-400 mb-1" style={{ letterSpacing: '0.12em' }}>
+                  {isTransfer ? 'Pickup Date' : isActivity ? 'Start Date' : 'Check-in'}
+                </p>
+                <p className="text-sm font-semibold text-gray-900">{fmtShortDate(bookingDetails.checkIn || bookingDetails.pickupDate)}</p>
               </div>
               <div className="w-8 h-8 rounded-full bg-white border border-gray-200 flex items-center justify-center">
                 <ArrowRight className="w-3.5 h-3.5 text-gray-400" />
               </div>
               <div className="flex-1 text-right">
-                <p className="text-[10px] font-semibold tracking-widest uppercase text-gray-400 mb-1" style={{ letterSpacing: '0.12em' }}>Check-out</p>
-                <p className="text-sm font-semibold text-gray-900">{fmtShortDate(bookingDetails.checkOut)}</p>
+                <p className="text-[10px] font-semibold tracking-widest uppercase text-gray-400 mb-1" style={{ letterSpacing: '0.12em' }}>
+                  {isTransfer ? 'Return / End' : isActivity ? 'End Date' : 'Check-out'}
+                </p>
+                <p className="text-sm font-semibold text-gray-900">{fmtShortDate(bookingDetails.checkOut || bookingDetails.pickupDate)}</p>
               </div>
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="bg-gray-50 rounded-xl p-3 text-center">
                 <Calendar className="w-4 h-4 text-blue-600 mx-auto mb-1" strokeWidth={1.8} />
-                <p className="text-xs text-gray-500">Nights</p>
-                <p className="text-sm font-bold text-gray-900">{nights}</p>
+                <p className="text-xs text-gray-500">{isTransfer ? 'Pickup Time' : isActivity ? 'Duration' : 'Nights'}</p>
+                <p className="text-sm font-bold text-gray-900">{isTransfer ? (bookingDetails.pickupTime || 'Scheduled') : nights}</p>
               </div>
               <div className="bg-gray-50 rounded-xl p-3 text-center">
                 <Users className="w-4 h-4 text-blue-600 mx-auto mb-1" strokeWidth={1.8} />
-                <p className="text-xs text-gray-500">Guests</p>
+                <p className="text-xs text-gray-500">{isTransfer ? 'Passengers' : isActivity ? 'Participants' : 'Guests'}</p>
                 <p className="text-sm font-bold text-gray-900">{bookingDetails.guests || 0}</p>
               </div>
               <div className="bg-gray-50 rounded-xl p-3 text-center">
                 <BedDouble className="w-4 h-4 text-blue-600 mx-auto mb-1" strokeWidth={1.8} />
-                <p className="text-xs text-gray-500">Rooms</p>
+                <p className="text-xs text-gray-500">{isTransfer ? 'Vehicles' : isActivity ? 'Activities' : 'Rooms'}</p>
                 <p className="text-sm font-bold text-gray-900">{bookingDetails.rooms || roomsList.length || 1}</p>
               </div>
               <div className="bg-gray-50 rounded-xl p-3 text-center">
@@ -282,13 +318,7 @@ const PaymentSuccessOnSite = () => {
             </div>
 
             <ul className="space-y-3">
-              {(instructions.length > 0 ? instructions : [
-                'Your hotel room is reserved',
-                'Payment must be completed at the Telitrip office before check-in',
-                'Please bring a valid ID and payment method (cash or card accepted)',
-                'Booking will be confirmed once payment is received',
-                'You can view this booking in your dashboard'
-              ]).map((instruction, index) => (
+              {(instructions.length > 0 ? instructions : defaultInstructions).map((instruction, index) => (
                 <li key={index} className="flex items-start gap-3">
                   <div className="w-5 h-5 rounded-full bg-green-100 flex items-center justify-center flex-shrink-0 mt-0.5">
                     <CheckCircle className="w-3 h-3 text-green-600" strokeWidth={2.5} />

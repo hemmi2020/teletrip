@@ -2,11 +2,12 @@ const Coupon = require('../models/coupon.model');
 const AdminActivity = require('../models/adminactivity.model');
 const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
+const { escapeRegex } = require('../utils/querySanitizer.util');
 
 // GET all coupons (admin)
 const getCoupons = asyncErrorHandler(async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page) || 1);
-  const limit = Math.min(Math.max(1, parseInt(req.query.limit) || 20), 100);
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 20), 100);
   const skip = (page - 1) * limit;
 
   const query = {};
@@ -20,16 +21,19 @@ const getCoupons = asyncErrorHandler(async (req, res) => {
   }
 
   if (req.query.search) {
-    const searchRegex = new RegExp(req.query.search, 'i');
-    query.$or = [
-      { code: searchRegex },
-      { description: searchRegex }
-    ];
+    const safeSearch = escapeRegex(req.query.search);
+    if (safeSearch) {
+      const searchRegex = new RegExp(safeSearch, 'i');
+      query.$or = [
+        { code: searchRegex },
+        { description: searchRegex }
+      ];
+    }
   }
 
   const [coupons, total] = await Promise.all([
     Coupon.find(query)
-      .populate('createdBy', 'name email')
+      .populate('createdBy', 'fullname email')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
@@ -64,8 +68,23 @@ const createCoupon = asyncErrorHandler(async (req, res) => {
     applicableDestinations
   } = req.body;
 
-  if (!code || !discountValue || !validUntil) {
+  if (!code || discountValue === undefined || !validUntil) {
     return ApiResponse.badRequest(res, 'Code, discount value, and expiration date are required');
+  }
+
+  const parsedDiscountValue = Number(discountValue);
+  if (!Number.isFinite(parsedDiscountValue) || parsedDiscountValue <= 0) {
+    return ApiResponse.badRequest(res, 'Discount value must be a finite positive number');
+  }
+
+  const parsedValidUntil = new Date(validUntil);
+  if (Number.isNaN(parsedValidUntil.getTime())) {
+    return ApiResponse.badRequest(res, 'Valid expiration date is required');
+  }
+
+  const parsedValidFrom = validFrom ? new Date(validFrom) : new Date();
+  if (Number.isNaN(parsedValidFrom.getTime())) {
+    return ApiResponse.badRequest(res, 'Valid start date is required');
   }
 
   const cleanCode = code.trim().toUpperCase();
@@ -78,13 +97,13 @@ const createCoupon = asyncErrorHandler(async (req, res) => {
     code: cleanCode,
     description: description ? description.trim() : '',
     discountType: discountType || 'percentage',
-    discountValue: Number(discountValue),
-    minBookingAmount: Number(minBookingAmount) || 0,
+    discountValue: parsedDiscountValue,
+    minBookingAmount: minBookingAmount !== undefined ? Number(minBookingAmount) : 0,
     maxDiscountAmount: maxDiscountAmount ? Number(maxDiscountAmount) : null,
     currency: (currency || 'USD').toUpperCase(),
-    validFrom: validFrom ? new Date(validFrom) : new Date(),
-    validUntil: new Date(validUntil),
-    usageLimit: Number(usageLimit) || 100,
+    validFrom: parsedValidFrom,
+    validUntil: parsedValidUntil,
+    usageLimit: usageLimit !== undefined ? Number(usageLimit) : 100,
     applicableDestinations: Array.isArray(applicableDestinations) ? applicableDestinations : [],
     createdBy: req.user?._id || req.user?.id
   });
@@ -120,15 +139,25 @@ const updateCoupon = asyncErrorHandler(async (req, res) => {
     'usageLimit', 'applicableDestinations', 'isActive'
   ];
 
-  updatable.forEach(field => {
+  for (const field of updatable) {
     if (req.body[field] !== undefined) {
       if (field === 'validUntil' || field === 'validFrom') {
-        existing[field] = new Date(req.body[field]);
+        const dt = new Date(req.body[field]);
+        if (Number.isNaN(dt.getTime())) {
+          return ApiResponse.badRequest(res, `Invalid date for ${field}`);
+        }
+        existing[field] = dt;
+      } else if (field === 'discountValue') {
+        const val = Number(req.body[field]);
+        if (!Number.isFinite(val) || val <= 0) {
+          return ApiResponse.badRequest(res, 'Discount value must be a finite positive number');
+        }
+        existing[field] = val;
       } else {
         existing[field] = req.body[field];
       }
     }
-  });
+  }
 
   await existing.save();
 

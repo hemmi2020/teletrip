@@ -68,7 +68,8 @@ exports.getTransferDetails = async (req, res) => {
     const result = await transfersService.getTransferDetails(code, searchId, language);
     res.json({ success: true, data: result, message: 'Transfer details retrieved' });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Failed to get details', error: error.message });
+    const status = error.status || error.response?.status || 500;
+    res.status(status).json({ success: false, message: 'Failed to get details', error: error.message });
   }
 };
 
@@ -82,7 +83,8 @@ exports.checkAvailability = async (req, res) => {
     const result = await transfersService.checkAvailability(req.body);
     res.json({ success: true, data: result, message: 'Availability checked' });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Availability check failed', error: error.message });
+    const status = error.status || error.response?.status || 500;
+    res.status(status).json({ success: false, message: 'Availability check failed', error: error.message });
   }
 };
 
@@ -105,28 +107,32 @@ exports.createBooking = async (req, res) => {
     res.json({ success: true, data: result, message: 'Booking created successfully' });
   } catch (error) {
     console.error('Booking failed:', error.message);
-    res.status(500).json({ success: false, message: 'Booking failed', error: error.message });
+    const status = error.status || error.response?.status || 500;
+    res.status(status).json({ success: false, message: 'Booking failed', error: error.message });
   }
 };
 
 exports.getBookingDetails = async (req, res) => {
   try {
     const { reference } = req.params;
-    const result = await transfersService.getBookingDetails(reference);
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+    const result = await transfersService.getBookingDetails(reference, req.user?._id, isAdmin);
     res.json({ success: true, data: result, message: 'Booking details retrieved' });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Failed to get booking', error: error.message });
+    res.status(error.status || 500).json({ success: false, message: 'Failed to get booking', error: error.message });
   }
 };
 
 exports.cancelBooking = async (req, res) => {
   try {
     const { reference } = req.params;
-    const { reason } = req.body;
-    const result = await transfersService.cancelBooking(reference, req.user._id, reason);
+    const { reason } = req.body || {};
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+    const result = await transfersService.cancelBooking(reference, req.user?._id, reason, isAdmin);
     res.json({ success: true, data: result, message: 'Booking cancelled' });
   } catch (error) {
-    res.status(500).json({ success: false, message: 'Cancellation failed', error: error.message });
+    const status = error.status || error.response?.status || 500;
+    res.status(status).json({ success: false, message: 'Cancellation failed', error: error.message });
   }
 };
 

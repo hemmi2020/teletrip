@@ -3,6 +3,81 @@ const Notification = require('../models/notification.model');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const emailService = require('./email.service');
 
+function formatDateSafe(val) {
+  if (!val) return '';
+  const dt = new Date(val);
+  return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleDateString();
+}
+
+function resolveUserName(user, fallback = 'Customer') {
+  if (!user || typeof user !== 'object') return fallback;
+  if (typeof user.fullname === 'string' && user.fullname.trim()) {
+    return user.fullname.trim();
+  }
+  if (user.fullname && typeof user.fullname === 'object') {
+    const combined = [user.fullname.firstname, user.fullname.lastname].filter(Boolean).join(' ').trim();
+    if (combined) return combined;
+  }
+  const firstLast = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+  if (firstLast) return firstLast;
+  return fallback;
+}
+
+function resolveFirstName(user, fallback = 'Customer') {
+  if (!user || typeof user !== 'object') return fallback;
+  if (user.fullname && typeof user.fullname === 'object' && user.fullname.firstname) {
+    return user.fullname.firstname;
+  }
+  if (typeof user.fullname === 'string' && user.fullname.trim()) {
+    return user.fullname.trim().split(/\s+/)[0];
+  }
+  if (user.firstName) return user.firstName;
+  return fallback;
+}
+
+function extractBookingVars(booking = {}) {
+  const b = booking || {};
+  const userName =
+    b.user?.fullname?.firstname ||
+    b.userId?.fullname?.firstname ||
+    b.userId?.firstName ||
+    b.userDetails?.fullname?.firstname ||
+    b.userDetails?.firstName ||
+    b.guestInfo?.primaryGuest?.firstName ||
+    'Customer';
+
+  const hotelName =
+    b.hotelBooking?.hotelName ||
+    b.hotelId?.name ||
+    b.hotelName ||
+    'Hotel';
+
+  const checkInDate = formatDateSafe(b.checkInDate || b.hotelBooking?.checkIn);
+  const checkOutDate = formatDateSafe(b.checkOutDate || b.hotelBooking?.checkOut);
+  const totalAmount = b.pricing?.totalAmount ?? b.totalAmount ?? 0;
+  const guests =
+    b.guests ??
+    b.guestInfo?.totalGuests?.adults ??
+    b.hotelBooking?.rooms?.[0]?.adults ??
+    1;
+  const rooms = b.rooms ?? b.hotelBooking?.rooms?.length ?? 1;
+
+  return {
+    userName,
+    bookingReference: b.bookingReference || '',
+    hotelName,
+    checkInDate,
+    checkOutDate,
+    totalAmount: String(totalAmount),
+    guests: String(guests),
+    rooms: String(rooms),
+    cancellationFee: String(b.cancellation?.fee ?? 0),
+    refundAmount: String(b.cancellation?.refundAmount ?? 0),
+    status: b.status || '',
+    adminNotes: b.adminNotes || ''
+  };
+}
+
 class NotificationService {
   constructor() {
     const smtpPort = parseInt(process.env.SMTP_PORT || '465');
@@ -15,7 +90,8 @@ class NotificationService {
         pass: process.env.SMTP_PASS
       },
       tls: {
-        rejectUnauthorized: false
+        rejectUnauthorized: process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false',
+        minVersion: 'TLSv1.2'
       }
     });
   }
@@ -45,26 +121,28 @@ class NotificationService {
   }
 
   async sendBookingConfirmation(email, booking) {
+    const vars = extractBookingVars(booking);
     return await emailService.sendTemplatedEmail('booking_confirmation', email, {
-      userName: booking.userId.firstName,
-      bookingReference: booking.bookingReference,
-      hotelName: booking.hotelId.name,
-      checkInDate: new Date(booking.checkInDate).toLocaleDateString(),
-      checkOutDate: new Date(booking.checkOutDate).toLocaleDateString(),
-      totalAmount: String(booking.totalAmount),
-      guests: String(booking.guests),
-      rooms: String(booking.rooms)
+      userName: vars.userName,
+      bookingReference: vars.bookingReference,
+      hotelName: vars.hotelName,
+      checkInDate: vars.checkInDate,
+      checkOutDate: vars.checkOutDate,
+      totalAmount: vars.totalAmount,
+      guests: vars.guests,
+      rooms: vars.rooms
     });
   }
 
   async sendBookingCancellation(email, booking) {
+    const vars = extractBookingVars(booking);
     return await emailService.sendTemplatedEmail('booking_cancellation', email, {
-      userName: booking.userId.firstName,
-      bookingReference: booking.bookingReference,
-      hotelName: booking.hotelId.name,
-      totalAmount: String(booking.totalAmount),
-      cancellationFee: String(booking.cancellation.fee),
-      refundAmount: String(booking.cancellation.refundAmount)
+      userName: vars.userName,
+      bookingReference: vars.bookingReference,
+      hotelName: vars.hotelName,
+      totalAmount: vars.totalAmount,
+      cancellationFee: vars.cancellationFee,
+      refundAmount: vars.refundAmount
     });
   }
 
@@ -73,12 +151,13 @@ class NotificationService {
   }
 
   async sendBookingStatusUpdate(email, booking) {
+    const vars = extractBookingVars(booking);
     return await emailService.sendTemplatedEmail('booking_status_update', email, {
-      userName: booking.userId.firstName,
-      bookingReference: booking.bookingReference,
-      hotelName: booking.hotelId.name,
-      status: booking.status,
-      adminNotes: booking.adminNotes || ''
+      userName: vars.userName,
+      bookingReference: vars.bookingReference,
+      hotelName: vars.hotelName,
+      status: vars.status,
+      adminNotes: vars.adminNotes
     });
   }
 
@@ -148,24 +227,106 @@ class NotificationService {
 
   async sendSupportTicketNotification(ticket) {
     const adminEmail = process.env.ADMIN_EMAIL;
+    if (!adminEmail) {
+      console.warn('ADMIN_EMAIL environment variable is not set. Skipping support ticket notification.');
+      return { success: false, error: 'ADMIN_EMAIL not configured' };
+    }
+    const ticketUser = (ticket?.userId && typeof ticket.userId === 'object')
+      ? ticket.userId
+      : (ticket?.user && typeof ticket.user === 'object' ? ticket.user : {});
     return await emailService.sendTemplatedEmail('support_ticket_created', adminEmail, {
-      ticketNumber: ticket.ticketNumber,
-      userName: `${ticket.userId?.firstName} ${ticket.userId?.lastName}`,
-      userEmail: ticket.userId?.email,
-      subject: ticket.subject,
-      category: ticket.category,
-      priority: ticket.priority,
-      description: ticket.description
+      ticketNumber: ticket?.ticketNumber,
+      userName: resolveUserName(ticketUser, 'Customer'),
+      userEmail: ticketUser?.email || '',
+      subject: ticket?.subject,
+      category: ticket?.category,
+      priority: ticket?.priority,
+      description: ticket?.description
     });
   }
 
   async sendTicketResponseNotification(ticket) {
-    const user = ticket.userId;
+    const user = (ticket?.userId && typeof ticket.userId === 'object')
+      ? ticket.userId
+      : (ticket?.user && typeof ticket.user === 'object' ? ticket.user : null);
+    if (!user?.email) {
+      console.warn('Recipient email missing for ticket response notification.');
+      return { success: false, error: 'Recipient email missing' };
+    }
     return await emailService.sendTemplatedEmail('support_ticket_response', user.email, {
-      firstName: user.firstName,
-      ticketNumber: ticket.ticketNumber,
-      subject: ticket.subject
+      firstName: resolveFirstName(user, 'Customer'),
+      ticketNumber: ticket?.ticketNumber,
+      subject: ticket?.subject
     });
+  }
+
+  async sendTicketAssignmentNotification(ticket) {
+    const assignee = (ticket?.assignedTo && typeof ticket.assignedTo === 'object') ? ticket.assignedTo : null;
+    const recipientEmail = assignee?.email || process.env.ADMIN_EMAIL;
+    if (!recipientEmail) {
+      console.warn('Assignee email missing for ticket assignment notification.');
+      return { success: false, error: 'Assignee email missing' };
+    }
+    const ticketUser = (ticket?.userId && typeof ticket.userId === 'object')
+      ? ticket.userId
+      : (ticket?.user && typeof ticket.user === 'object' ? ticket.user : {});
+    const vars = {
+      assigneeName: resolveUserName(assignee, 'Support Agent'),
+      ticketNumber: ticket?.ticketNumber || '',
+      subject: ticket?.subject || '',
+      priority: ticket?.priority || 'medium',
+      category: ticket?.category || 'general',
+      customerName: resolveUserName(ticketUser, 'Customer')
+    };
+    const res = await emailService.sendTemplatedEmail('support_ticket_assigned', recipientEmail, vars);
+    if (res && res.success === false && res.error === 'Template not found' && typeof emailService.sendEmail === 'function') {
+      return await emailService.sendEmail({
+        to: recipientEmail,
+        subject: `Support Ticket #${vars.ticketNumber} Assigned - ${vars.subject}`,
+        text: `Ticket #${vars.ticketNumber} (${vars.priority}) has been assigned to ${vars.assigneeName}. Subject: ${vars.subject}`
+      });
+    }
+    return res;
+  }
+
+  async sendPaymentConfirmation(data) {
+    const isWrapped = Boolean(data && (data.payment || data.booking || data.user));
+    const payment = isWrapped ? (data.payment || {}) : (data || {});
+    const booking = isWrapped ? (data.booking || data.bookingDetails || {}) : (data?.bookingDetails || {});
+    const user = isWrapped
+      ? (data.user || payment.userId || payment.userDetails || payment.billing || {})
+      : (payment.userId || payment.userDetails || payment.billing || {});
+
+    const recipientEmail =
+      user?.email ||
+      payment?.billing?.email ||
+      payment?.userDetails?.email ||
+      booking?.guestInfo?.primaryGuest?.email;
+
+    if (!recipientEmail) {
+      console.warn('Recipient email missing for payment confirmation.');
+      return { success: false, error: 'Recipient email missing' };
+    }
+
+    const vars = extractBookingVars({ ...booking, user: booking?.user || user });
+    const payload = {
+      userName: resolveUserName(user, vars.userName || 'Customer'),
+      bookingReference: vars.bookingReference || payment?.orderId || String(payment?.bookingId || ''),
+      hotelName: vars.hotelName,
+      amount: String(payment?.amount ?? vars.totalAmount ?? 0),
+      currency: payment?.currency || booking?.pricing?.currency || 'PKR',
+      paymentId: payment?.paymentId || ''
+    };
+
+    const res = await emailService.sendTemplatedEmail('payment_confirmation', recipientEmail, payload);
+    if (res && res.success === false && res.error === 'Template not found' && typeof emailService.sendEmail === 'function') {
+      return await emailService.sendEmail({
+        to: recipientEmail,
+        subject: `Payment Confirmed - ${payload.bookingReference || payload.paymentId}`,
+        text: `Hi ${payload.userName}, your payment of ${payload.currency} ${payload.amount} (${payload.paymentId}) has been confirmed.`
+      });
+    }
+    return res;
   }
 
   // ========== IN-APP NOTIFICATIONS ==========
@@ -189,26 +350,36 @@ class NotificationService {
     }
   }
 
-  async sendBookingNotification(userId, booking, type) {
+  async sendBookingNotification(userId, arg2, arg3) {
+    const isSwapped = typeof arg2 === 'string';
+    const rawType = isSwapped ? arg2 : arg3;
+    const booking = (isSwapped ? arg3 : arg2) || {};
+    const vars = extractBookingVars(booking);
+
     const titles = {
       confirmed: 'Booking Confirmed',
+      bookingCreated: 'Booking Created',
       cancelled: 'Booking Cancelled',
+      bookingCancellation: 'Booking Cancelled',
       completed: 'Stay Completed',
       reminder: 'Upcoming Stay Reminder'
     };
 
     const messages = {
-      confirmed: `Your booking at ${booking.hotelId.name} has been confirmed. Reference: ${booking.bookingReference}`,
-      cancelled: `Your booking at ${booking.hotelId.name} has been cancelled. Reference: ${booking.bookingReference}`,
-      completed: `Thank you for staying at ${booking.hotelId.name}. We hope you had a great experience!`,
-      reminder: `Reminder: Your stay at ${booking.hotelId.name} starts tomorrow. Reference: ${booking.bookingReference}`
+      confirmed: `Your booking at ${vars.hotelName} has been confirmed. Reference: ${vars.bookingReference}`,
+      bookingCreated: `Your booking at ${vars.hotelName} has been created. Reference: ${vars.bookingReference}`,
+      cancelled: `Your booking at ${vars.hotelName} has been cancelled. Reference: ${vars.bookingReference}`,
+      bookingCancellation: `Your booking at ${vars.hotelName} has been cancelled. Reference: ${vars.bookingReference}`,
+      completed: `Thank you for staying at ${vars.hotelName}. We hope you had a great experience!`,
+      reminder: `Reminder: Your stay at ${vars.hotelName} starts tomorrow. Reference: ${vars.bookingReference}`
     };
 
+    const isCancel = rawType === 'cancelled' || rawType === 'bookingCancellation';
     return await this.createNotification(
       userId,
-      titles[type],
-      messages[type],
-      type === 'cancelled' ? 'warning' : 'info',
+      titles[rawType] || 'Booking Update',
+      messages[rawType] || `Update on your booking ${vars.bookingReference} at ${vars.hotelName}`,
+      isCancel ? 'warning' : 'info',
       booking._id,
       'Booking'
     );
@@ -274,10 +445,11 @@ class NotificationService {
   }
 
   async sendBookingSMS(phone, booking, type) {
+    const vars = extractBookingVars(booking);
     const messages = {
-      confirmed: `Telitrip: Your booking ${booking.bookingReference} at ${booking.hotelId.name} is confirmed. Check-in: ${new Date(booking.checkInDate).toLocaleDateString()}`,
-      cancelled: `Telitrip: Your booking ${booking.bookingReference} has been cancelled. Contact support for assistance.`,
-      reminder: `Telitrip: Reminder - Your stay at ${booking.hotelId.name} starts tomorrow. Ref: ${booking.bookingReference}`
+      confirmed: `Telitrip: Your booking ${vars.bookingReference} at ${vars.hotelName} is confirmed. Check-in: ${vars.checkInDate}`,
+      cancelled: `Telitrip: Your booking ${vars.bookingReference} has been cancelled. Contact support for assistance.`,
+      reminder: `Telitrip: Reminder - Your stay at ${vars.hotelName} starts tomorrow. Ref: ${vars.bookingReference}`
     };
 
     return await this.sendSMS(phone, messages[type]);
@@ -287,16 +459,20 @@ class NotificationService {
 const notificationServiceInstance = new NotificationService();
 
 notificationServiceInstance.sendPayOnSiteConfirmation = async (data) => {
-  const { user, booking, payment } = data;
+  const { user = {}, booking = {}, payment = {} } = data || {};
+  if (!user?.email) {
+    return { success: false, error: 'Recipient email missing' };
+  }
+  const vars = extractBookingVars(booking);
   return await emailService.sendTemplatedEmail('pay_on_site_confirmation', user.email, {
-    userName: user.fullname || 'Customer',
-    bookingReference: booking.bookingReference,
-    hotelName: booking.hotelName || booking.hotelBooking?.hotelName,
-    checkInDate: new Date(booking.checkInDate || booking.hotelBooking?.checkIn).toLocaleDateString(),
-    checkOutDate: new Date(booking.checkOutDate || booking.hotelBooking?.checkOut).toLocaleDateString(),
-    totalAmount: String(payment.amount),
-    currency: payment.currency,
-    paymentId: payment.paymentId
+    userName: resolveUserName(user, 'Customer'),
+    bookingReference: vars.bookingReference,
+    hotelName: vars.hotelName,
+    checkInDate: vars.checkInDate,
+    checkOutDate: vars.checkOutDate,
+    totalAmount: String(payment.amount ?? vars.totalAmount ?? 0),
+    currency: payment.currency || 'PKR',
+    paymentId: payment.paymentId || ''
   });
 };
 

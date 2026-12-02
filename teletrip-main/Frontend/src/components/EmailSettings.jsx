@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Mail, Save, RefreshCw, AlertCircle, Send, Eye, EyeOff } from 'lucide-react';
+import { getApiUrl } from '../utils/apiConfig';
 
 const EmailSettings = ({ showToast }) => {
   const [settings, setSettings] = useState({
@@ -27,7 +28,7 @@ const EmailSettings = ({ showToast }) => {
     try {
       const token = localStorage.getItem('adminToken');
       const response = await axios.get(
-        `${import.meta.env.VITE_BASE_URL || 'http://localhost:3000'}/api/admin/settings/email`,
+        `${getApiUrl()}/admin/settings/email`,
         { headers: { 'Authorization': `Bearer ${token}` } }
       );
 
@@ -58,7 +59,7 @@ const EmailSettings = ({ showToast }) => {
     try {
       const token = localStorage.getItem('adminToken');
       const response = await axios.put(
-        `${import.meta.env.VITE_BASE_URL || 'http://localhost:3000'}/api/admin/settings/email`,
+        `${getApiUrl()}/admin/settings/email`,
         settings,
         { headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } }
       );
@@ -85,7 +86,7 @@ const EmailSettings = ({ showToast }) => {
       const token = localStorage.getItem('adminToken');
       // First save, then test by sending a test email via the existing test endpoint
       await axios.put(
-        `${import.meta.env.VITE_BASE_URL || 'http://localhost:3000'}/api/admin/settings/email`,
+        `${getApiUrl()}/admin/settings/email`,
         settings,
         { headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } }
       );

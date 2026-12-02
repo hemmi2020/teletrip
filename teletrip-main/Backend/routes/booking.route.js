@@ -13,11 +13,17 @@ router.post('/create', [
   body('checkIn').isISO8601().withMessage('Valid check-in date is required'),
   body('checkOut').isISO8601().withMessage('Valid check-out date is required'),
   body('guests').isInt({ min: 1 }).withMessage('Guests must be at least 1'),
-  body('totalAmount').isNumeric().withMessage('Total amount must be a number'),
+  body('totalAmount').optional().isNumeric().withMessage('Total amount must be a number'),
 ], authUser, validateRequest, validateBookingDates, bookingController.createBooking);
 
 // Get user bookings
 router.get('/', authUser, bookingController.getUserBookings);
+
+// List bookings with filters (must precede /:bookingId)
+router.get('/list', authUser, bookingController.listBookings);
+
+// Get booking by reference (must precede /:bookingId)
+router.get('/reference/:bookingReference', authUser, bookingController.getBookingByReference);
 
 // Get booking details
 router.get('/:bookingId', authUser, bookingController.getBookingDetails);
@@ -36,14 +42,12 @@ router.put('/:bookingId/cancel', authUser, bookingController.cancelBooking);
 router.post('/activity', [
   body('holder.name').notEmpty().withMessage('Holder name is required'),
   body('holder.email').isEmail().withMessage('Valid email is required'),
+  body('holder.phone').optional().isString().withMessage('Holder phone must be a string'),
   body('activities').isArray({ min: 1 }).withMessage('At least one activity is required'),
+  body('activities.*.code').notEmpty().withMessage('Activity code is required'),
+  body('activities.*.date').isISO8601().withMessage('Valid activity date is required'),
+  body('activities.*.paxes').isArray({ min: 1 }).withMessage('At least one pax is required for each activity'),
 ], authUser, validateRequest, bookingController.createActivityBooking);
-
-// List bookings with filters
-router.get('/list', authUser, bookingController.listBookings);
-
-// Get booking by reference
-router.get('/reference/:bookingReference', authUser, bookingController.getBookingByReference);
 
 // Generate voucher
 router.get('/:bookingId/voucher', authUser, bookingController.generateVoucher);

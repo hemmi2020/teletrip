@@ -5,6 +5,30 @@ const moment = require('moment');
 const userModel = require('../models/user.model');
 const bookingModel = require('../models/booking.model');
 const paymentModel = require('../models/payment.model');
+const hotelModel = require('../models/hotel.model');
+
+function escapeCsvCell(val) {
+    let str = val === null || val === undefined ? '' : String(val);
+    if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+}
+
+function formatDateSafe(val, fmt = 'YYYY-MM-DD') {
+    if (!val) return '';
+    const m = moment(val);
+    return m.isValid() ? m.format(fmt) : '';
+}
+
+function formatGuestsCount(booking) {
+    const tg = booking?.guestInfo?.totalGuests;
+    if (tg && typeof tg === 'object') {
+        const total = (Number(tg.adults) || 0) + (Number(tg.children) || 0) + (Number(tg.infants) || 0);
+        return total > 0 ? String(total) : 'N/A';
+    }
+    return booking?.guests ? String(booking.guests) : 'N/A';
+}
 
 class ExportService {
     
@@ -19,6 +43,8 @@ class ExportService {
                 return await this.exportBookings(format, startDate, endDate);
             case 'payments':
                 return await this.exportPayments(format, startDate, endDate);
+            case 'hotels':
+                return await this.exportHotels(format, startDate, endDate);
             case 'summary':
                 return await this.generateSummaryReport(format, startDate, endDate);
             default:
@@ -28,7 +54,7 @@ class ExportService {
 
     // ========== USER EXPORTS ==========
     async exportUsers(format, startDate, endDate) {
-        const query = {};
+        const query = { isDeleted: { $ne: true } };
         if (startDate || endDate) {
             query.createdAt = {};
             if (startDate) query.createdAt.$gte = new Date(startDate);
@@ -36,16 +62,15 @@ class ExportService {
         }
 
         const users = await userModel.find(query)
-            .select('fullname email phone dateOfBirth gender isActive createdAt')
+            .select('fullname email phone dateOfBirth gender status createdAt')
             .lean();
 
         const filename = `users_export_${moment().format('YYYYMMDD_HHmmss')}`;
 
         switch (format) {
-            case 'csv':
-                return this.generateUsersCSV(users, filename);
             case 'excel':
                 return this.generateUsersExcel(users, filename);
+            case 'csv':
             default:
                 return this.generateUsersCSV(users, filename);
         }
@@ -57,14 +82,15 @@ class ExportService {
         let csv = headers.join(',') + '\n';
         
         users.forEach(user => {
+            const statusLabel = user.status === 'active' ? 'Active' : (user.status || 'Inactive');
             const row = [
-                `"${user.fullname?.firstname || ''} ${user.fullname?.lastname || ''}"`,
-                `"${user.email}"`,
-                `"${user.phone || ''}"`,
-                `"${user.dateOfBirth ? moment(user.dateOfBirth).format('YYYY-MM-DD') : ''}"`,
-                `"${user.gender || ''}"`,
-                `"${user.isActive ? 'Active' : 'Inactive'}"`,
-                `"${moment(user.createdAt).format('YYYY-MM-DD HH:mm:ss')}"`
+                escapeCsvCell(`${user.fullname?.firstname || ''} ${user.fullname?.lastname || ''}`.trim()),
+                escapeCsvCell(user.email || ''),
+                escapeCsvCell(user.phone || ''),
+                escapeCsvCell(formatDateSafe(user.dateOfBirth, 'YYYY-MM-DD')),
+                escapeCsvCell(user.gender || ''),
+                escapeCsvCell(statusLabel),
+                escapeCsvCell(formatDateSafe(user.createdAt, 'YYYY-MM-DD HH:mm:ss'))
             ];
             csv += row.join(',') + '\n';
         });
@@ -98,14 +124,15 @@ class ExportService {
         };
 
         users.forEach(user => {
+            const statusLabel = user.status === 'active' ? 'Active' : (user.status || 'Inactive');
             worksheet.addRow({
-                name: `${user.fullname?.firstname || ''} ${user.fullname?.lastname || ''}`,
+                name: `${user.fullname?.firstname || ''} ${user.fullname?.lastname || ''}`.trim(),
                 email: user.email,
                 phone: user.phone || '',
-                dateOfBirth: user.dateOfBirth ? moment(user.dateOfBirth).format('YYYY-MM-DD') : '',
+                dateOfBirth: formatDateSafe(user.dateOfBirth, 'YYYY-MM-DD'),
                 gender: user.gender || '',
-                status: user.isActive ? 'Active' : 'Inactive',
-                registrationDate: moment(user.createdAt).format('YYYY-MM-DD HH:mm:ss')
+                status: statusLabel,
+                registrationDate: formatDateSafe(user.createdAt, 'YYYY-MM-DD HH:mm:ss')
             });
         });
 
@@ -128,16 +155,15 @@ class ExportService {
         }
 
         const bookings = await bookingModel.find(query)
-            .populate('userId', 'fullname email')
+            .populate('user', 'fullname email')
             .lean();
 
         const filename = `bookings_export_${moment().format('YYYYMMDD_HHmmss')}`;
 
         switch (format) {
-            case 'csv':
-                return this.generateBookingsCSV(bookings, filename);
             case 'excel':
                 return this.generateBookingsExcel(bookings, filename);
+            case 'csv':
             default:
                 return this.generateBookingsCSV(bookings, filename);
         }
@@ -152,22 +178,31 @@ class ExportService {
         let csv = headers.join(',') + '\n';
         
         bookings.forEach(booking => {
-            const guestName = booking.userId?.fullname 
-                ? `${booking.userId.fullname.firstname} ${booking.userId.fullname.lastname}`
-                : 'N/A';
-                
+            const owner = booking.user || booking.userId;
+            const guestName = owner?.fullname
+                ? `${owner.fullname.firstname || ''} ${owner.fullname.lastname || ''}`.trim()
+                : (booking.guestInfo?.primaryGuest
+                    ? `${booking.guestInfo.primaryGuest.firstName || ''} ${booking.guestInfo.primaryGuest.lastName || ''}`.trim()
+                    : 'N/A');
+            const email = owner?.email || booking.guestInfo?.primaryGuest?.email || 'N/A';
+            const hotelName = booking.hotelBooking?.hotelName || booking.hotelName || 'N/A';
+            const location = booking.hotelBooking?.hotelAddress?.city || booking.location || 'N/A';
+            const checkIn = booking.hotelBooking?.checkIn || booking.checkIn;
+            const checkOut = booking.hotelBooking?.checkOut || booking.checkOut;
+            const totalAmount = booking.pricing?.totalAmount ?? booking.totalAmount ?? 0;
+
             const row = [
-                `"${booking.bookingId || booking._id}"`,
-                `"${guestName}"`,
-                `"${booking.userId?.email || 'N/A'}"`,
-                `"${booking.hotelName || 'N/A'}"`,
-                `"${booking.location || 'N/A'}"`,
-                `"${moment(booking.checkIn).format('YYYY-MM-DD')}"`,
-                `"${moment(booking.checkOut).format('YYYY-MM-DD')}"`,
-                `"${booking.guests || 'N/A'}"`,
-                `"${booking.status || 'N/A'}"`,
-                `"PKR ${booking.totalAmount || 0}"`,
-                `"${moment(booking.createdAt).format('YYYY-MM-DD HH:mm:ss')}"`
+                escapeCsvCell(booking.bookingId || booking.bookingReference || booking._id),
+                escapeCsvCell(guestName || 'N/A'),
+                escapeCsvCell(email),
+                escapeCsvCell(hotelName),
+                escapeCsvCell(location),
+                escapeCsvCell(formatDateSafe(checkIn, 'YYYY-MM-DD')),
+                escapeCsvCell(formatDateSafe(checkOut, 'YYYY-MM-DD')),
+                escapeCsvCell(formatGuestsCount(booking)),
+                escapeCsvCell(booking.status || 'N/A'),
+                escapeCsvCell(`PKR ${totalAmount}`),
+                escapeCsvCell(formatDateSafe(booking.createdAt, 'YYYY-MM-DD HH:mm:ss'))
             ];
             csv += row.join(',') + '\n';
         });
@@ -205,22 +240,31 @@ class ExportService {
         };
 
         bookings.forEach(booking => {
-            const guestName = booking.userId?.fullname 
-                ? `${booking.userId.fullname.firstname} ${booking.userId.fullname.lastname}`
-                : 'N/A';
-                
+            const owner = booking.user || booking.userId;
+            const guestName = owner?.fullname
+                ? `${owner.fullname.firstname || ''} ${owner.fullname.lastname || ''}`.trim()
+                : (booking.guestInfo?.primaryGuest
+                    ? `${booking.guestInfo.primaryGuest.firstName || ''} ${booking.guestInfo.primaryGuest.lastName || ''}`.trim()
+                    : 'N/A');
+            const email = owner?.email || booking.guestInfo?.primaryGuest?.email || 'N/A';
+            const hotelName = booking.hotelBooking?.hotelName || booking.hotelName || 'N/A';
+            const location = booking.hotelBooking?.hotelAddress?.city || booking.location || 'N/A';
+            const checkIn = booking.hotelBooking?.checkIn || booking.checkIn;
+            const checkOut = booking.hotelBooking?.checkOut || booking.checkOut;
+            const totalAmount = booking.pricing?.totalAmount ?? booking.totalAmount ?? 0;
+
             worksheet.addRow({
-                bookingId: booking.bookingId || booking._id,
-                guestName: guestName,
-                email: booking.userId?.email || 'N/A',
-                hotel: booking.hotelName || 'N/A',
-                location: booking.location || 'N/A',
-                checkin: moment(booking.checkIn).format('YYYY-MM-DD'),
-                checkout: moment(booking.checkOut).format('YYYY-MM-DD'),
-                guests: booking.guests || 'N/A',
+                bookingId: booking.bookingId || booking.bookingReference || booking._id,
+                guestName: guestName || 'N/A',
+                email,
+                hotel: hotelName,
+                location,
+                checkin: formatDateSafe(checkIn, 'YYYY-MM-DD'),
+                checkout: formatDateSafe(checkOut, 'YYYY-MM-DD'),
+                guests: formatGuestsCount(booking),
                 status: booking.status || 'N/A',
-                amount: `PKR ${booking.totalAmount || 0}`,
-                bookingDate: moment(booking.createdAt).format('YYYY-MM-DD HH:mm:ss')
+                amount: `PKR ${totalAmount}`,
+                bookingDate: formatDateSafe(booking.createdAt, 'YYYY-MM-DD HH:mm:ss')
             });
         });
 
@@ -244,16 +288,14 @@ class ExportService {
 
         const payments = await paymentModel.find(query)
             .populate('userId', 'fullname email')
-            .populate('bookingId', 'bookingId')
             .lean();
 
         const filename = `payments_export_${moment().format('YYYYMMDD_HHmmss')}`;
 
         switch (format) {
-            case 'csv':
-                return this.generatePaymentsCSV(payments, filename);
             case 'excel':
                 return this.generatePaymentsExcel(payments, filename);
+            case 'csv':
             default:
                 return this.generatePaymentsCSV(payments, filename);
         }
@@ -269,18 +311,18 @@ class ExportService {
         
         payments.forEach(payment => {
             const userName = payment.userId?.fullname 
-                ? `${payment.userId.fullname.firstname} ${payment.userId.fullname.lastname}`
+                ? `${payment.userId.fullname.firstname || ''} ${payment.userId.fullname.lastname || ''}`.trim()
                 : 'N/A';
                 
             const row = [
-                `"${payment.transactionId || payment.paymentId || payment._id}"`,
-                `"${userName}"`,
-                `"${payment.userId?.email || 'N/A'}"`,
-                `"${payment.bookingId?.bookingId || payment.bookingId || 'N/A'}"`,
-                `"PKR ${payment.amount || 0}"`,
-                `"${payment.paymentMethod || 'N/A'}"`,
-                `"${payment.status || 'N/A'}"`,
-                `"${moment(payment.createdAt).format('YYYY-MM-DD HH:mm:ss')}"`
+                escapeCsvCell(payment.transactionId || payment.paymentId || payment._id),
+                escapeCsvCell(userName || 'N/A'),
+                escapeCsvCell(payment.userId?.email || 'N/A'),
+                escapeCsvCell(payment.bookingId?.bookingId || payment.bookingId || 'N/A'),
+                escapeCsvCell(`PKR ${payment.amount || 0}`),
+                escapeCsvCell(payment.paymentMethod || 'N/A'),
+                escapeCsvCell(payment.status || 'N/A'),
+                escapeCsvCell(formatDateSafe(payment.createdAt, 'YYYY-MM-DD HH:mm:ss'))
             ];
             csv += row.join(',') + '\n';
         });
@@ -316,18 +358,114 @@ class ExportService {
 
         payments.forEach(payment => {
             const userName = payment.userId?.fullname 
-                ? `${payment.userId.fullname.firstname} ${payment.userId.fullname.lastname}`
+                ? `${payment.userId.fullname.firstname || ''} ${payment.userId.fullname.lastname || ''}`.trim()
                 : 'N/A';
                 
             worksheet.addRow({
                 transactionId: payment.transactionId || payment.paymentId || payment._id,
-                userName: userName,
+                userName: userName || 'N/A',
                 email: payment.userId?.email || 'N/A',
                 bookingId: payment.bookingId?.bookingId || payment.bookingId || 'N/A',
                 amount: `PKR ${payment.amount || 0}`,
                 method: payment.paymentMethod || 'N/A',
                 status: payment.status || 'N/A',
-                paymentDate: moment(payment.createdAt).format('YYYY-MM-DD HH:mm:ss')
+                paymentDate: formatDateSafe(payment.createdAt, 'YYYY-MM-DD HH:mm:ss')
+            });
+        });
+
+        const buffer = await workbook.xlsx.writeBuffer();
+
+        return {
+            data: buffer,
+            filename: `${filename}.xlsx`,
+            contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        };
+    }
+
+    // ========== HOTEL EXPORTS ==========
+    async exportHotels(format, startDate, endDate) {
+        const query = { isDeleted: { $ne: true } };
+        if (startDate || endDate) {
+            query.createdAt = {};
+            if (startDate) query.createdAt.$gte = new Date(startDate);
+            if (endDate) query.createdAt.$lte = new Date(endDate);
+        }
+
+        const hotels = await hotelModel.find(query)
+            .select('name location contactInfo rating isActive isFeatured createdAt')
+            .lean();
+
+        const filename = `hotels_export_${moment().format('YYYYMMDD_HHmmss')}`;
+
+        switch (format) {
+            case 'excel':
+                return this.generateHotelsExcel(hotels, filename);
+            case 'csv':
+            default:
+                return this.generateHotelsCSV(hotels, filename);
+        }
+    }
+
+    generateHotelsCSV(hotels, filename) {
+        const headers = ['Hotel Name', 'City', 'Country', 'Email', 'Phone', 'Rating', 'Status', 'Featured', 'Created Date'];
+        let csv = headers.join(',') + '\n';
+
+        hotels.forEach(hotel => {
+            const row = [
+                escapeCsvCell(hotel.name || ''),
+                escapeCsvCell(hotel.location?.city || ''),
+                escapeCsvCell(hotel.location?.country || ''),
+                escapeCsvCell(hotel.contactInfo?.email || ''),
+                escapeCsvCell(hotel.contactInfo?.phone || ''),
+                escapeCsvCell(hotel.rating ?? 0),
+                escapeCsvCell(hotel.isActive ? 'Active' : 'Inactive'),
+                escapeCsvCell(hotel.isFeatured ? 'Yes' : 'No'),
+                escapeCsvCell(formatDateSafe(hotel.createdAt, 'YYYY-MM-DD HH:mm:ss'))
+            ];
+            csv += row.join(',') + '\n';
+        });
+
+        return {
+            data: csv,
+            filename: `${filename}.csv`,
+            contentType: 'text/csv'
+        };
+    }
+
+    async generateHotelsExcel(hotels, filename) {
+        const workbook = new ExcelJS.Workbook();
+        const worksheet = workbook.addWorksheet('Hotels');
+
+        worksheet.columns = [
+            { header: 'Hotel Name', key: 'name', width: 30 },
+            { header: 'City', key: 'city', width: 20 },
+            { header: 'Country', key: 'country', width: 20 },
+            { header: 'Email', key: 'email', width: 30 },
+            { header: 'Phone', key: 'phone', width: 20 },
+            { header: 'Rating', key: 'rating', width: 10 },
+            { header: 'Status', key: 'status', width: 15 },
+            { header: 'Featured', key: 'featured', width: 12 },
+            { header: 'Created Date', key: 'createdDate', width: 20 }
+        ];
+
+        worksheet.getRow(1).font = { bold: true };
+        worksheet.getRow(1).fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFE0E0E0' }
+        };
+
+        hotels.forEach(hotel => {
+            worksheet.addRow({
+                name: hotel.name || '',
+                city: hotel.location?.city || '',
+                country: hotel.location?.country || '',
+                email: hotel.contactInfo?.email || '',
+                phone: hotel.contactInfo?.phone || '',
+                rating: hotel.rating ?? 0,
+                status: hotel.isActive ? 'Active' : 'Inactive',
+                featured: hotel.isFeatured ? 'Yes' : 'No',
+                createdDate: formatDateSafe(hotel.createdAt, 'YYYY-MM-DD HH:mm:ss')
             });
         });
 
@@ -356,7 +494,7 @@ class ExportService {
                     $group: {
                         _id: null,
                         totalUsers: { $sum: 1 },
-                        activeUsers: { $sum: { $cond: ['$isActive', 1, 0] } }
+                        activeUsers: { $sum: { $cond: [{ $eq: ['$status', 'active'] }, 1, 0] } }
                     }
                 }
             ]),
@@ -366,7 +504,14 @@ class ExportService {
                     $group: {
                         _id: null,
                         totalBookings: { $sum: 1 },
-                        totalRevenue: { $sum: '$totalAmount' }
+                        totalRevenue: {
+                            $sum: {
+                                $ifNull: [
+                                    '$pricing.totalAmount',
+                                    { $ifNull: ['$totalAmount', 0] }
+                                ]
+                            }
+                        }
                     }
                 }
             ]),
@@ -427,12 +572,12 @@ class ExportService {
             // CSV
             const headers = ['Metric', 'Value'];
             let csv = headers.join(',') + '\n';
-            csv += `Total Users,${summary.totalUsers}\n`;
-            csv += `Active Users,${summary.activeUsers}\n`;
-            csv += `Total Bookings,${summary.totalBookings}\n`;
-            csv += `Total Revenue,PKR ${summary.totalRevenue}\n`;
-            csv += `Total Payments,${summary.totalPayments}\n`;
-            csv += `Total Paid,PKR ${summary.totalPaid}\n`;
+            csv += `${escapeCsvCell('Total Users')},${escapeCsvCell(summary.totalUsers)}\n`;
+            csv += `${escapeCsvCell('Active Users')},${escapeCsvCell(summary.activeUsers)}\n`;
+            csv += `${escapeCsvCell('Total Bookings')},${escapeCsvCell(summary.totalBookings)}\n`;
+            csv += `${escapeCsvCell('Total Revenue')},${escapeCsvCell(`PKR ${summary.totalRevenue}`)}\n`;
+            csv += `${escapeCsvCell('Total Payments')},${escapeCsvCell(summary.totalPayments)}\n`;
+            csv += `${escapeCsvCell('Total Paid')},${escapeCsvCell(`PKR ${summary.totalPaid}`)}\n`;
 
             return {
                 data: csv,
@@ -444,3 +589,4 @@ class ExportService {
 }
 
 module.exports = new ExportService();
+module.exports.escapeCsvCell = escapeCsvCell;

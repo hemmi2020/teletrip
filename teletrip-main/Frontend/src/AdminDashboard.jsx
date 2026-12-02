@@ -48,6 +48,7 @@ import CommissionTracker from './components/CommissionTracker';
 import PaymentReconciliation from './components/PaymentReconciliation';
 import FinancialForecasting from './components/FinancialForecasting';
 import CurrencySettings from './components/CurrencySettings';
+import WhatsAppSettings from './components/WhatsAppSettings';
 import EmailSettings from './components/EmailSettings';
 import HotelApprovalWorkflow from './components/HotelApprovalWorkflow';
 import RoomInventoryManager from './components/RoomInventoryManager';
@@ -154,7 +155,6 @@ const AdminDashboard = () => {
     }, { replace: true });
   }, [setSearchParams]);
   const [inspectBooking, setInspectBooking] = useState(null);
-  const [inspectSheetOpen, setInspectSheetOpen] = useState(false);
   const [subFilter, setSubFilter] = useState('all');
   const [loading, setLoading] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1170,6 +1170,7 @@ const AdminDashboard = () => {
         <div className="space-y-6">
           <EmailSettings showToast={showToast} />
           <CurrencySettings showToast={showToast} />
+          <WhatsAppSettings showToast={showToast} />
         </div>
       );
     }
@@ -1294,9 +1295,10 @@ const AdminDashboard = () => {
         <FullWidthBookingsTable
           bookings={data.docs || []}
           loading={loading}
-          onSelectBooking={(b) => setInspectBooking(b)}
-          onViewVoucher={(b) => setVoucherBooking(b)}
-          onTransitionStatus={handleBookingTransition}
+          onViewBooking={(b) => setInspectBooking(b)}
+          onOpenVoucher={(b) => setVoucherBooking(b)}
+          activeSubFilter={subFilter}
+          onSubFilterChange={setSubFilter}
           onRefresh={() => loadData()}
         />
       );
@@ -1321,7 +1323,7 @@ const AdminDashboard = () => {
           loading={loading}
           onRefresh={() => loadData()}
           onToggleStatus={handleHotelToggleStatus}
-          onSelectHotel={(h) => handleViewDetails(h)}
+          onSelectHotel={(h) => handleViewDetails(h, 'hotels')}
         />
       );
     }
@@ -1332,7 +1334,7 @@ const AdminDashboard = () => {
           payments={data.docs || []}
           loading={loading}
           onRefresh={() => loadData()}
-          onSelectPayment={(p) => handleViewDetails(p)}
+          onSelectPayment={(p) => handleViewDetails(p, 'payments')}
           onProcessRefund={(p) => handlePaymentAction(p._id, 'refund')}
         />
       );
@@ -1344,7 +1346,7 @@ const AdminDashboard = () => {
           tickets={data.docs || []}
           loading={loading}
           onRefresh={() => loadData()}
-          onSelectTicket={(t) => handleViewDetails(t)}
+          onSelectTicket={(t) => handleViewDetails(t, 'support')}
         />
       );
     }
@@ -1437,10 +1439,13 @@ const AdminDashboard = () => {
       {/* Booking Detail Slide-over Sheet (State Machine Powered) */}
       <BookingDetailSheet
         booking={inspectBooking}
-        isOpen={Boolean(inspectBooking)}
-        onClose={() => setInspectBooking(null)}
-        onTransition={handleBookingTransition}
-        onViewVoucher={(b) => setVoucherBooking(b)}
+        open={Boolean(inspectBooking)}
+        onOpenChange={(open) => {
+          if (!open) setInspectBooking(null);
+        }}
+        onStatusTransition={handleBookingTransition}
+        onOpenVoucher={(b) => setVoucherBooking(b)}
+        showToast={showToast}
       />
 
       {/* Header */}

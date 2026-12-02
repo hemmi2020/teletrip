@@ -2,15 +2,16 @@
 // FIXED: Updated to use /api/admin instead of /api/v1/admin
 
 import axios from 'axios';
+import { getApiBaseUrl, attachSiteAccessInterceptor } from '../utils/apiConfig';
 
-const API_BASE_URL = import.meta.env.VITE_BASE_URL || 'http://localhost:3000';
+const API_BASE_URL = getApiBaseUrl();
 
 // Create axios instance
-const adminApi = axios.create({
+const adminApi = attachSiteAccessInterceptor(axios.create({
   baseURL: API_BASE_URL,
   timeout: 30000,
   withCredentials: true,
-});
+}));
 
 // Request interceptor
 adminApi.interceptors.request.use(
@@ -19,7 +20,7 @@ adminApi.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-    console.log('📤 Admin API Request:', config.method.toUpperCase(), config.url);
+    console.log('📤 Admin API Request:', (config.method || 'GET').toUpperCase(), config.url);
     return config;
   },
   (error) => {
@@ -313,9 +314,10 @@ export const AdminDashboardAPI = {
 
   getPayOnSiteBookings: async (filters = {}) => {
     try {
-      const { status, ...cleanFilters } = filters;
+      const cleanFilters = { ...filters };
+      delete cleanFilters.status;
       const filteredParams = Object.fromEntries(
-        Object.entries(cleanFilters).filter(([_, v]) => v !== '' && v != null)
+        Object.entries(cleanFilters).filter(([, v]) => v !== '' && v != null)
       );
       const params = new URLSearchParams(filteredParams).toString();
       const response = await adminApi.get(`/api/admin/payments/pay-on-site${params ? `?${params}` : ''}`);

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useCart } from './components/CartSystem';
+import { useCurrency } from './context/CurrencyContext';
+import { getApiUrl } from './utils/apiConfig';
 import Header from "./components/Header";
 import Footer from "./components/Footer";
 import HotelImageGallery from "./components/HotelImageGallery";
@@ -62,7 +64,7 @@ const CartNotification = ({ message, type, isVisible, onClose }) => {
 };
 
 // Helper function for cancellation policy
-const formatCancellationPolicy = (policies) => {
+const formatCancellationPolicy = (policies, convertFn = null, fallbackCurrency = 'EUR') => {
   if (!policies || policies.length === 0) return "No cancellation policy";
   const sorted = [...policies].sort((a, b) => new Date(a.from) - new Date(b.from));
   const policy = sorted[0];
@@ -73,15 +75,20 @@ const formatCancellationPolicy = (policies) => {
     month: 'short',
     day: 'numeric'
   });
+  const isPkrPolicy = policy.amountPkr !== undefined || policy.currency === 'PKR' || fallbackCurrency === 'PKR';
+  const rawAmt = parseFloat(policy.amountPkr ?? policy.amount ?? 0);
+  const pkrAmt = isPkrPolicy ? rawAmt : (convertFn ? convertFn(rawAmt, policy.currency || fallbackCurrency) : null);
+  const feeLabel = pkrAmt ? `PKR ${Math.round(pkrAmt).toLocaleString()}` : `${policy.currency || fallbackCurrency} ${rawAmt.toFixed(2)}`;
   if (isFuture) {
-    return `Free cancellation until ${dateStr}. Fee of €${policy.amount} applies thereafter.`;
+    return `Free cancellation until ${dateStr}. Fee of ${feeLabel} applies thereafter.`;
   }
-  return `Non-refundable. Cancellation fee: €${policy.amount}`;
+  return `Non-refundable. Cancellation fee: ${feeLabel}`;
 };
 
 // Custom hook for hotel cart integration
 const useHotelCartIntegration = () => {
   const { addToCart } = useCart();
+  const { convert } = useCurrency();
 
   const handleAddToCart = (hotel, room, rate, searchParams) => {
     const checkIn = searchParams.get("checkIn");
@@ -95,12 +102,16 @@ const useHotelCartIntegration = () => {
     const checkOutDate = new Date(checkOut);
     const nights = Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24));
 
-    // Calculate price per night and total price
-    const totalFromAPI = parseFloat(rate.pricePkr || rate.price || rate.totalAmountPkr || rate.sellingRate || rate.net || 0);
+    // Calculate price per night and total price in PKR
+    const rawRate = parseFloat(rate.pricePkr || rate.totalAmountPkr || rate.price || rate.sellingRate || rate.net || 0);
+    const isPkr = Boolean(rate.pricePkr || rate.totalAmountPkr || rate.displayCurrency === 'PKR' || hotel.displayCurrency === 'PKR' || hotel.currency === 'PKR');
+    const totalFromAPI = isPkr ? rawRate : (convert ? (convert(rawRate, rate.currency || hotel.currency || 'EUR') || rawRate) : rawRate);
     const pricePerNight = nights > 0 ? (totalFromAPI / nights) : totalFromAPI;
-    const totalPrice = totalFromAPI;
+    const baseFarePkr = rate.baseFarePkr ?? Math.round(totalFromAPI * 0.78);
+    const taxesAndFeesPkr = rate.taxesAndFeesPkr ?? Math.max(0, Math.round(totalFromAPI) - baseFarePkr);
 
     const cartItem = {
+      type: 'hotel',
       id: `${hotel.id}-${room.code}-${rate.rateKey || rate.net}`,
       hotelId: hotel.id,
       hotelName: hotel.name,
@@ -110,9 +121,11 @@ const useHotelCartIntegration = () => {
       rateKey: rate.rateKey,
       price: pricePerNight,
       pricePerNight: pricePerNight,
-      currency: rate.displayCurrency || hotel.displayCurrency || 'PKR',
+      currency: 'PKR',
       pricePkr: totalFromAPI,
       totalPrice: totalFromAPI,
+      baseFarePkr,
+      taxesAndFeesPkr,
       net: totalFromAPI,
       checkIn: checkIn,
       checkOut: checkOut,
@@ -127,7 +140,7 @@ const useHotelCartIntegration = () => {
       paymentType: rate.paymentType,
       cancellationPolicies: rate.cancellationPolicies || [],
       cancellationPolicy: rate.cancellationPolicies
-        ? formatCancellationPolicy(rate.cancellationPolicies)
+        ? formatCancellationPolicy(rate.cancellationPolicies, convert, hotel.currency)
         : "No cancellation policy",
         promotions: rate.promotions || [],
       offers: rate.offers || [],
@@ -173,6 +186,7 @@ const HotelDetails = () => {
   const [notification, setNotification] = useState({ show: false, message: '', type: 'success' });
   const ROOMS_PER_PAGE = 3;
   const { handleAddToCart } = useHotelCartIntegration();
+  const { convert } = useCurrency();
   
   const showNotification = (message, type = 'success') => {
     setNotification({ show: true, message, type });
@@ -194,7 +208,7 @@ const HotelDetails = () => {
     }
   };
 
-  const API_BASE_URL = (import.meta.env.VITE_BASE_URL || "http://localhost:3000") + "/api";
+  const API_BASE_URL = getApiUrl();
 
   // Auth helpers
   const getAuthToken = () => {
@@ -419,9 +433,11 @@ const HotelDetails = () => {
           destinationName: foundHotel.destinationName,
           zoneName: foundHotel.zoneName,
           thumbnail: foundHotel.thumbnail,
-          minRate: foundHotel.minRate,
-          maxRate: foundHotel.maxRate,
-          currency: foundHotel.currency || "AED",
+          minRate: foundHotel.minRatePkr || foundHotel.minRate,
+          minRatePkr: foundHotel.minRatePkr || foundHotel.minRate,
+          maxRate: foundHotel.maxRatePkr || foundHotel.maxRate,
+          currency: foundHotel.displayCurrency || foundHotel.currency || "PKR",
+          displayCurrency: foundHotel.displayCurrency || (foundHotel.minRatePkr ? "PKR" : foundHotel.currency || "PKR"),
           coordinates: {
             lat: parseFloat(foundHotel.latitude),
             lng: parseFloat(foundHotel.longitude),
@@ -608,7 +624,13 @@ const HotelDetails = () => {
         <div className="text-right">
           <div className="text-sm text-gray-600">From</div>
           <div className="text-3xl font-bold text-blue-600">
-            €{hotel.minRate}
+            {(() => {
+              const rawMin = parseFloat(hotel.minRatePkr || hotel.minRate || 0);
+              const pkrMin = hotel.minRatePkr || hotel.displayCurrency === 'PKR' || hotel.currency === 'PKR'
+                ? rawMin
+                : (convert ? (convert(rawMin, hotel.currency) || rawMin) : rawMin);
+              return `PKR ${Math.round(pkrMin).toLocaleString()}`;
+            })()}
           </div>
           <div className="text-sm text-gray-600">/night</div>
         </div>
@@ -815,69 +837,72 @@ const HotelDetails = () => {
                           {rate.cancellationPolicies && (
                             <div className="text-sm text-gray-600 mb-2">
                               <strong>Cancellation:</strong>{" "}
-                              {formatCancellationPolicy(rate.cancellationPolicies)}
+                              {formatCancellationPolicy(rate.cancellationPolicies, convert, hotel.currency)}
                             </div>
                           )}
                           {rate.offers && rate.offers.length > 0 && (
                             <div className="mt-2">
-                              {rate.offers.map((offer, offerIndex) => (
-                                <div
-                                  key={offerIndex}
-                                  className="inline-flex items-center px-2 py-1 bg-green-100 text-green-800 rounded text-xs mr-2"
-                                >
-                                  <Tag className="w-3 h-3 mr-1" />
-                                  {offer.name}: €{Math.abs(parseFloat(offer.amount))} OFF
-                                </div>
-                              ))}
+                              {rate.offers.map((offer, offerIndex) => {
+                                const rawOffer = Math.abs(parseFloat(offer.amount || 0));
+                                const offerPkr = rate.displayCurrency === 'PKR' || hotel.displayCurrency === 'PKR'
+                                  ? rawOffer
+                                  : (convert ? (convert(rawOffer, rate.currency || hotel.currency) || rawOffer) : rawOffer);
+                                return (
+                                  <div
+                                    key={offerIndex}
+                                    className="inline-flex items-center px-2 py-1 bg-green-100 text-green-800 rounded text-xs mr-2"
+                                  >
+                                    <Tag className="w-3 h-3 mr-1" />
+                                    {offer.name}: PKR {Math.round(offerPkr).toLocaleString()} OFF
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
-                          {rate.taxes && !rate.taxes.allIncluded && (
-                            <div className="text-xs text-orange-600 mt-2">
-                              <Info className="w-3 h-3 inline mr-1" />
-                              + €{rate.taxes.taxes[0]?.amount} taxes per night
-                            </div>
-                          )}
+                          {(() => {
+                            const excluded = (rate.taxes?.taxes || []).filter(t => t.included === false);
+                            if (!rate.taxes || rate.taxes.allIncluded || excluded.length === 0) return null;
+                            return (
+                              <div className="text-xs text-orange-600 mt-2">
+                                <Info className="w-3 h-3 inline mr-1" />
+                                + {excluded[0]?.currency || hotel.currency || 'EUR'} {excluded[0]?.amount} taxes payable at property
+                              </div>
+                            );
+                          })()}
                         </div>
                         <div className="md:text-right md:ml-4 flex-shrink-0">
     {(() => {
-      // ✅ Calculate nights and prices HERE, inside the rate map
       const checkIn = searchParams.get("checkIn");
       const checkOut = searchParams.get("checkOut");
       const checkInDate = new Date(checkIn);
       const checkOutDate = new Date(checkOut);
-      const nights = Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24));
-      
-      // ✅ rate.net is available here because we're inside the rate.map loop
-      const totalPrice = parseFloat(rate.net);
+      const nights = Math.max(1, Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24)) || 1);
+
+      const rawPrice = parseFloat(rate.pricePkr || rate.totalAmountPkr || rate.price || rate.net || 0);
+      const isPkrRate = Boolean(rate.pricePkr || rate.totalAmountPkr || rate.displayCurrency === 'PKR' || hotel.displayCurrency === 'PKR' || hotel.currency === 'PKR');
+      const totalPrice = isPkrRate ? rawPrice : (convert ? (convert(rawPrice, rate.currency || hotel.currency || 'EUR') || rawPrice) : rawPrice);
       const pricePerNight = nights > 0 ? (totalPrice / nights) : totalPrice;
-      
-      // ✅ Validation check
-      if (isNaN(totalPrice) || isNaN(pricePerNight)) {
-        console.error('Price calculation error:', { 
-          rateNet: rate.net, 
-          totalPrice, 
-          pricePerNight, 
-          nights 
-        });
+
+      if (isNaN(totalPrice) || totalPrice <= 0 || isNaN(pricePerNight)) {
         return (
           <div className="text-sm text-red-600">
             Price unavailable
           </div>
         );
       }
-      
+
       return (
         <>
           {/* Per night price */}
           <div className="text-xs md:text-sm text-gray-600 mb-1">
-            {hotel.currency || 'AED'} {pricePerNight.toFixed(2)} per night
+            PKR {Math.round(pricePerNight).toLocaleString()} per night
           </div>
-          
+
           {/* Total price - LARGE */}
           <div className="text-xl md:text-2xl font-bold text-blue-600">
-            {hotel.currency || 'AED'} {totalPrice.toFixed(2)}
+            PKR {Math.round(totalPrice).toLocaleString()}
           </div>
-          
+
           {/* Clear label */}
           <div className="text-xs md:text-sm font-semibold text-gray-700">
             Total for {nights} {nights === 1 ? 'night' : 'nights'}

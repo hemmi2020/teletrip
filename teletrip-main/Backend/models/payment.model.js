@@ -56,16 +56,62 @@ const paymentSchema = new mongoose.Schema({
   paymentMethod: {
     type: String,
     required: true,
-    enum: ['credit_card', 'debit_card', 'hbl_account', 'HBLPay', 'union_pay', 'bank_transfer', 'pay_on_site'],
+    enum: ['credit_card', 'debit_card', 'hbl_account', 'HBLPay', 'HBLPay_Manual', 'HBLPay_QR', 'Bank_Transfer', 'union_pay', 'bank_transfer', 'pay_on_site'],
     default: 'credit_card'
   },
   
   status: {
     type: String,
     required: true,
-    enum: ['pending', 'processing', 'completed', 'failed', 'cancelled', 'refunded', 'expired'],
+    enum: [
+      'pending',
+      'initiated',
+      'processing',
+      'completed',
+      'failed',
+      'cancelled',
+      'refund_pending',
+      'refunded',
+      'partially_refunded',
+      'disputed',
+      'expired',
+      'manual_redirect',
+      'qr_generated',
+      'bank_transfer_pending'
+    ],
     default: 'pending',
     index: true
+  },
+
+  sessionId: {
+    type: String,
+    sparse: true,
+    index: true
+  },
+
+  orderId: {
+    type: String,
+    sparse: true,
+    index: true
+  },
+
+  bookingDetails: {
+    type: mongoose.Schema.Types.Mixed
+  },
+
+  userDetails: {
+    type: mongoose.Schema.Types.Mixed
+  },
+
+  gatewayResponse: {
+    type: mongoose.Schema.Types.Mixed
+  },
+
+  paidAt: Date,
+  expiresAt: Date,
+  failureReason: String,
+  errorDetails: {
+    type: mongoose.Schema.Types.Mixed
   },
   
   // Gateway integration (HBLPay)
@@ -84,6 +130,10 @@ const paymentSchema = new mongoose.Schema({
       sparse: true,
       index: true
     },
+    transactionId: String,
+    paymentType: String,
+    cardMasked: String,
+    paymentMethod: String,
     responseCode: String,
     responseMessage: String,
     authCode: String,
@@ -209,6 +259,8 @@ const paymentSchema = new mongoose.Schema({
     originalAmount: Number,
     originalCurrency: String,
     exchangeRate: Number,
+    commissionPercentage: Number,
+    serviceChargePercentage: Number,
     markupPerEuro: Number,
     transactionFeePercentage: Number,
     basePKR: Number,
@@ -234,6 +286,18 @@ const paymentSchema = new mongoose.Schema({
       type: String,
       enum: ['web', 'mobile', 'api'],
       default: 'web'
+    },
+    paymentType: String,
+    hotelbedsReference: String,
+    hotelbedsBookingData: mongoose.Schema.Types.Mixed,
+    pendingHotelbedsConfirmation: {
+      type: Boolean,
+      default: false
+    },
+    hotelbedsBookingRequest: mongoose.Schema.Types.Mixed,
+    requiresManualConfirmation: {
+      type: Boolean,
+      default: false
     }
   },
   
@@ -379,7 +443,10 @@ paymentSchema.statics.findByTransactionId = function(transactionId) {
 };
 
 paymentSchema.statics.findBySessionId = function(sessionId) {
-  return this.findOne({ 'gateway.sessionId': sessionId, isDeleted: false });
+  return this.findOne({
+    $or: [{ sessionId }, { 'gateway.sessionId': sessionId }],
+    isDeleted: false
+  });
 };
 
 paymentSchema.statics.findByOrderRef = function(orderRefNumber) {

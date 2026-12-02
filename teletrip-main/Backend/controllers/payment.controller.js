@@ -4,45 +4,45 @@
 
 const crypto = require('crypto');
 const fetch = require('node-fetch');
+const mongoose = require('mongoose');
 const paymentModel = require('../models/payment.model');
 const bookingModel = require('../models/booking.model');
 const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const notificationService = require('../services/notification.service');
 const logger = require('../utils/logger.util'); // Enhanced logging utility
-const querystring = require('querystring');
 const forge = require('node-forge');
 const { confirmBookingWithHotelbeds } = require('../services/hotelbeds.booking.service');
+const hotelbedsTransfersService = require('../services/hotelbedsTransfersService');
+const activitiesService = require('../services/activities.service');
 const PricingEngine = require('../services/pricingEngine.service');
+const currencyService = require('../services/currency.service');
 
-
-// HBLPay Configuration
-const HBLPAY_USER_ID = process.env.HBLPAY_USER_ID || 'teliadmin';
-const HBLPAY_PASSWORD = process.env.HBLPAY_PASSWORD || '9S2n37TVT!';
-const HBL_PUBLIC_KEY = process.env.HBL_PUBLIC_KEY_PEM;
-const HBL_SANDBOX_URL = process.env.HBL_SANDBOX_API_URL || 'https://testpaymentapi.hbl.com/hblpay/api/checkout';
-const HBL_PRODUCTION_URL = process.env.HBL_PRODUCTION_API_URL;
-const HBL_SANDBOX_REDIRECT = process.env.HBL_SANDBOX_REDIRECT_URL || 'https://testpaymentapi.hbl.com/hblpay/site/index.html#/checkout?data=';
-const HBL_PRODUCTION_REDIRECT = process.env.HBL_PRODUCTION_REDIRECT_URL;
-const HBL_CHANNEL = 'HBLPay_Teli_Website';
+// HBLPay Configuration - Strictly read from environment (no hardcoded credentials)
+const HBL_CHANNEL = process.env.HBL_CHANNEL || 'HBLPay_Teli_Website';
 const HBL_TYPE_ID = '0';
-const HBL_TIMEOUT = parseInt(process.env.HBL_TIMEOUT) || 30000; // 30 seconds
-const HBL_RETRY_ATTEMPTS = parseInt(process.env.HBL_RETRY_ATTEMPTS) || 3;
-const privateKeyPem = process.env.MERCHANT_PRIVATE_KEY_PEM;
+const HBL_TIMEOUT = parseInt(process.env.HBL_TIMEOUT, 10) || 30000;
+const HBL_RETRY_ATTEMPTS = parseInt(process.env.HBL_RETRY_ATTEMPTS, 10) || 3;
 
-const isProduction = process.env.NODE_ENV === 'production';
- 
-// CRITICAL: Production credentials need PRODUCTION public key from HBL
-// Your current HBL_PUBLIC_KEY_PEM is for SANDBOX only
-// Contact HBL to get the PRODUCTION public key
- 
-
+function getHblConfig() {
+  const isProd = process.env.NODE_ENV === 'production';
+  return {
+    isProduction: isProd,
+    userId: process.env.HBLPAY_USER_ID || '',
+    password: process.env.HBLPAY_PASSWORD || '',
+    publicKey: process.env.HBL_PUBLIC_KEY_PEM || '',
+    privateKey: process.env.MERCHANT_PRIVATE_KEY_PEM || '',
+    apiUrl: isProd ? process.env.HBL_PRODUCTION_API_URL : process.env.HBL_SANDBOX_API_URL,
+    redirectUrl: isProd ? process.env.HBL_PRODUCTION_REDIRECT_URL : process.env.HBL_SANDBOX_REDIRECT_URL,
+    channel: process.env.HBL_CHANNEL || HBL_CHANNEL
+  };
+}
 
 const https = require('https');
 
-// Enhanced HTTPS agent with timeout and retry configuration
+// Secure HTTPS agent with strict TLS certificate verification
 const httpsAgent = new https.Agent({
-  rejectUnauthorized: !isProduction, // Only bypass SSL in sandbox
+  rejectUnauthorized: true,
   timeout: HBL_TIMEOUT,
   keepAlive: true,
   maxSockets: 50
@@ -507,212 +507,559 @@ function parseDecryptedParams(decryptedString) {
 
 
 
+// ==================== SHARED PAYMENT VERIFICATION & FINALIZATION HELPERS ====================
+async function resolveVerifiedPaymentAmount({ quoteId, rateKey, items, bookingRecord, bookingData }) {
+  const itemList = Array.isArray(items) ? items : [];
+  const itemRateKeys = itemList.map(i => i?.rateKey).filter(Boolean);
+  const itemQuoteIds = itemList.map(i => i?.quoteId).filter(Boolean);
+  const hbRooms = Array.isArray(bookingData?.hotelbedsBookingRequest?.rooms)
+    ? bookingData.hotelbedsBookingRequest.rooms
+    : [];
+  const hasExplicitQuoteOrRate = Boolean(quoteId || rateKey || itemRateKeys.length > 0 || itemQuoteIds.length > 0);
+
+  if (hasExplicitQuoteOrRate) {
+    // 1. Check if top-level quoteId resolves to a single combined multi-room Quote covering all items
+    if (quoteId) {
+      const topVerified = await PricingEngine.getVerifiedAmount(quoteId, null);
+      if (topVerified.valid && topVerified.amountPkr > 0) {
+        if (topVerified.quote?.expiresAt && new Date(topVerified.quote.expiresAt) <= new Date()) {
+          return { valid: false, statusCode: 400, error: 'Quote has expired. Please refresh prices.' };
+        }
+        const qRateKeys = String(topVerified.quote?.rateKey || '').split(',').filter(Boolean);
+        let coversAllItems = false;
+
+        if (itemList.length <= 1) {
+          if (itemRateKeys.length === 1) {
+            coversAllItems = qRateKeys.length === 0 || qRateKeys.includes(itemRateKeys[0]);
+          } else if (rateKey) {
+            coversAllItems = qRateKeys.length === 0 || qRateKeys.includes(rateKey);
+          } else {
+            coversAllItems = true;
+          }
+        } else {
+          // Multi-item cart: NEVER treat itemRateKeys.length <= 1 as covering itemList.length > 1
+          if (itemRateKeys.length === 0 && itemQuoteIds.length === 0) {
+            coversAllItems = qRateKeys.length >= itemList.length;
+          } else if (itemRateKeys.length === itemList.length) {
+            coversAllItems = itemRateKeys.every(rk => qRateKeys.includes(rk));
+          } else {
+            coversAllItems = false;
+          }
+        }
+
+        if (coversAllItems) {
+          return {
+            valid: true,
+            amountPkr: Math.ceil(Number(topVerified.amountPkr)),
+            currency: (topVerified.quote?.displayCurrency || 'PKR').toUpperCase(),
+            quote: topVerified.quote
+          };
+        }
+      } else if (itemRateKeys.length === 0 && itemQuoteIds.length === 0) {
+        return { valid: false, statusCode: 400, error: 'Invalid or expired pricing quote' };
+      }
+    }
+
+    // 2. Multi-room or per-item quote lookup (deduplicated by quoteId or rateKey)
+    const pairs = [];
+    if (itemList.length > 0 && (itemRateKeys.length > 0 || itemQuoteIds.length > 0)) {
+      for (let idx = 0; idx < itemList.length; idx++) {
+        const item = itemList[idx];
+        const qId = item?.quoteId || (itemList.length === 1 ? quoteId : null) || null;
+        const rKey = item?.rateKey || (idx === 0 && itemList.length === 1 ? rateKey : null) || null;
+        if (!qId && !rKey) {
+          return { valid: false, statusCode: 400, error: 'Each item requires a valid server pricing quote or rateKey' };
+        }
+        pairs.push({ qId, rKey });
+      }
+    } else if (itemList.length > 1 && quoteId) {
+      return { valid: false, statusCode: 400, error: 'Pricing quote does not cover all booking items' };
+    } else {
+      pairs.push({ qId: quoteId || null, rKey: rateKey || null });
+    }
+
+    const seenQuoteKeys = new Set();
+    let totalPkr = 0;
+    let lastQuote = null;
+
+    for (const pair of pairs) {
+      const verified = await PricingEngine.getVerifiedAmount(pair.qId, pair.rKey);
+      if (!verified.valid || !verified.amountPkr || verified.amountPkr <= 0) {
+        return { valid: false, statusCode: 400, error: 'Invalid or expired pricing quote' };
+      }
+      if (verified.quote?.expiresAt && new Date(verified.quote.expiresAt) <= new Date()) {
+        return { valid: false, statusCode: 400, error: 'Quote has expired. Please refresh prices.' };
+      }
+      const dedupeKey = verified.quote?.quoteId || pair.qId || pair.rKey;
+      if (!seenQuoteKeys.has(dedupeKey)) {
+        seenQuoteKeys.add(dedupeKey);
+        totalPkr += Number(verified.amountPkr);
+        lastQuote = verified.quote;
+      }
+    }
+
+    if (totalPkr <= 0 || !Number.isFinite(totalPkr)) {
+      return { valid: false, statusCode: 400, error: 'Invalid or expired pricing quote' };
+    }
+
+    return {
+      valid: true,
+      amountPkr: Math.ceil(totalPkr),
+      currency: (lastQuote?.displayCurrency || 'PKR').toUpperCase(),
+      quote: lastQuote
+    };
+  }
+
+  // Enforce Quote verification in production when hotelbedsBookingRequest has multiple rooms
+  if (process.env.NODE_ENV === 'production' && hbRooms.length > 1) {
+    const hbRateKeys = hbRooms.map(r => r?.rateKey).filter(Boolean);
+    if (hbRateKeys.length !== hbRooms.length) {
+      return { valid: false, statusCode: 400, error: 'Multi-room hotel booking requires verified pricing quotes' };
+    }
+    const seen = new Set();
+    let multiTotal = 0;
+    for (const rk of hbRateKeys) {
+      const v = await PricingEngine.getVerifiedAmount(null, rk);
+      if (!v.valid || !v.amountPkr || v.amountPkr <= 0) {
+        return { valid: false, statusCode: 400, error: 'Multi-room hotel booking requires valid server pricing quotes' };
+      }
+      const key = v.quote?.quoteId || rk;
+      if (!seen.has(key)) {
+        seen.add(key);
+        multiTotal += Number(v.amountPkr);
+      }
+    }
+    return {
+      valid: true,
+      amountPkr: Math.ceil(multiTotal),
+      currency: 'PKR'
+    };
+  }
+
+  // 3. Fallback ONLY to server-persisted Booking record (never req.body.amount)
+  if (!bookingRecord) {
+    return { valid: false, statusCode: 400, error: 'Server pricing quote or valid booking is required' };
+  }
+
+  const rawServerAmount = bookingRecord.currencyConversion?.totalPKR || bookingRecord.pricing?.totalAmount;
+  const numericAmount = Number(rawServerAmount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+    return { valid: false, statusCode: 400, error: 'Unable to verify server booking amount' };
+  }
+
+  const bookingCurrency = (bookingRecord.pricing?.currency || 'PKR').toUpperCase();
+  if (bookingCurrency !== 'PKR' && !bookingRecord.currencyConversion?.totalPKR) {
+    const converted = await currencyService.convertCurrency(numericAmount, bookingCurrency);
+    if (!converted || !Number.isFinite(converted.totalPKR) || converted.totalPKR <= 0) {
+      return { valid: false, statusCode: 400, error: 'Unable to convert booking amount to PKR' };
+    }
+    return {
+      valid: true,
+      amountPkr: Math.ceil(converted.totalPKR),
+      currency: 'PKR'
+    };
+  }
+
+  return {
+    valid: true,
+    amountPkr: Math.ceil(numericAmount),
+    currency: 'PKR'
+  };
+}
+
+async function finalizeConfirmedPayment(payment, gatewayInfo = {}) {
+  const {
+    transactionId,
+    responseCode,
+    responseMessage,
+    paymentType,
+    cardMasked,
+    gatewayResponse,
+    via = 'callback'
+  } = gatewayInfo;
+
+  // Atomic processing lock so concurrent /success + /webhook deliveries cannot confirm HBX twice
+  const lockedPayment = await paymentModel.findOneAndUpdate(
+    { _id: payment._id, status: { $in: ['pending', 'initiated'] } },
+    { $set: { status: 'processing', updatedAt: new Date() } },
+    { new: true }
+  );
+
+  if (!lockedPayment) {
+    const currentPayment = await paymentModel.findById(payment._id);
+    const existingBooking = payment.bookingId ? await bookingModel.findById(payment.bookingId) : null;
+    return {
+      alreadyProcessed: true,
+      bookingStatus: existingBooking?.status || currentPayment?.status || 'confirmed',
+      booking: existingBooking
+    };
+  }
+
+  let booking = lockedPayment.bookingId ? await bookingModel.findById(lockedPayment.bookingId) : null;
+
+  const now = new Date();
+  await lockedPayment.updateOne({
+    status: 'completed',
+    completedAt: now,
+    paidAt: now,
+    ...(transactionId ? { transactionId } : {}),
+    ...(transactionId ? { 'gateway.transactionId': transactionId } : {}),
+    ...(responseCode !== undefined ? { 'gateway.responseCode': responseCode } : {}),
+    ...(responseMessage !== undefined ? { 'gateway.responseMessage': responseMessage } : {}),
+    ...(paymentType !== undefined ? { 'gateway.paymentType': paymentType } : {}),
+    ...(cardMasked !== undefined ? { 'gateway.cardMasked': cardMasked } : {}),
+    ...(gatewayResponse ? { gatewayResponse } : {}),
+    updatedAt: now
+  });
+
+  if (!booking) {
+    return { alreadyProcessed: false, bookingStatus: 'confirmed', booking: null };
+  }
+
+  const bookingPaymentUpdate = {
+    'payment.status': 'completed',
+    'payment.paidAmount': lockedPayment.amount,
+    'payment.paymentDate': now,
+    ...(transactionId ? { 'payment.transactionId': transactionId } : {}),
+    'payment.method': 'HBLPay',
+    updatedAt: now
+  };
+  if (lockedPayment.currencyConversion) {
+    bookingPaymentUpdate.currencyConversion = lockedPayment.currencyConversion;
+  }
+
+  booking = await bookingModel.findByIdAndUpdate(lockedPayment.bookingId, bookingPaymentUpdate, { new: true });
+
+  const isHotelBooking = booking && (
+    booking.bookingType === 'hotel' ||
+    (Boolean(booking.hotelBooking) && booking.bookingType !== 'transfer' && booking.bookingType !== 'activity')
+  );
+
+  // Hotelbeds hotel booking confirmation (only after payment completion)
+  if (isHotelBooking && !booking.hotelBooking?.confirmationNumber) {
+    if (lockedPayment.bookingDetails?.hotelbedsBookingRequest) {
+      console.log(`🏨 [HBLPAY-${via.toUpperCase()}] Confirming booking with Hotelbeds...`);
+      try {
+        const hotelbedsResult = await confirmBookingWithHotelbeds(
+          lockedPayment.bookingDetails.hotelbedsBookingRequest
+        );
+
+        if (hotelbedsResult && hotelbedsResult.success) {
+          console.log('✅ [HBLPAY] Hotelbeds booking confirmed:', hotelbedsResult.hotelbedsReference);
+          booking = await bookingModel.findByIdAndUpdate(booking._id, {
+            status: 'confirmed',
+            confirmedAt: now,
+            'hotelBooking.confirmationNumber': hotelbedsResult.hotelbedsReference,
+            'backup.hotelbedsBookingData': hotelbedsResult.hotelbedsData,
+            updatedAt: new Date()
+          }, { new: true });
+          await lockedPayment.updateOne({
+            'metadata.hotelbedsReference': hotelbedsResult.hotelbedsReference,
+            'metadata.hotelbedsBookingData': hotelbedsResult.hotelbedsData,
+            'metadata.pendingHotelbedsConfirmation': false,
+            updatedAt: new Date()
+          });
+          return { alreadyProcessed: false, bookingStatus: 'confirmed', booking, hotelbedsReference: hotelbedsResult.hotelbedsReference };
+        }
+
+        const errMsg = hotelbedsResult?.error || 'Hotelbeds booking confirmation failed';
+        console.error('❌ [HBLPAY] Hotelbeds booking failed:', errMsg);
+        booking = await bookingModel.findByIdAndUpdate(booking._id, {
+          status: 'on_hold',
+          'backup.hotelbedsError': errMsg,
+          'internal.notes': `Payment captured (${via}) but Hotelbeds confirmation failed — requires manual confirmation or refund: ${errMsg}`,
+          'internal.priority': 'urgent',
+          updatedAt: new Date()
+        }, { new: true });
+        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+        return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
+      } catch (hbError) {
+        const errMsg = hbError.message || 'Hotelbeds confirmation exception';
+        console.error('❌ [HBLPAY] Hotelbeds exception:', errMsg);
+        booking = await bookingModel.findByIdAndUpdate(booking._id, {
+          status: 'on_hold',
+          'backup.hotelbedsError': errMsg,
+          'internal.notes': `Payment captured (${via}) but Hotelbeds confirmation threw error — requires manual confirmation or refund: ${errMsg}`,
+          'internal.priority': 'urgent',
+          updatedAt: new Date()
+        }, { new: true });
+        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+        return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
+      }
+    } else {
+      // Hotel booking missing supplier booking payload — hold for manual confirmation rather than faking confirmed with null confirmationNumber
+      booking = await bookingModel.findByIdAndUpdate(booking._id, {
+        status: 'on_hold',
+        'internal.notes': `Payment captured (${via}) but hotelbedsBookingRequest was missing — requires manual confirmation`,
+        'internal.priority': 'urgent',
+        updatedAt: new Date()
+      }, { new: true });
+      await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+      return { alreadyProcessed: false, bookingStatus: 'on_hold', booking };
+    }
+  }
+
+  // Transfer booking confirmation via Hotelbeds Transfers API
+  if (booking && booking.bookingType === 'transfer' && !booking.transferBooking?.confirmationNumber) {
+    if (booking.backup?.hotelbedsBookingRequest || lockedPayment.bookingDetails?.transferBookingRequest || booking.transferBooking?.rateKey) {
+      try {
+        const trfResult = await hotelbedsTransfersService.confirmBookingWithHotelbeds(booking, lockedPayment);
+        if (trfResult && trfResult.success) {
+          booking = await bookingModel.findByIdAndUpdate(booking._id, {
+            status: 'confirmed',
+            confirmedAt: now,
+            'transferBooking.confirmationNumber': trfResult.hotelbedsReference,
+            'backup.hotelbedsBookingData': trfResult.hotelbedsData,
+            updatedAt: new Date()
+          }, { new: true });
+          await lockedPayment.updateOne({
+            'metadata.hotelbedsReference': trfResult.hotelbedsReference,
+            'metadata.hotelbedsBookingData': trfResult.hotelbedsData,
+            'metadata.pendingHotelbedsConfirmation': false,
+            updatedAt: new Date()
+          });
+          return { alreadyProcessed: false, bookingStatus: 'confirmed', booking, hotelbedsReference: trfResult.hotelbedsReference };
+        }
+        const errMsg = trfResult?.error || 'Transfer supplier confirmation failed';
+        booking = await bookingModel.findByIdAndUpdate(booking._id, {
+          status: 'on_hold',
+          'backup.hotelbedsError': errMsg,
+          'internal.notes': `Payment captured (${via}) but Transfer confirmation failed: ${errMsg}`,
+          'internal.priority': 'urgent',
+          updatedAt: new Date()
+        }, { new: true });
+        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+        return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
+      } catch (trfErr) {
+        const errMsg = trfErr.message || 'Transfer confirmation exception';
+        booking = await bookingModel.findByIdAndUpdate(booking._id, {
+          status: 'on_hold',
+          'backup.hotelbedsError': errMsg,
+          'internal.notes': `Payment captured (${via}) but Transfer confirmation threw error: ${errMsg}`,
+          'internal.priority': 'urgent',
+          updatedAt: new Date()
+        }, { new: true });
+        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+        return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
+      }
+    }
+  }
+
+  // Activity booking confirmation via Hotelbeds Activities API (if activityBookingRequest provided)
+  if (booking && booking.bookingType === 'activity' && !booking.activityBooking?.confirmationNumber && lockedPayment.bookingDetails?.activityBookingRequest) {
+    try {
+      const actResult = await activitiesService.createBooking(lockedPayment.bookingDetails.activityBookingRequest);
+      const actRef = actResult?.booking?.reference || actResult?.reference || booking.bookingReference;
+      booking = await bookingModel.findByIdAndUpdate(booking._id, {
+        status: 'confirmed',
+        confirmedAt: now,
+        'activityBooking.confirmationNumber': actRef,
+        'backup.hotelbedsBookingData': actResult,
+        updatedAt: new Date()
+      }, { new: true });
+      await lockedPayment.updateOne({
+        'metadata.hotelbedsReference': actRef,
+        'metadata.hotelbedsBookingData': actResult,
+        'metadata.pendingHotelbedsConfirmation': false,
+        updatedAt: new Date()
+      });
+      return { alreadyProcessed: false, bookingStatus: 'confirmed', booking, hotelbedsReference: actRef };
+    } catch (actErr) {
+      const errMsg = actErr.message || 'Activity confirmation exception';
+      booking = await bookingModel.findByIdAndUpdate(booking._id, {
+        status: 'on_hold',
+        'backup.hotelbedsError': errMsg,
+        'internal.notes': `Payment captured (${via}) but Activity confirmation threw error: ${errMsg}`,
+        'internal.priority': 'urgent',
+        updatedAt: new Date()
+      }, { new: true });
+      await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+      return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
+    }
+  }
+
+  // Remaining confirmed bookings (or already-confirmed / non-HBX)
+  booking = await bookingModel.findByIdAndUpdate(booking._id, {
+    status: 'confirmed',
+    confirmedAt: now,
+    updatedAt: new Date()
+  }, { new: true });
+
+  return { alreadyProcessed: false, bookingStatus: 'confirmed', booking };
+}
+
 // ==================== UPDATED SUCCESS HANDLER ====================
 module.exports.handlePaymentSuccess = asyncErrorHandler(async (req, res) => {
   console.log('\n🎉 ========== PAYMENT SUCCESS CALLBACK ==========');
-  console.log('🔗 Full URL:', req.url);
-  
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+
   try {
-    // Extract encrypted data (your existing code is good!)
     let encryptedData = null;
-    
+
     if (req.url && req.url.includes('data=')) {
       const rawUrl = req.url;
       const dataStart = rawUrl.indexOf('data=') + 5;
       const dataEnd = rawUrl.indexOf('&', dataStart);
-      encryptedData = dataEnd === -1 ? 
-        rawUrl.substring(dataStart) : 
+      encryptedData = dataEnd === -1 ?
+        rawUrl.substring(dataStart) :
         rawUrl.substring(dataStart, dataEnd);
-      console.log('✅ [SUCCESS] Data from raw URL');
     } else if (req.query && req.query.data) {
       encryptedData = req.query.data;
-      console.log('⚠️ [SUCCESS] Data from query');
     } else if (req.body && req.body.data) {
       encryptedData = req.body.data;
-      console.log('✅ [SUCCESS] Data from body');
     }
 
     if (!encryptedData) {
-      console.log('❌ [SUCCESS] No encrypted data');
-      return res.redirect(`${process.env.FRONTEND_URL}/payment/failed?reason=missing_data`);
+      return res.redirect(`${frontendUrl}/payment/failed?reason=missing_data`);
     }
 
-    console.log('📦 [SUCCESS] Encrypted data length:', encryptedData.length);
-
-    const privateKeyPem = process.env.MERCHANT_PRIVATE_KEY_PEM;
-    
-    if (!privateKeyPem) {
-      console.log('❌ [SUCCESS] No private key');
-      return res.redirect(`${process.env.FRONTEND_URL}/payment/failed?reason=config_error`);
+    const { privateKey } = getHblConfig();
+    if (!privateKey) {
+      return res.redirect(`${frontendUrl}/payment/failed?reason=config_error`);
     }
 
-    // USE MULTI-METHOD DECRYPTION
-    const decryptedResponse = decryptHBLResponseNodeForge(encryptedData, privateKeyPem);
+    const decryptedResponse = decryptHBLResponseNodeForge(encryptedData, privateKey);
 
     if (!decryptedResponse || Object.keys(decryptedResponse).length === 0) {
-      console.log('❌ [SUCCESS] All decryption methods failed');
-      console.log('⚠️ [SUCCESS] This means HBL is using a different public key');
-      console.log('📧 [SUCCESS] Action required: Contact HBL support to verify your public key');
-      
-      return res.redirect(`${process.env.FRONTEND_URL}/payment/failed?reason=key_mismatch`);
+      return res.redirect(`${frontendUrl}/payment/failed?reason=key_mismatch`);
     }
 
-    console.log('🎊 [SUCCESS] DECRYPTION SUCCESSFUL!');
-    console.log('📋 [SUCCESS] Response:', JSON.stringify(decryptedResponse, null, 2));
-
-    // Rest of your code (database update, redirect, etc.)
     const responseCode = decryptedResponse.RESPONSE_CODE;
     const orderRefNumber = decryptedResponse.ORDER_REF_NUMBER || decryptedResponse.REFERENCE_NUMBER;
     const transactionId = decryptedResponse.TRANSACTION_ID || decryptedResponse.TXN_ID || decryptedResponse.GUID;
 
-    let actualAmount = '0';
-    let actualCurrency = 'PKR';
-    
-    if (orderRefNumber) {
-      const payment = await paymentModel.findOne({ 
-        'gateway.orderRefNumber': orderRefNumber 
+    console.log('🎊 [SUCCESS] Decrypted gateway callback:', {
+      responseCode,
+      orderRefNumber,
+      hasTransactionId: !!transactionId
+    });
+
+    if (!orderRefNumber) {
+      return res.redirect(`${frontendUrl}/payment/failed?reason=payment_not_found`);
+    }
+
+    const payment = await paymentModel.findOne({
+      $or: [
+        { 'gateway.orderRefNumber': orderRefNumber },
+        { orderId: orderRefNumber }
+      ]
+    });
+
+    if (!payment) {
+      return res.redirect(`${frontendUrl}/payment/failed?reason=payment_not_found`);
+    }
+
+    if (['refunded', 'partially_refunded'].includes(payment.status)) {
+      return res.redirect(`${frontendUrl}/payment/failed?reason=payment_refunded&paymentId=${encodeURIComponent(payment.paymentId || '')}`);
+    }
+
+    const isSuccess = ['0', '00', '100'].includes(String(responseCode || '').trim());
+
+    if (!isSuccess) {
+      await payment.updateOne({
+        status: 'failed',
+        failedAt: new Date(),
+        errorCode: responseCode,
+        errorMessage: decryptedResponse.RESPONSE_MESSAGE || 'Payment failed',
+        failureReason: decryptedResponse.RESPONSE_MESSAGE || `GATEWAY_CODE_${responseCode}`,
+        'gateway.responseCode': responseCode,
+        'gateway.responseMessage': decryptedResponse.RESPONSE_MESSAGE,
+        gatewayResponse: decryptedResponse,
+        updatedAt: new Date()
       });
 
-      if (payment) {
-        actualAmount = payment.amount.toString();
-        actualCurrency = payment.currency || 'PKR';
-        
-        const isSuccess = responseCode === '0' || responseCode === '100';
-        
-        await payment.updateOne({
-          status: isSuccess ? 'completed' : 'failed',
-          completedAt: isSuccess ? new Date() : null,
-          'gateway.transactionId': transactionId,
-          'gateway.responseCode': responseCode,
-          'gateway.responseMessage': decryptedResponse.RESPONSE_MESSAGE,
-          'gateway.paymentType': decryptedResponse.PAYMENT_TYPE,
-          'gateway.cardMasked': decryptedResponse.CARD_NUM_MASKED,
-          gatewayResponse: decryptedResponse,
+      if (payment.bookingId) {
+        await bookingModel.findByIdAndUpdate(payment.bookingId, {
+          'payment.status': 'failed',
           updatedAt: new Date()
         });
-
-        if (payment.bookingId && isSuccess) {
-          // Update booking status to paid
-          const updateData = {
-            paymentStatus: 'paid',
-            status: 'confirmed',
-            confirmedAt: new Date(),
-            updatedAt: new Date()
-          };
-          
-          // Add currency conversion to booking if available
-          if (payment.currencyConversion) {
-            updateData.currencyConversion = payment.currencyConversion;
-          }
-          
-          const booking = await bookingModel.findByIdAndUpdate(payment.bookingId, updateData, { new: true });
-
-          // ✅ CALL HOTELBEDS BOOKING API
-          if (booking && booking.hotelBooking && payment.bookingDetails?.hotelbedsBookingRequest) {
-            console.log('🏨 [HBLPAY-SUCCESS] Confirming booking with Hotelbeds...');
-            
-            const hotelbedsResult = await confirmBookingWithHotelbeds(
-              payment.bookingDetails.hotelbedsBookingRequest
-            );
-
-            if (hotelbedsResult.success) {
-              console.log('✅ [HBLPAY-SUCCESS] Hotelbeds booking confirmed:', hotelbedsResult.hotelbedsReference);
-              
-              // Store Hotelbeds reference in booking
-              await bookingModel.findByIdAndUpdate(booking._id, {
-                'hotelBooking.confirmationNumber': hotelbedsResult.hotelbedsReference,
-                'backup.hotelbedsBookingData': hotelbedsResult.hotelbedsData,
-                updatedAt: new Date()
-              });
-            } else {
-              console.error('❌ [HBLPAY-SUCCESS] Hotelbeds booking failed:', hotelbedsResult.error);
-              
-              // Store error but don't fail the payment (already paid)
-              await bookingModel.findByIdAndUpdate(booking._id, {
-                'backup.hotelbedsError': hotelbedsResult.error,
-                'internal.notes': `Payment successful but Hotelbeds booking failed: ${hotelbedsResult.error}`,
-                updatedAt: new Date()
-              });
-            }
-          }
-        }
       }
+
+      const failParams = new URLSearchParams({
+        RESPONSE_CODE: String(responseCode || ''),
+        reason: 'payment_failed',
+        message: decryptedResponse.RESPONSE_MESSAGE || 'Payment failed',
+        ORDER_REF_NUMBER: orderRefNumber
+      });
+      return res.redirect(`${frontendUrl}/payment/failed?${failParams.toString()}`);
     }
+
+    const finalization = await finalizeConfirmedPayment(payment, {
+      transactionId,
+      responseCode,
+      responseMessage: decryptedResponse.RESPONSE_MESSAGE,
+      paymentType: decryptedResponse.PAYMENT_TYPE,
+      cardMasked: decryptedResponse.CARD_NUM_MASKED,
+      gatewayResponse: decryptedResponse,
+      via: 'success_redirect'
+    });
 
     const successParams = new URLSearchParams({
       RESPONSE_CODE: decryptedResponse.RESPONSE_CODE || '',
-      RESPONSE_MESSAGE: encodeURIComponent(decryptedResponse.RESPONSE_MESSAGE || ''),
+      RESPONSE_MESSAGE: decryptedResponse.RESPONSE_MESSAGE || '',
       ORDER_REF_NUMBER: orderRefNumber || '',
-      amount: actualAmount,
-      currency: actualCurrency,
-      transactionId: transactionId || ''
+      paymentId: payment.paymentId || '',
+      sessionId: payment.sessionId || payment.gateway?.sessionId || '',
+      amount: payment.amount.toString(),
+      currency: payment.currency || 'PKR',
+      transactionId: transactionId || '',
+      ...(finalization.bookingStatus === 'on_hold' ? { bookingStatus: 'on_hold' } : {})
     });
 
-    const successUrl = `${process.env.FRONTEND_URL}/payment/success?${successParams.toString()}`;
-    return res.redirect(successUrl);
-
+    return res.redirect(`${frontendUrl}/payment/success?${successParams.toString()}`);
   } catch (error) {
-    console.error('❌ [SUCCESS] Error:', error);
-    return res.redirect(`${process.env.FRONTEND_URL}/payment/failed?reason=server_error`);
+    console.error('❌ [SUCCESS] Error:', error.message);
+    return res.redirect(`${frontendUrl}/payment/failed?reason=server_error`);
   }
 });
 
-// ==================== REPLACE YOUR handlePaymentCancel FUNCTION ====================
+// ==================== PAYMENT CANCEL HANDLER ====================
 module.exports.handlePaymentCancel = asyncErrorHandler(async (req, res) => {
   console.log('\n🚫 ========== PAYMENT CANCEL CALLBACK ==========');
-  console.log('🔗 Full URL:', req.url);
-  
+  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+
   try {
     let encryptedData = null;
-    
-    // Extract from raw URL (best method)
+
     if (req.url && req.url.includes('data=')) {
       const rawUrl = req.url;
       const dataStart = rawUrl.indexOf('data=') + 5;
       const dataEnd = rawUrl.indexOf('&', dataStart);
-      encryptedData = dataEnd === -1 ? 
-        rawUrl.substring(dataStart) : 
+      encryptedData = dataEnd === -1 ?
+        rawUrl.substring(dataStart) :
         rawUrl.substring(dataStart, dataEnd);
-      console.log('✅ [CANCEL] Data from raw URL');
     } else if (req.query && req.query.data) {
       encryptedData = req.query.data;
-      console.log('⚠️ [CANCEL] Data from query');
     } else if (req.body && req.body.data) {
       encryptedData = req.body.data;
-      console.log('✅ [CANCEL] Data from body');
     }
 
     if (!encryptedData) {
-      console.log('❌ [CANCEL] No encrypted data');
-      return res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/payment/cancel?reason=no_data`);
+      return res.redirect(`${frontendUrl}/payment/cancel?reason=no_data`);
     }
 
-    const privateKeyPem = process.env.MERCHANT_PRIVATE_KEY_PEM;
-    
-    if (!privateKeyPem) {
-      return res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/payment/cancel?reason=config_error`);
+    const { privateKey } = getHblConfig();
+    if (!privateKey) {
+      return res.redirect(`${frontendUrl}/payment/cancel?reason=config_error`);
     }
 
-    // Use fixed decryption
-    const decryptedResponse = decryptHBLResponseNodeForge(encryptedData, privateKeyPem);
+    const decryptedResponse = decryptHBLResponseNodeForge(encryptedData, privateKey);
 
     if (!decryptedResponse || Object.keys(decryptedResponse).length === 0) {
-      console.log('❌ [CANCEL] Decryption failed');
-      return res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/payment/cancel?reason=decrypt_failed`);
+      return res.redirect(`${frontendUrl}/payment/cancel?reason=decrypt_failed`);
     }
-
-    console.log('✅ [CANCEL] Decryption successful');
-    console.log('📋 [CANCEL] Response:', JSON.stringify(decryptedResponse, null, 2));
 
     const orderRefNumber = decryptedResponse.ORDER_REF_NUMBER || decryptedResponse.REFERENCE_NUMBER;
     let actualAmount = '0';
     let actualCurrency = 'PKR';
 
-    // Update records
     if (orderRefNumber) {
       try {
-        const payment = await paymentModel.findOne({ 
-          'gateway.orderRefNumber': orderRefNumber 
+        const payment = await paymentModel.findOne({
+          $or: [
+            { 'gateway.orderRefNumber': orderRefNumber },
+            { orderId: orderRefNumber }
+          ]
         });
 
         if (payment) {
@@ -727,479 +1074,27 @@ module.exports.handlePaymentCancel = asyncErrorHandler(async (req, res) => {
             gatewayResponse: decryptedResponse,
             updatedAt: new Date()
           });
-
-          console.log('✅ [CANCEL] Payment cancelled:', payment.paymentId);
         }
       } catch (dbError) {
         console.error('❌ [CANCEL] Database error:', dbError.message);
       }
     }
 
-    // Redirect
     const cancelParams = new URLSearchParams({
       RESPONSE_CODE: decryptedResponse.RESPONSE_CODE || '',
-      RESPONSE_MESSAGE: encodeURIComponent(decryptedResponse.RESPONSE_MESSAGE || 'Payment cancelled'),
+      RESPONSE_MESSAGE: decryptedResponse.RESPONSE_MESSAGE || 'Payment cancelled',
       ORDER_REF_NUMBER: orderRefNumber || '',
       amount: actualAmount,
       currency: actualCurrency,
       status: 'cancelled'
     });
 
-    const cancelUrl = `${process.env.FRONTEND_URL || 'http://localhost:5173'}/payment/cancel?${cancelParams.toString()}`;
-    
-    console.log('🎯 [CANCEL] Redirecting to:', cancelUrl);
-    return res.redirect(cancelUrl);
-
+    return res.redirect(`${frontendUrl}/payment/cancel?${cancelParams.toString()}`);
   } catch (error) {
-    console.error('❌ [CANCEL] Handler error:', error);
-    return res.redirect(`${process.env.FRONTEND_URL || 'http://localhost:5173'}/payment/cancel?reason=server_error`);
+    console.error('❌ [CANCEL] Handler error:', error.message);
+    return res.redirect(`${frontendUrl}/payment/cancel?reason=server_error`);
   }
 });
-
-
-
-
-// Enhanced payment status checker with detailed logging
-const getPaymentStatus = asyncErrorHandler(async (req, res) => {
-  const requestId = crypto.randomUUID();
-
-  try {
-    const { paymentId } = req.params;
-    const userId = req.user?.id;
-
-    console.info('Payment status check requested', {
-      paymentId,
-      userId,
-      requestId
-    });
-
-    if (!paymentId) {
-      return ApiResponse.error(res, 'Payment ID is required', 400);
-    }
-
-    const payment = await paymentModel.findOne({ paymentId }).populate('bookingId');
-
-    if (!payment) {
-      console.warn('Payment not found for status check', {
-        paymentId,
-        userId,
-        requestId
-      });
-      return ApiResponse.error(res, 'Payment not found', 404);
-    }
-
-    // Verify ownership
-    if (payment.userId.toString() !== userId.toString()) {
-      console.warn('Unauthorized payment status check', {
-        paymentId,
-        requestUserId: userId,
-        paymentUserId: payment.userId,
-        requestId
-      });
-      return ApiResponse.error(res, 'Unauthorized access', 403);
-    }
-
-    // Check if payment has expired
-    if (payment.status === 'pending' && payment.expiresAt < new Date()) {
-      await payment.updateOne({
-        status: 'expired',
-        expiredAt: new Date(),
-        updatedAt: new Date()
-      });
-
-      console.info('Payment marked as expired', {
-        paymentId,
-        expiresAt: payment.expiresAt,
-        requestId
-      });
-
-      payment.status = 'expired';
-    }
-
-    console.info('Payment status retrieved', {
-      paymentId,
-      status: payment.status,
-      amount: payment.amount,
-      requestId
-    });
-
-    return ApiResponse.success(res, {
-      paymentId: payment.paymentId,
-      orderId: payment.orderId,
-      status: payment.status,
-      amount: payment.amount,
-      currency: payment.currency,
-      createdAt: payment.createdAt,
-      updatedAt: payment.updatedAt,
-      expiresAt: payment.expiresAt,
-      sessionId: payment.sessionId,
-      booking: payment.bookingId
-    }, 'Payment status retrieved successfully');
-
-  } catch (error) {
-    console.error('Error retrieving payment status', error, { requestId });
-    return ApiResponse.error(res, 'Failed to retrieve payment status', 500);
-  }
-});
-
-// Enhanced webhook handler for HBL callbacks
-const handleWebhook = asyncErrorHandler(async (req, res) => {
-  const requestId = crypto.randomUUID();
-  const startTime = Date.now();
-
-  try {
-    console.info('Webhook received', {
-      requestId,
-      headers: req.headers,
-      body: req.body,
-      query: req.query,
-      method: req.method,
-      url: req.url
-    });
-
-    // Verify webhook signature if configured
-    const webhookSecret = process.env.HBL_WEBHOOK_SECRET;
-    if (webhookSecret) {
-      const signature = req.headers['x-hbl-signature'];
-      if (!signature) {
-        console.error('Missing webhook signature', new Error('No signature'), { requestId });
-        return res.status(401).json({ error: 'Missing signature' });
-      }
-
-      const expectedSignature = crypto
-        .createHmac('sha256', webhookSecret)
-        .update(JSON.stringify(req.body))
-        .digest('hex');
-
-      if (signature !== expectedSignature) {
-        console.error('Invalid webhook signature', new Error('Signature mismatch'), {
-          received: signature,
-          expected: expectedSignature,
-          requestId
-        });
-        return res.status(401).json({ error: 'Invalid signature' });
-      }
-    }
-
-    // Process webhook data
-    const { sessionId, status, responseCode, responseMessage, transactionId } = req.body;
-
-    if (!sessionId) {
-      console.error('Missing session ID in webhook', new Error('No sessionId'), {
-        body: req.body,
-        requestId
-      });
-      return res.status(400).json({ error: 'Missing session ID' });
-    }
-
-    const payment = await paymentModel.findOne({ sessionId });
-    if (!payment) {
-      console.warn('Payment not found for webhook', {
-        sessionId,
-        requestId
-      });
-      return res.status(404).json({ error: 'Payment not found' });
-    }
-
-    // Update payment based on webhook status
-    const updateData = {
-      gatewayResponse: {
-        ...payment.gatewayResponse,
-        webhook: {
-          status,
-          responseCode,
-          responseMessage,
-          transactionId,
-          timestamp: new Date(),
-          requestId
-        }
-      },
-      updatedAt: new Date()
-    };
-
-    if (status === 'SUCCESS') {
-      updateData.status = 'completed';
-      updateData.completedAt = new Date();
-      updateData.transactionId = transactionId;
-    } else if (status === 'FAILED') {
-      updateData.status = 'failed';
-      updateData.failureReason = `WEBHOOK_FAILURE_${responseCode}`;
-      updateData.errorDetails = {
-        code: responseCode,
-        message: responseMessage,
-        transactionId
-      };
-    }
-
-    await payment.updateOne(updateData);
-
-    console.info('Webhook processed successfully', {
-      paymentId: payment.paymentId,
-      status,
-      responseCode,
-      transactionId,
-      responseTime: `${Date.now() - startTime}ms`,
-      requestId
-    });
-
-    return res.status(200).json({
-      message: 'Webhook processed successfully',
-      paymentId: payment.paymentId,
-      status: payment.status
-    });
-
-  } catch (error) {
-    console.error('Webhook processing failed', error, {
-      requestId,
-      responseTime: `${Date.now() - startTime}ms`
-    });
-    return res.status(500).json({ error: 'Webhook processing failed' });
-  }
-});
-
-// Health check endpoint with HBL connectivity test
-const healthCheck = asyncErrorHandler(async (req, res) => {
-  const startTime = Date.now();
-  const checks = {};
-
-  try {
-    // Check database connectivity
-    try {
-      await paymentModel.findOne().limit(1);
-      checks.database = { status: 'healthy', responseTime: Date.now() - startTime };
-    } catch (error) {
-      checks.database = { status: 'unhealthy', error: error.message };
-    }
-
-    // Check HBL API connectivity
-    try {
-      const testStartTime = Date.now();
-      const response = await withTimeout(
-        fetch(isProduction ? HBL_PRODUCTION_URL : HBL_SANDBOX_URL, {
-          method: 'HEAD',
-          agent: httpsAgent,
-          timeout: 5000
-        }),
-        5000,
-        'HBL Health Check'
-      );
-
-      checks.hblApi = {
-        status: response.ok ? 'healthy' : 'degraded',
-        responseTime: Date.now() - testStartTime,
-        httpStatus: response.status
-      };
-    } catch (error) {
-      checks.hblApi = {
-        status: 'unhealthy',
-        error: error.message,
-        code: error.code
-      };
-    }
-
-    // Check configuration
-    const configValidation = HBLPayValidator.validateHBLConfiguration();
-    checks.configuration = {
-      status: configValidation.isValid ? 'healthy' : 'unhealthy',
-      errors: configValidation.errors
-    };
-
-    const overallStatus = Object.values(checks).every(check => check.status === 'healthy') ? 'healthy' : 'degraded';
-
-    console.info('Health check completed', {
-      overallStatus,
-      checks,
-      responseTime: `${Date.now() - startTime}ms`
-    });
-
-    return res.status(overallStatus === 'healthy' ? 200 : 503).json({
-      status: overallStatus,
-      timestamp: new Date().toISOString(),
-      checks,
-      environment: isProduction ? 'production' : 'sandbox'
-    });
-
-  } catch (error) {
-    console.error('Health check failed', error);
-    return res.status(500).json({
-      status: 'unhealthy',
-      error: error.message,
-      timestamp: new Date().toISOString()
-    });
-  }
-});
-
-// Enhanced test configuration endpoint
-const getTestConfiguration = asyncErrorHandler(async (req, res) => {
-  try {
-    console.log('Test configuration requested', {
-      userId: req.user?.id,
-      userAgent: req.headers['user-agent']
-    });
-
-    const config = {
-      environment: isProduction ? 'production' : 'sandbox',
-      timeout: HBL_TIMEOUT,
-      retryAttempts: HBL_RETRY_ATTEMPTS,
-      configuration: {
-        userId: HBLPAY_USER_ID ? 'Set' : 'Not Set',
-        password: HBLPAY_PASSWORD ? 'Set' : 'Not Set',
-        publicKey: HBL_PUBLIC_KEY ? 'Set' : 'Not Set',
-        sandboxUrl: HBL_SANDBOX_URL,
-        redirectUrl: HBL_SANDBOX_REDIRECT
-      },
-      testCards: [
-        {
-          type: 'Visa Non-3D',
-          number: '4000000000000101',
-          expiry: '05/2023',
-          cvv: '111',
-          description: 'Standard Visa card without 3D Secure'
-        },
-        {
-          type: 'Visa 3D',
-          number: '4000000000000002',
-          expiry: '05/2023',
-          cvv: '111',
-          passcode: '1234',
-          description: 'Visa card with 3D Secure authentication'
-        },
-        {
-          type: 'Master Non-3D',
-          number: '5200000000000114',
-          expiry: '05/2023',
-          cvv: '111',
-          description: 'Standard MasterCard without 3D Secure'
-        },
-        {
-          type: 'Master 3D',
-          number: '5200000000000007',
-          expiry: '05/2023',
-          cvv: '111',
-          passcode: '1234',
-          description: 'MasterCard with 3D Secure authentication'
-        }
-      ],
-      testAmounts: {
-        success: [100, 500, 1000, 5000],
-        decline: [1, 2, 3, 4],
-        error: [9999, 8888, 7777],
-        description: 'Use success amounts for testing successful payments'
-      },
-      testUrls: {
-        otpViewer: 'https://testpaymentapi.hbl.com/OTPViewer/Home/Email',
-        sandbox: HBL_SANDBOX_URL,
-        sandboxRedirect: HBL_SANDBOX_REDIRECT
-      },
-      troubleshooting: {
-        commonIssues: [
-          'Ensure exact test card numbers are used',
-          'Check browser console for CSP violations',
-          'Clear browser cache if page loads slowly',
-          'Use incognito mode to test',
-          'Verify IP whitelisting with HBL'
-        ],
-        supportContact: 'Contact HBL technical support for environment issues'
-      }
-    };
-
-    return ApiResponse.success(res, config, 'Test configuration retrieved');
-  } catch (error) {
-    console.log('Error retrieving test configuration', error);
-    return ApiResponse.error(res, 'Failed to retrieve test configuration', 500);
-  }
-});
-
-
-
-// Enhanced error analysis endpoint
-const getPaymentErrors = asyncErrorHandler(async (req, res) => {
-  try {
-    const { paymentId } = req.params;
-    const userId = req.user?.id;
-
-    const payment = await paymentModel.findOne({ paymentId });
-
-    if (!payment) {
-      return ApiResponse.error(res, 'Payment not found', 404);
-    }
-
-    if (payment.userId.toString() !== userId.toString()) {
-      return ApiResponse.error(res, 'Unauthorized access', 403);
-    }
-
-    const errorAnalysis = {
-      paymentId: payment.paymentId,
-      status: payment.status,
-      failureReason: payment.failureReason,
-      errorDetails: payment.errorDetails,
-      gatewayResponse: payment.gatewayResponse,
-      retryCount: payment.retryCount || 0,
-      troubleshooting: []
-    };
-
-    // Add troubleshooting suggestions based on error
-    if (payment.failureReason) {
-      const suggestions = getTroubleshootingSuggestions(payment.failureReason, payment.errorDetails);
-      errorAnalysis.troubleshooting = suggestions;
-    }
-
-    console.info('Error analysis retrieved', {
-      paymentId,
-      status: payment.status,
-      failureReason: payment.failureReason
-    });
-
-    return ApiResponse.success(res, errorAnalysis, 'Error analysis retrieved successfully');
-
-  } catch (error) {
-    console.error('Error retrieving error analysis', error);
-    return ApiResponse.error(res, 'Failed to retrieve error analysis', 500);
-  }
-});
-
-// Troubleshooting suggestions based on error patterns
-function getTroubleshootingSuggestions(failureReason, errorDetails) {
-  const suggestions = [];
-
-  if (failureReason?.includes('TIMEOUT')) {
-    suggestions.push('The payment gateway is responding slowly. Try again in a few minutes.');
-    suggestions.push('Check your internet connection stability.');
-  }
-
-  if (failureReason?.includes('CONNECTION')) {
-    suggestions.push('Payment gateway is temporarily unavailable.');
-    suggestions.push('Contact support if the issue persists.');
-  }
-
-  if (failureReason?.includes('VALIDATION')) {
-    suggestions.push('Check that all required fields are properly filled.');
-    suggestions.push('Verify the booking ID is valid.');
-  }
-
-  if (errorDetails?.code === '188') {
-    suggestions.push('Merchant credentials issue - contact technical support.');
-  }
-
-  if (errorDetails?.code === '11008') {
-    suggestions.push('Use the correct test card numbers provided in documentation.');
-    suggestions.push('For 3D secure cards, use passcode: 1234');
-  }
-
-  if (failureReason?.includes('CSP') || failureReason?.includes('CONTENT_SECURITY_POLICY')) {
-    suggestions.push('Browser security settings are blocking payment page resources.');
-    suggestions.push('Try using incognito mode or a different browser.');
-    suggestions.push('Clear browser cache and cookies.');
-  }
-
-  if (suggestions.length === 0) {
-    suggestions.push('Try using the recommended test card numbers.');
-    suggestions.push('Ensure you are in the sandbox environment.');
-    suggestions.push('Contact support if the issue continues.');
-  }
-
-  return suggestions;
-}
 
 
 // Generate unique IDs with better entropy
@@ -1277,14 +1172,8 @@ function encryptRequestParameters(data, publicKey) {
           // Handle nested arrays (like OrderSummaryDescription or MerchantFields)
           result[key][subKey] = encryptRequestParameters(subValue, publicKey);
         } else {
-          // Encrypt the primitive value
-          try {
-            result[key][subKey] = encryptHBLData(String(subValue), publicKey);
-          } catch (error) {
-            console.warn(`⚠️ Failed to encrypt ${key}.${subKey}:`, error.message);
-            // Keep original value if encryption fails (for debugging)
-            result[key][subKey] = subValue;
-          }
+          // Encrypt the primitive value (fail closed on error)
+          result[key][subKey] = encryptHBLData(String(subValue), publicKey);
         }
       }
     }
@@ -1294,65 +1183,38 @@ function encryptRequestParameters(data, publicKey) {
     }
     // Handle primitive values (strings, numbers, booleans)
     else {
-      try {
-        result[key] = encryptHBLData(String(value), publicKey);
-      } catch (error) {
-        console.warn(`⚠️ Failed to encrypt field ${key}:`, error.message);
-        result[key] = value;
-      }
+      result[key] = encryptHBLData(String(value), publicKey);
     }
   }
 
   return result;
 }
 
-
-
 // Enhanced request builder with validation
 const buildHBLPayRequest = (paymentData, userId) => {
   const { amount, currency, orderId, bookingData, userData } = paymentData;
-
-  console.log('🔍 buildHBLPayRequest received parameters:', { 
-    amount: typeof amount,
-    amountValue: amount,
-    currency,
-    orderId,
-    hasBookingData: !!bookingData,
-    hasUserData: !!userData,
-    userId
-  });
+  const cfg = getHblConfig();
 
   // Validate amount parameter
-  if (!amount || typeof amount !== 'number' || amount <= 0) {
+  if (!amount || typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
     throw new Error(`Invalid amount parameter: ${amount} (type: ${typeof amount})`);
   }
 
-  // ✅ FIX 1: Ensure RETURN_URL and CANCEL_URL are properly formatted
-  const backendUrl = process.env.BACKEND_URL || 'https://telitrip.onrender.com';
+  const resolvedCurrency = (currency || 'PKR').toUpperCase();
+  if (!['PKR', 'USD', 'EUR', 'GBP'].includes(resolvedCurrency)) {
+    throw new Error(`Unsupported payment currency: ${resolvedCurrency}`);
+  }
+
+  const backendUrl = process.env.BACKEND_URL || 'http://localhost:3000';
   const returnUrl = `${backendUrl}/api/payments/success`;
   const cancelUrl = `${backendUrl}/api/payments/cancel`;
 
-  const hashUserId = (userId) => {
-  if (!userId) return Date.now().toString();
-  
-  // Simple numeric hash of ObjectId
-  let hash = 0;
-  const str = userId.toString();
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
-    hash = hash & hash; // Convert to 32-bit integer
-  }
-  return Math.abs(hash).toString();
-};
-
-  // Build request matching HBL documentation sample EXACTLY - MINIMAL VERSION
   const request = {
-    "USER_ID": HBLPAY_USER_ID,
-    "PASSWORD": HBLPAY_PASSWORD,
-    "RETURN_URL": `${process.env.BACKEND_URL || 'https://telitrip.onrender.com'}/api/payments/success`,
-    "CANCEL_URL": `${process.env.BACKEND_URL || 'https://telitrip.onrender.com'}/api/payments/cancel`,
-    "CHANNEL": HBL_CHANNEL,
+    "USER_ID": cfg.userId,
+    "PASSWORD": cfg.password,
+    "RETURN_URL": returnUrl,
+    "CANCEL_URL": cancelUrl,
+    "CHANNEL": cfg.channel,
     "TYPE_ID": HBL_TYPE_ID,
     "ORDER": {
       "DISCOUNT_ON_TOTAL": "0",
@@ -1375,65 +1237,55 @@ const buildHBLPayRequest = (paymentData, userId) => {
       "SHIPPING_COST": "0"
     },
     "ADDITIONAL_DATA": {
-      "REFERENCE_NUMBER": orderId || "TEST123456789",
+      "REFERENCE_NUMBER": orderId || `ORD_${Date.now()}`,
       "CUSTOMER_ID": String(Math.floor(10000000 + Math.random() * 90000000)),
-      "CURRENCY": "PKR",
-      "BILL_TO_FORENAME": userData?.firstName || "John",
-      "BILL_TO_SURNAME": userData?.lastName || "Doe",
-      "BILL_TO_EMAIL": userData?.email || "test@example.com",
-      "BILL_TO_PHONE": userData?.phone || "02890888888",
-      "BILL_TO_ADDRESS_LINE": userData?.address || "1 Card Lane",
-      "BILL_TO_ADDRESS_CITY": userData?.city || "My City",
-      "BILL_TO_ADDRESS_STATE": userData?.state || "CA",
-      "BILL_TO_ADDRESS_COUNTRY": userData?.country || "US",
-      "BILL_TO_ADDRESS_POSTAL_CODE": userData?.postalCode || "94043",
-      "SHIP_TO_FORENAME": userData?.firstName || "John",
-      "SHIP_TO_SURNAME": userData?.lastName || "Doe",
-      "SHIP_TO_EMAIL": userData?.email || "test@example.com",
-      "SHIP_TO_PHONE": userData?.phone || "02890888888",
-      "SHIP_TO_ADDRESS_LINE": userData?.address || "1 Card Lane",
-      "SHIP_TO_ADDRESS_CITY": userData?.city || "My City",
-      "SHIP_TO_ADDRESS_STATE": userData?.state || "CA",
-      "SHIP_TO_ADDRESS_COUNTRY": userData?.country || "US",
-      "SHIP_TO_ADDRESS_POSTAL_CODE": userData?.postalCode || "94043",
+      "CURRENCY": resolvedCurrency,
+      "BILL_TO_FORENAME": userData?.firstName || "Guest",
+      "BILL_TO_SURNAME": userData?.lastName || "User",
+      "BILL_TO_EMAIL": userData?.email || "",
+      "BILL_TO_PHONE": userData?.phone || "",
+      "BILL_TO_ADDRESS_LINE": userData?.address || "",
+      "BILL_TO_ADDRESS_CITY": userData?.city || "Karachi",
+      "BILL_TO_ADDRESS_STATE": userData?.state || "SD",
+      "BILL_TO_ADDRESS_COUNTRY": userData?.country || "PK",
+      "BILL_TO_ADDRESS_POSTAL_CODE": userData?.postalCode || "75500",
+      "SHIP_TO_FORENAME": userData?.firstName || "Guest",
+      "SHIP_TO_SURNAME": userData?.lastName || "User",
+      "SHIP_TO_EMAIL": userData?.email || "",
+      "SHIP_TO_PHONE": userData?.phone || "",
+      "SHIP_TO_ADDRESS_LINE": userData?.address || "",
+      "SHIP_TO_ADDRESS_CITY": userData?.city || "Karachi",
+      "SHIP_TO_ADDRESS_STATE": userData?.state || "SD",
+      "SHIP_TO_ADDRESS_COUNTRY": userData?.country || "PK",
+      "SHIP_TO_ADDRESS_POSTAL_CODE": userData?.postalCode || "75500",
       "MerchantFields": {
-        "MDD1": HBL_CHANNEL, // Channel of Operation (Required)
-        "MDD2": "N", // 3D Secure Registration (Optional)
-        "MDD3": "Hotel", // Product Category (Optional)
-        "MDD4": bookingData?.hotelName || "Hotel Booking", // Product Name (Optional)
-        "MDD5": userData?.customerId ? "Y" : "N", // Previous Customer (Optional)
-        "MDD6": "Digital", // Shipping Method (Optional)
-        "MDD7": bookingData?.items?.length?.toString() || "1", // Number Of Items Sold (Optional)
-        "MDD8": "PK", // Product Shipping Country Name (Optional)
-        "MDD9": "0", // Hours Till Departure (Optional)
-        "MDD10": "Hotel", // Flight Type (Optional)
-        "MDD11": bookingData?.checkIn && bookingData?.checkOut 
-          ? `${bookingData.checkIn} to ${bookingData.checkOut}` 
-          : "N/A", // Full Journey/Itinerary (Optional)
-        "MDD12": "N", // 3rd Party Booking (Optional)
-        "MDD13": bookingData?.hotelName || "Hotel", // Hotel Name (Optional)
-        "MDD14": new Date().toISOString().split('T')[0], // Date of Booking (Optional) 
-        "MDD15": bookingData?.checkIn || "", // Check In Date (Optional)
-        "MDD16": bookingData?.checkOut || "", // Check Out Date (Optional)
-        "MDD17": "Hotel", // Product Type (Optional)
-        "MDD18": userData?.phone || userData?.email || "", // Customer ID/Phone Number (Optional)
-        "MDD19": userData?.country || "PK", // Country Of Top-up (Optional)
-        "MDD20": "N" // VIP Customer (Optional) 
+        "MDD1": cfg.channel,
+        "MDD2": "N",
+        "MDD3": "Hotel",
+        "MDD4": bookingData?.hotelName || "Hotel Booking",
+        "MDD5": userData?.customerId ? "Y" : "N",
+        "MDD6": "Digital",
+        "MDD7": bookingData?.items?.length?.toString() || "1",
+        "MDD8": "PK",
+        "MDD9": "0",
+        "MDD10": "Hotel",
+        "MDD11": bookingData?.checkIn && bookingData?.checkOut
+          ? `${bookingData.checkIn} to ${bookingData.checkOut}`
+          : "N/A",
+        "MDD12": "N",
+        "MDD13": bookingData?.hotelName || "Hotel",
+        "MDD14": new Date().toISOString().split('T')[0],
+        "MDD15": bookingData?.checkIn || "",
+        "MDD16": bookingData?.checkOut || "",
+        "MDD17": "Hotel",
+        "MDD18": userData?.phone || userData?.email || "",
+        "MDD19": userData?.country || "PK",
+        "MDD20": "N"
       }
     }
   };
 
-  console.log('📤 HBLPay Request (Key fields):', {
-    USER_ID: request.USER_ID,
-    CHANNEL: request.CHANNEL,
-    TYPE_ID: request.TYPE_ID,
-    SUBTOTAL: request.ORDER.SUBTOTAL,
-    CURRENCY: request.ADDITIONAL_DATA.CURRENCY,
-    REFERENCE_NUMBER: request.ADDITIONAL_DATA.REFERENCE_NUMBER,
-    CUSTOMER_ID: request.ADDITIONAL_DATA.CUSTOMER_ID
-  });
-
-  // ✅ FIX 3: Validate critical fields before returning
+  // Validate critical fields without logging PASSWORD
   const criticalFields = {
     USER_ID: request.USER_ID,
     PASSWORD: request.PASSWORD,
@@ -1446,9 +1298,18 @@ const buildHBLPayRequest = (paymentData, userId) => {
     REFERENCE_NUMBER: request.ADDITIONAL_DATA.REFERENCE_NUMBER
   };
 
-  console.log('📤 HBLPay Request (Critical fields validated):', criticalFields);
+  console.log('📤 HBLPay Request (Critical fields validated):', {
+    USER_ID: criticalFields.USER_ID,
+    PASSWORD: criticalFields.PASSWORD ? '[REDACTED]' : '[MISSING]',
+    RETURN_URL: criticalFields.RETURN_URL,
+    CANCEL_URL: criticalFields.CANCEL_URL,
+    CHANNEL: criticalFields.CHANNEL,
+    TYPE_ID: criticalFields.TYPE_ID,
+    SUBTOTAL: criticalFields.SUBTOTAL,
+    CURRENCY: criticalFields.CURRENCY,
+    REFERENCE_NUMBER: criticalFields.REFERENCE_NUMBER
+  });
 
-  // Check for missing critical fields
   const missingFields = Object.entries(criticalFields)
     .filter(([_, value]) => !value || value === '')
     .map(([key, _]) => key);
@@ -1460,47 +1321,35 @@ const buildHBLPayRequest = (paymentData, userId) => {
   return request;
 };
 
-
+module.exports.buildHBLPayRequest = buildHBLPayRequest;
 
 // Call HBLPay API
 const callHBLPayAPI = async (requestData) => {
-  const apiUrl = isProduction ? HBL_PRODUCTION_URL : HBL_SANDBOX_URL;
+  const cfg = getHblConfig();
+  const apiUrl = cfg.apiUrl;
+
+  if (!cfg.userId || !cfg.password || !cfg.publicKey) {
+    throw new Error('HBLPay gateway credentials or public key not configured');
+  }
+  if (!apiUrl) {
+    throw new Error('HBLPay gateway API URL not configured');
+  }
 
   console.log('🔄 Calling HBLPay API:', {
-    url: apiUrl,
-    environment: isProduction ? 'production' : 'sandbox',
-    userId: requestData.USER_ID,
+    environment: cfg.isProduction ? 'production' : 'sandbox',
     channel: requestData.CHANNEL,
     amount: requestData.ORDER?.SUBTOTAL,
     orderId: requestData.ADDITIONAL_DATA?.REFERENCE_NUMBER
   });
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), HBL_TIMEOUT);
   try {
-
-    // ✅ FIX 5: Validate URLs before encrypting
     if (!requestData.RETURN_URL || !requestData.CANCEL_URL) {
       throw new Error('RETURN_URL and CANCEL_URL are required but missing');
     }
-    // ✅ ENCRYPT THE REQUEST DATA (except USER_ID)
-    let finalRequestData = requestData;
 
-    if (HBL_PUBLIC_KEY) {
-      console.log('🔐 Encrypting request parameters...');
-      finalRequestData = encryptRequestParameters(requestData, HBL_PUBLIC_KEY);
-      console.log('✅ Request parameters encrypted successfully');
-
-      // Log structure (not values) for debugging
-      console.log('📦 Encrypted request structure:', {
-        hasUserId: !!finalRequestData.USER_ID,
-        hasPassword: !!finalRequestData.PASSWORD,
-        hasReturnUrl: !!finalRequestData.RETURN_URL,
-        hasCancelUrl: !!finalRequestData.CANCEL_URL,
-        hasOrder: !!finalRequestData.ORDER,
-        hasAdditionalData: !!finalRequestData.ADDITIONAL_DATA
-      });
-    } else {
-      console.warn('⚠️ No HBL public key found - sending unencrypted data (this might fail)');
-    }
+    const finalRequestData = encryptRequestParameters(requestData, cfg.publicKey);
 
     const fetchOptions = {
       method: 'POST',
@@ -1509,32 +1358,23 @@ const callHBLPayAPI = async (requestData) => {
         'Accept': 'application/json',
         'User-Agent': 'NodeJS-HBLPay-Client/1.0'
       },
-      body: JSON.stringify(finalRequestData),  
-      timeout: 30000
+      body: JSON.stringify(finalRequestData),
+      agent: httpsAgent,
+      signal: controller.signal,
+      timeout: HBL_TIMEOUT
     };
 
-    // Add SSL bypass for sandbox environment
-    if (!isProduction) {
-      fetchOptions.agent = httpsAgent;
-    }
-
-    console.log('📤 Sending encrypted request to HBL...');
-    // Don't log the encrypted body as it will be unreadable
-
     const response = await fetch(apiUrl, fetchOptions);
-
     const responseText = await response.text();
-    console.log('📥 HBLPay Raw Response:', responseText);
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText} - ${responseText}`);
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
 
     let hblResponse;
     try {
       hblResponse = JSON.parse(responseText);
     } catch (parseError) {
-      console.error('❌ Failed to parse HBLPay response:', parseError);
       throw new Error('Invalid JSON response from HBLPay');
     }
 
@@ -1542,72 +1382,41 @@ const callHBLPayAPI = async (requestData) => {
       isSuccess: hblResponse.IsSuccess,
       responseCode: hblResponse.ResponseCode,
       responseMessage: hblResponse.ResponseMessage,
-      sessionId: hblResponse.Data?.SESSION_ID,
-      hasData: !!hblResponse.Data
+      hasSessionId: !!hblResponse.Data?.SESSION_ID
     });
 
     return hblResponse;
   } catch (error) {
-    console.error('❌ HBLPay API Error:', error);
-    
-    // ✅ FIX 6: Better error messages
+    console.error('❌ HBLPay API Error:', error.message);
     if (error.message.includes('RETURN_URL')) {
       throw new Error('Payment gateway configuration error: Return URL missing');
     }
-    
     throw new Error(`HBLPay API call failed: ${error.message}`);
+  } finally {
+    clearTimeout(timeoutId);
   }
 };
 
 // Build redirect URL
 const buildRedirectUrl = (sessionId) => {
-  const baseUrl = isProduction ? HBL_PRODUCTION_REDIRECT : HBL_SANDBOX_REDIRECT;
+  const cfg = getHblConfig();
+  const baseUrl = cfg.redirectUrl || '';
   const encodedSessionId = Buffer.from(sessionId).toString('base64');
   return `${baseUrl}${encodedSessionId}`;
 };
 
-
 // Create HBLPay payment session
 module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
-  console.log('📥 RAW REQUEST BODY:', JSON.stringify(req.body, null, 2));
-  
-  const { bookingData, userData, amount, currency = 'PKR', orderId, bookingId, quoteId } = req.body;
+  const { bookingData, userData, orderId, bookingId, quoteId } = req.body;
   const userId = req.user._id;
-
-  // Server-Side Pricing Verification (Zero Client-Side Leakage & Anti-Tampering)
-  const itemRateKey = bookingData?.items?.[0]?.rateKey || req.body.rateKey || null;
-  let validAmount = amount;
-  if (typeof validAmount === 'string') {
-    validAmount = parseFloat(validAmount);
-  }
-
-  if (quoteId || itemRateKey) {
-    const verified = await PricingEngine.getVerifiedAmount(quoteId, itemRateKey);
-    if (verified.valid && verified.amountPkr > 0) {
-      console.log(`🔒 [HBLPay] Using server-verified quote price: PKR ${verified.amountPkr} (client sent: ${amount})`);
-      validAmount = verified.amountPkr;
-    }
-  }
 
   console.log('🚀 Initiating HBLPay payment:', {
     userId: userId.toString(),
-    amount: validAmount,
-    amountType: typeof validAmount,
-    currency,
-    orderId: orderId || 'auto-generated',
     bookingId,
     quoteId,
-    userEmail: userData?.email,
-    hasBookingData: !!bookingData,
-    hasUserData: !!userData,
-    bookingDataKeys: bookingData ? Object.keys(bookingData) : [],
-    userDataKeys: userData ? Object.keys(userData) : []
+    currency: req.body.currency || 'PKR',
+    itemCount: bookingData?.items?.length || 0
   });
-
-  if (!validAmount || typeof validAmount !== 'number' || validAmount <= 0 || isNaN(validAmount)) {
-    console.error('❌ Invalid amount:', { amount, validAmount, type: typeof validAmount });
-    return ApiResponse.error(res, `Invalid payment amount: ${amount} (type: ${typeof amount})`, 400);
-  }
 
   if (!userData || !userData.email || !userData.firstName) {
     return ApiResponse.error(res, 'Invalid user data - email and name required', 400);
@@ -1621,73 +1430,57 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
     return ApiResponse.error(res, 'Booking ID is required', 400);
   }
 
-  // Verify booking
+  // Verify booking ownership and payment state
   let bookingRecord = null;
   try {
-  console.log('🔍 Looking for booking:', {
-    bookingId,
-    userId: userId.toString(),
-    userIdType: typeof userId
-  });
-
-  // ✅ CORRECT: Use userId field consistently
-  bookingRecord = await bookingModel.findOne({
-    _id: bookingId,
-     $or: [
-    { userId: userId },  // New field name
-    { user: userId }     // Old field name (what's actually in your DB)
-  ] // Using userId field name
-  });
+    bookingRecord = await bookingModel.findOne({
+      _id: bookingId,
+      $or: [
+        { userId: userId },
+        { user: userId }
+      ]
+    });
 
     if (!bookingRecord) {
-    console.error('❌ Booking not found:', {
-      bookingId,
-      userId: userId.toString(),
-      searchQuery: { _id: bookingId, userId: userId }  // ✅ FIXED: Changed from "user" to "userId"
-    });
-    const bookingWithoutUser = await bookingModel.findOne({ _id: bookingId });
-    if (bookingWithoutUser) {
-      console.error('❌ Booking exists but belongs to different user:', {
-        bookingUserId: bookingWithoutUser.userId?.toString(),  // ✅ FIXED: Changed from "user" to "userId"
-        requestUserId: userId.toString(),
-        match: bookingWithoutUser.userId?.toString() === userId.toString()
-      });
-      return ApiResponse.error(res, 'Booking access denied - belongs to different user', 403);
-    } else { 
-      console.error('❌ Booking does not exist at all');
+      const bookingWithoutUser = await bookingModel.findOne({ _id: bookingId });
+      if (bookingWithoutUser) {
+        return ApiResponse.error(res, 'Booking access denied - belongs to different user', 403);
+      }
       return ApiResponse.error(res, 'Booking not found', 404);
     }
+
+    if (
+      ['completed', 'paid'].includes(bookingRecord.payment?.status) ||
+      ['completed', 'paid'].includes(bookingRecord.paymentStatus)
+    ) {
+      return ApiResponse.error(res, 'This booking is already paid', 400);
+    }
+  } catch (error) {
+    console.error('❌ Error finding booking:', error.message);
+    return ApiResponse.error(res, 'Database error while finding booking: ' + error.message, 500);
   }
 
-  console.log('✅ Booking found:', {
-    bookingId: bookingRecord._id.toString(),
-    status: bookingRecord.status,
-    userId: bookingRecord.userId?.toString(),  // ✅ FIXED: Changed from "user" to "userId"
-    paymentStatus: bookingRecord.payment?.status || bookingRecord.paymentStatus
+  // Fail-closed server-side pricing verification (NEVER use req.body.amount)
+  const serverVerified = await resolveVerifiedPaymentAmount({
+    quoteId,
+    rateKey: req.body.rateKey,
+    items: bookingData.items,
+    bookingRecord,
+    bookingData
   });
 
-  // Check if booking is already paid
-  if (bookingRecord.payment?.status === 'paid' || bookingRecord.paymentStatus === 'paid') {
-    return ApiResponse.error(res, 'This booking is already paid', 400);
+  if (!serverVerified.valid || !serverVerified.amountPkr || serverVerified.amountPkr <= 0) {
+    return ApiResponse.error(res, serverVerified.error || 'Unable to verify payment amount from server pricing', serverVerified.statusCode || 400);
   }
 
-} catch (error) {
-  console.error('❌ Error finding booking:', error);
-  return ApiResponse.error(res, 'Database error while finding booking: ' + error.message, 500);
-}
-
- 
+  const paymentAmount = serverVerified.amountPkr;
+  const currency = serverVerified.currency || 'PKR';
 
   try {
     const finalOrderId = orderId || generateOrderId();
     const paymentId = generatePaymentId();
-    const paymentAmount = validAmount; // Use the validated amount
     const { currencyConversion } = req.body;
 
-    console.log('💰 Final payment amount:', { paymentAmount, type: typeof paymentAmount });
-    console.log('💱 Currency conversion:', currencyConversion);
-
-    // Create payment record
     const payment = new paymentModel({
       paymentId,
       userId,
@@ -1698,23 +1491,23 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
       paymentMethod: 'HBLPay',
       orderId: finalOrderId,
       billing: {
-      firstName: userData.firstName,
-      lastName: userData.lastName,
-      email: userData.email,
-      phone: userData.phone,
-      address: {
-        street: userData.address,
-        city: userData.city,
-        state: userData.state,
-        country: userData.country || 'PK',
-        postalCode: userData.postalCode
-      }
-    },
+        firstName: userData.firstName,
+        lastName: userData.lastName,
+        email: userData.email,
+        phone: userData.phone,
+        address: {
+          street: userData.address,
+          city: userData.city,
+          state: userData.state,
+          country: userData.country || 'PK',
+          postalCode: userData.postalCode
+        }
+      },
       userDetails: userData,
       bookingDetails: bookingData,
       currencyConversion: currencyConversion ? {
-        originalAmount: currencyConversion.retailAmount || currencyConversion.netAmount || currencyConversion.amountInEUR || validAmount,
-        originalCurrency: (currencyConversion.fromCurrency || currencyConversion.originalCurrency || req.body.currency || 'AED').toUpperCase(),
+        originalAmount: currencyConversion.retailAmount || currencyConversion.netAmount || currencyConversion.amountInEUR || paymentAmount,
+        originalCurrency: (currencyConversion.fromCurrency || currencyConversion.originalCurrency || 'AED').toUpperCase(),
         exchangeRate: currencyConversion.exchangeRate,
         commissionPercentage: currencyConversion.commissionPercentage || 0,
         serviceChargePercentage: currencyConversion.serviceChargePercentage || currencyConversion.transactionFeePercentage || 1,
@@ -1727,49 +1520,29 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
       createdAt: new Date(),
       expiresAt: new Date(Date.now() + 30 * 60 * 1000),
       gateway: {
-      provider: 'HBLPay',
-      orderRefNumber: finalOrderId
-    },
-    
-    // Metadata
-    metadata: {
-      source: 'web',
-      ipAddress: req.ip,
-      userAgent: req.get('User-Agent')
-    },
-    
-    // Timestamps
-    initiatedAt: new Date(),
-    expiredAt: new Date(Date.now() + 30 * 60 * 1000) // 30 minutes
+        provider: 'HBLPay',
+        orderRefNumber: finalOrderId
+      },
+      metadata: {
+        source: 'web',
+        ipAddress: req.ip,
+        userAgent: req.get('User-Agent')
+      },
+      initiatedAt: new Date(),
+      expiredAt: new Date(Date.now() + 30 * 60 * 1000)
     });
 
     await payment.save();
-    console.log('💾 Payment record created:', paymentId);
 
-    // Build and call HBL API
-    console.log('🛠️ Building HBL request with:', {
+    const hblRequest = buildHBLPayRequest({
       amount: paymentAmount,
       currency,
       orderId: finalOrderId,
-      hasBookingData: !!bookingData,
-      hasUserData: !!userData
-    });
-    
-    const hblRequest = buildHBLPayRequest({
-      amount: paymentAmount,
-      currency: currency,
-      orderId: finalOrderId,
-      bookingData: bookingData,
-      userData: userData
+      bookingData,
+      userData
     }, userId);
 
-    console.log('📤 HBL Request built, calling API...');
     const hblResponse = await callHBLPayAPI(hblRequest);
-    console.log('📥 HBL Response received:', { 
-      IsSuccess: hblResponse.IsSuccess, 
-      ResponseCode: hblResponse.ResponseCode,
-      ResponseMessage: hblResponse.ResponseMessage 
-    }); 
 
     if (!hblResponse.IsSuccess) {
       await payment.updateOne({
@@ -1779,13 +1552,8 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
         updatedAt: new Date()
       });
 
-      console.error('❌ HBLPay request failed:', {
-        responseCode: hblResponse.ResponseCode,
-        responseMessage: hblResponse.ResponseMessage
-      });
-
-      return ApiResponse.error(res, 
-        `Payment gateway error: ${hblResponse.ResponseMessage}`, 
+      return ApiResponse.error(res,
+        `Payment gateway error: ${hblResponse.ResponseMessage}`,
         502
       );
     }
@@ -1798,33 +1566,24 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
         updatedAt: new Date()
       });
 
-      console.error('❌ No SESSION_ID in HBLPay response:', hblResponse);
       return ApiResponse.error(res, 'Failed to create payment session', 502);
     }
 
     const sessionId = hblResponse.Data.SESSION_ID;
 
-    // Update payment with session ID
     await payment.updateOne({
       sessionId: sessionId,
+      'gateway.sessionId': sessionId,
       transactionId: sessionId,
-      orderRefNumber: finalOrderId,
+      'gateway.orderRefNumber': finalOrderId,
       gatewayResponse: hblResponse,
       updatedAt: new Date()
     });
 
-    // Build redirect URL
     const paymentUrl = buildRedirectUrl(sessionId);
 
-    console.log('✅ Payment session created successfully:', {
-      paymentId,
-      sessionId: sessionId,
-      paymentUrl,
-      bookingId: bookingRecord._id
-    });
-
     return ApiResponse.success(res, {
-      sessionId: sessionId,
+      sessionId,
       paymentUrl,
       paymentId,
       orderId: finalOrderId,
@@ -1833,9 +1592,8 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
       expiresAt: payment.expiresAt,
       bookingId: bookingRecord._id
     }, 'Payment session created successfully');
-
   } catch (error) {
-    console.error('❌ Payment initiation error:', error);
+    console.error('❌ Payment initiation error:', error.message);
     return ApiResponse.error(res, error.message || 'Failed to initiate payment', 500);
   }
 });
@@ -1858,148 +1616,144 @@ const validateUserDataForPayment = (userData) => {
   return true;
 };
 
-// Handle payment return/callback
+// Handle payment return/callback (deprecated unsigned endpoint — always reject unverified calls)
 module.exports.handlePaymentReturn = asyncErrorHandler(async (req, res) => {
-  const callbackData = { ...req.query, ...req.body };
+  return ApiResponse.error(res, 'Unsigned payment return callback is disabled; use RSA-encrypted /success or HMAC-signed /webhook', 403);
+});
 
-  console.log('📥 Payment callback received:', {
-    method: req.method,
-    query: req.query,
-    body: req.body,
-    sessionId: callbackData.SESSION_ID
+// Handle webhook notifications (HMAC-SHA256 verified, fail-closed, idempotent)
+module.exports.handleWebhook = asyncErrorHandler(async (req, res) => {
+  const webhookSecret = process.env.HBL_WEBHOOK_SECRET;
+  if (!webhookSecret) {
+    return ApiResponse.error(res, 'Webhook secret not configured', 503);
+  }
+
+  const rawSig = req.headers['x-hbl-signature'] || req.headers['x-signature'];
+  if (!rawSig) {
+    return ApiResponse.error(res, 'Missing webhook signature', 401);
+  }
+
+  const cleanSig = String(rawSig).replace(/^sha256=/i, '').trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(cleanSig)) {
+    return ApiResponse.error(res, 'Invalid webhook signature format', 401);
+  }
+
+  const payloadForHmac = req.rawBody
+    ? (Buffer.isBuffer(req.rawBody) ? req.rawBody : String(req.rawBody))
+    : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {}));
+
+  const expectedHex = crypto
+    .createHmac('sha256', webhookSecret)
+    .update(payloadForHmac)
+    .digest('hex')
+    .toLowerCase();
+
+  const sigBuf = Buffer.from(cleanSig, 'utf8');
+  const expectedBuf = Buffer.from(expectedHex, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return ApiResponse.error(res, 'Invalid webhook signature', 401);
+  }
+
+  const webhookData = (req.body && typeof req.body === 'object') ? req.body : {};
+  const {
+    SESSION_ID,
+    PAYMENT_STATUS,
+    REFERENCE_NUMBER,
+    ORDER_REF_NUMBER,
+    RESPONSE_CODE,
+    RESPONSE_MESSAGE,
+    TRANSACTION_ID,
+    TXN_ID,
+    PAYMENT_TYPE,
+    CARD_NUM_MASKED
+  } = webhookData;
+
+  console.log('🔔 Verified webhook received:', {
+    hasSessionId: !!SESSION_ID,
+    orderRef: ORDER_REF_NUMBER || REFERENCE_NUMBER || null,
+    status: PAYMENT_STATUS || null,
+    responseCode: RESPONSE_CODE || null
   });
 
   try {
-    const { SESSION_ID, PAYMENT_STATUS, REFERENCE_NUMBER, AMOUNT } = callbackData;
-
-    if (!SESSION_ID) {
-      console.error('❌ No SESSION_ID in callback');
-      return res.redirect(`${process.env.FRONTEND_URL}/payment/failed?error=missing_session_id`);
-    }
-
-    // Find payment by session ID
-    const payment = await paymentModel.findOne({
-      $or: [
+    const orConditions = [];
+    if (SESSION_ID) {
+      orConditions.push(
         { sessionId: SESSION_ID },
-        { transactionId: SESSION_ID },
-        { paymentId: REFERENCE_NUMBER }
-      ]
-    });
-
-    if (!payment) {
-      console.error('❌ Payment not found for session:', SESSION_ID);
-      return res.redirect(`${process.env.FRONTEND_URL}/payment/failed?error=payment_not_found`);
+        { 'gateway.sessionId': SESSION_ID },
+        { transactionId: SESSION_ID }
+      );
+    }
+    const orderRef = ORDER_REF_NUMBER || REFERENCE_NUMBER;
+    if (orderRef) {
+      orConditions.push(
+        { 'gateway.orderRefNumber': orderRef },
+        { orderId: orderRef },
+        { paymentId: orderRef }
+      );
     }
 
-    console.log('💳 Processing payment callback:', {
-      paymentId: payment.paymentId,
-      currentStatus: payment.status,
-      callbackStatus: PAYMENT_STATUS,
-      amount: AMOUNT
-    });
+    if (orConditions.length === 0) {
+      return ApiResponse.error(res, 'Missing payment identifier in webhook payload', 400);
+    }
 
-    // Update payment based on status
-    if (PAYMENT_STATUS === 'SUCCESS' || PAYMENT_STATUS === 'COMPLETED') {
+    const payment = await paymentModel.findOne({ $or: orConditions });
+    if (!payment) {
+      return ApiResponse.error(res, 'Payment not found', 404);
+    }
+
+    if (payment.status === 'completed') {
+      return ApiResponse.success(res, { received: true, alreadyProcessed: true }, 'Webhook already processed');
+    }
+
+    const normalizedStatus = String(PAYMENT_STATUS || '').toUpperCase();
+    const normalizedCode = String(RESPONSE_CODE ?? '').trim();
+    const isSuccess = ['SUCCESS', 'COMPLETED'].includes(normalizedStatus) || ['0', '00', '100'].includes(normalizedCode);
+    const isFailure = ['FAILED', 'DECLINED'].includes(normalizedStatus) || (normalizedCode !== '' && !['0', '00', '100'].includes(normalizedCode));
+
+    if (!['pending', 'processing', 'initiated'].includes(payment.status)) {
+      return ApiResponse.success(res, { received: true, status: payment.status }, 'Webhook acknowledged');
+    }
+
+    if (isSuccess) {
+      const finalization = await finalizeConfirmedPayment(payment, {
+        transactionId: TRANSACTION_ID || TXN_ID || SESSION_ID,
+        responseCode: normalizedCode || '0',
+        responseMessage: RESPONSE_MESSAGE || normalizedStatus,
+        paymentType: PAYMENT_TYPE,
+        cardMasked: CARD_NUM_MASKED,
+        gatewayResponse: webhookData,
+        via: 'webhook'
+      });
+      console.log('✅ Payment updated via verified webhook:', payment.paymentId, finalization.bookingStatus);
+      return ApiResponse.success(res, {
+        received: true,
+        alreadyProcessed: finalization.alreadyProcessed,
+        bookingStatus: finalization.bookingStatus
+      }, 'Webhook processed');
+    }
+
+    if (isFailure) {
       await payment.updateOne({
-        status: 'completed',
-        paidAt: new Date(),
-        gatewayResponse: callbackData,
+        status: 'failed',
+        failedAt: new Date(),
+        failureReason: RESPONSE_MESSAGE || normalizedStatus || `CODE_${normalizedCode}`,
+        gatewayResponse: webhookData,
         updatedAt: new Date()
       });
 
-      // Update booking if exists
       if (payment.bookingId) {
         await bookingModel.findByIdAndUpdate(payment.bookingId, {
-          paymentStatus: 'paid',
-          status: 'confirmed',
+          'payment.status': 'failed',
           updatedAt: new Date()
         });
       }
-
-      console.log('✅ Payment completed successfully:', payment.paymentId);
-
-      // Send success notification
-      try {
-        await notificationService.sendPaymentConfirmation(payment);
-      } catch (notifError) {
-        console.warn('⚠️ Failed to send notification:', notifError.message);
-      }
-
-      return res.redirect(`${process.env.FRONTEND_URL}/payment/success?sessionId=${SESSION_ID}&paymentId=${payment.paymentId}`);
-
-    } else if (PAYMENT_STATUS === 'FAILED' || PAYMENT_STATUS === 'DECLINED') {
-      await payment.updateOne({
-        status: 'failed',
-        failureReason: PAYMENT_STATUS,
-        gatewayResponse: callbackData,
-        updatedAt: new Date()
-      });
-
-      console.log('❌ Payment failed:', payment.paymentId);
-      return res.redirect(`${process.env.FRONTEND_URL}/payment/failed?sessionId=${SESSION_ID}&reason=${PAYMENT_STATUS}`);
-
-    } else if (PAYMENT_STATUS === 'CANCELLED') {
-      await payment.updateOne({
-        status: 'cancelled',
-        gatewayResponse: callbackData,
-        updatedAt: new Date()
-      });
-
-      console.log('⚠️ Payment cancelled:', payment.paymentId);
-      return res.redirect(`${process.env.FRONTEND_URL}/payment/cancelled?sessionId=${SESSION_ID}`);
-
-    } else {
-      // Unknown status
-      console.warn('⚠️ Unknown payment status:', PAYMENT_STATUS);
-      return res.redirect(`${process.env.FRONTEND_URL}/payment/pending?sessionId=${SESSION_ID}&status=${PAYMENT_STATUS}`);
-    }
-
-  } catch (error) {
-    console.error('❌ Payment callback error:', error);
-    return res.redirect(`${process.env.FRONTEND_URL}/payment/failed?error=callback_error`);
-  }
-});
-
-// Add this to your payment.controller.js
-
-
-
-
-// Handle webhook notifications
-module.exports.handleWebhook = asyncErrorHandler(async (req, res) => {
-  const webhookData = req.body;
-
-  console.log('🔔 Webhook received:', webhookData);
-
-  try {
-    const { SESSION_ID, PAYMENT_STATUS, REFERENCE_NUMBER } = webhookData;
-
-    if (SESSION_ID) {
-      const payment = await paymentModel.findOne({
-        $or: [
-          { sessionId: SESSION_ID },
-          { transactionId: SESSION_ID },
-          { paymentId: REFERENCE_NUMBER }
-        ]
-      });
-
-      if (payment && payment.status === 'pending') {
-        if (PAYMENT_STATUS === 'SUCCESS' || PAYMENT_STATUS === 'COMPLETED') {
-          await payment.updateOne({
-            status: 'completed',
-            paidAt: new Date(),
-            gatewayResponse: webhookData,
-            updatedAt: new Date()
-          });
-
-          console.log('✅ Payment updated via webhook:', payment.paymentId);
-        }
-      }
+      return ApiResponse.success(res, { received: true, status: 'failed' }, 'Webhook failure recorded');
     }
 
     return ApiResponse.success(res, { received: true }, 'Webhook processed');
   } catch (error) {
-    console.error('❌ Webhook error:', error);
+    console.error('❌ Webhook error:', error.message);
     return ApiResponse.error(res, 'Webhook processing failed', 500);
   }
 });
@@ -2009,17 +1763,27 @@ module.exports.verifyPayment = asyncErrorHandler(async (req, res) => {
   const { sessionId, paymentId } = req.params;
   const userId = req.user._id;
 
+  const orConditions = [];
+  if (sessionId) {
+    orConditions.push(
+      { sessionId },
+      { 'gateway.sessionId': sessionId },
+      { transactionId: sessionId }
+    );
+  }
+  if (paymentId) {
+    orConditions.push({ paymentId });
+  }
+
+  if (orConditions.length === 0) {
+    return ApiResponse.error(res, 'Session ID or Payment ID is required', 400);
+  }
+
   try {
     const payment = await paymentModel.findOne({
       $and: [
         { userId },
-        {
-          $or: [
-            { sessionId },
-            { paymentId },
-            { transactionId: sessionId }
-          ]
-        }
+        { $or: orConditions }
       ]
     });
 
@@ -2037,7 +1801,7 @@ module.exports.verifyPayment = asyncErrorHandler(async (req, res) => {
     }, 'Payment status retrieved');
 
   } catch (error) {
-    console.error('❌ Payment verification error:', error);
+    console.error('❌ Payment verification error:', error.message);
     return ApiResponse.error(res, 'Failed to verify payment', 500);
   }
 });
@@ -2100,80 +1864,111 @@ module.exports.getPaymentDetails = asyncErrorHandler(async (req, res) => {
   }
 });
 
-// Process refund
+// Process refund (Admin only via requireAdmin middleware)
 module.exports.processRefund = asyncErrorHandler(async (req, res) => {
   const { paymentId } = req.params;
   const { amount, reason } = req.body;
-  const userId = req.user._id;
+  const adminUserId = req.user._id;
 
   try {
     const payment = await paymentModel.findOne({
       paymentId,
-      userId,
-      status: 'completed'
+      status: 'completed',
+      isDeleted: { $ne: true }
     });
 
     if (!payment) {
       return ApiResponse.error(res, 'Payment not found or not eligible for refund', 404);
     }
 
-    if (amount > payment.amount) {
-      return ApiResponse.error(res, 'Refund amount cannot exceed payment amount', 400);
+    const numericAmount = Number(amount);
+    const refundable = payment.refundableAmount ?? (payment.amount - (payment.refund?.amount || 0));
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > refundable) {
+      return ApiResponse.error(res, 'Refund amount exceeds refundable payment amount', 400);
     }
 
-    // Update the payment record
+    const isFullRefund = numericAmount === payment.amount;
+    const totalRefunded = (payment.refund?.amount || 0) + numericAmount;
+    const refundTransactionId = `REF_${payment.paymentId}_${Date.now()}`;
+    const now = new Date();
+
     await payment.updateOne({
-      status: 'refunded',
-      refundAmount: amount,
-      refundReason: reason,
-      refundedAt: new Date(),
-      updatedAt: new Date()
+      status: isFullRefund ? 'refunded' : 'partially_refunded',
+      'refund.amount': totalRefunded,
+      'refund.reason': reason,
+      'refund.refundedAt': now,
+      'refund.refundStatus': 'processed',
+      'refund.refundedBy': adminUserId,
+      'refund.refundTransactionId': refundTransactionId,
+      updatedAt: now
     });
+
+    if (payment.bookingId) {
+      await bookingModel.findByIdAndUpdate(payment.bookingId, {
+        'payment.status': isFullRefund ? 'refunded' : 'partial_refund',
+        'payment.refundedAmount': totalRefunded,
+        'payment.refundDate': now,
+        ...(isFullRefund ? { status: 'refunded' } : {}),
+        updatedAt: now
+      });
+    }
 
     console.log('💰 Refund processed:', {
       paymentId,
-      refundAmount: amount,
-      reason
+      refundAmount: numericAmount,
+      isFullRefund,
+      adminId: adminUserId.toString()
     });
 
     return ApiResponse.success(res, {
       paymentId,
-      refundAmount: amount,
-      status: 'refunded'
+      refundAmount: numericAmount,
+      refundTransactionId,
+      status: isFullRefund ? 'refunded' : 'partially_refunded'
     }, 'Refund processed successfully');
 
   } catch (error) {
-    console.error('❌ Refund error:', error);
+    console.error('❌ Refund error:', error.message);
     return ApiResponse.error(res, 'Failed to process refund', 500);
   }
 });
 
 // Add validation function
 function validateConfiguration() {
+  const cfg = getHblConfig();
   const required = {
-    HBLPAY_USER_ID,
-    HBLPAY_PASSWORD,
-    HBL_SANDBOX_URL: HBL_SANDBOX_URL || HBL_PRODUCTION_URL,
-    HBL_SANDBOX_REDIRECT: HBL_SANDBOX_REDIRECT || HBL_PRODUCTION_REDIRECT
+    HBLPAY_USER_ID: cfg.userId,
+    HBLPAY_PASSWORD: cfg.password,
+    HBL_API_URL: cfg.apiUrl,
+    HBL_REDIRECT_URL: cfg.redirectUrl
   };
 
-  for (const [key, value] of Object.entries(required)) {
-    if (!value) {
-      throw new Error(`Missing required configuration: ${key}`);
-    }
-  }
+  const missing = Object.entries(required)
+    .filter(([, value]) => !value)
+    .map(([key]) => key);
+
+  return {
+    configured: missing.length === 0,
+    missing,
+    cfg
+  };
 }
 
 // Health check with decryption validation
 module.exports.healthCheck = asyncErrorHandler(async (req, res) => {
   try {
-    validateConfiguration();
+    const configCheck = validateConfiguration();
+    const cfg = configCheck.cfg;
 
-    // Test decryption function availability
+    if (!configCheck.configured && process.env.NODE_ENV === 'production') {
+      return ApiResponse.error(res, `Payment gateway configuration error: Missing ${configCheck.missing.join(', ')}`, 503);
+    }
+
     const decryptionTest = {
-      functionAvailable: typeof decryptHBLResponseEnhanced === 'function',
-      nodeRsaAvailable: !!NodeRSA,
-      privateKeyConfigured: !!process.env.MERCHANT_PRIVATE_KEY_PEM
+      functionAvailable: typeof decryptHBLResponseNodeForge === 'function' && typeof enhancedDecryptionNative === 'function',
+      nativeCryptoAvailable: typeof crypto?.privateDecrypt === 'function',
+      nodeForgeAvailable: !!forge,
+      privateKeyConfigured: !!cfg.privateKey
     };
 
     return ApiResponse.success(res, {
@@ -2181,18 +1976,20 @@ module.exports.healthCheck = asyncErrorHandler(async (req, res) => {
       timestamp: new Date().toISOString(),
       environment: process.env.NODE_ENV,
       gateway: 'HBLPay',
-      version: '2.0.0', // Updated version with new decryption
+      version: '2.0.0',
       configuration: {
-        userId: !!HBLPAY_USER_ID,
-        password: !!HBLPAY_PASSWORD,
-        publicKey: !!HBL_PUBLIC_KEY,
-        privateKey: !!process.env.MERCHANT_PRIVATE_KEY_PEM,
-        apiUrl: isProduction ? HBL_PRODUCTION_URL : HBL_SANDBOX_URL,
-        redirectUrl: isProduction ? HBL_PRODUCTION_REDIRECT : HBL_SANDBOX_REDIRECT
+        configured: configCheck.configured,
+        missing: configCheck.missing,
+        userId: !!cfg.userId,
+        password: !!cfg.password,
+        publicKey: !!cfg.publicKey,
+        privateKey: !!cfg.privateKey,
+        apiUrl: cfg.apiUrl || null,
+        redirectUrl: cfg.redirectUrl || null
       },
       decryption: decryptionTest
     }, 'Payment gateway is healthy with updated decryption');
-    
+
   } catch (error) {
     return ApiResponse.error(res, 'Payment gateway configuration error: ' + error.message, 503);
   }
@@ -2368,38 +2165,8 @@ module.exports.extractHBLData = (req, res) => {
 };
 
 module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
-  const startTime = Date.now();
-  const { bookingData, userData, amount, bookingId, currencyConversion, quoteId } = req.body;
-  const effectiveCurrency = req.body.currency || bookingData?.currency || bookingData?.items?.[0]?.currency || 'PKR';
-  const currency = effectiveCurrency;
+  const { bookingData, userData, bookingId, currencyConversion, quoteId } = req.body;
   const userId = req.user._id;
-
-  // Server-Side Pricing Verification (Zero Client-Side Leakage & Anti-Tampering)
-  const itemRateKey = bookingData?.items?.[0]?.rateKey || req.body.rateKey || null;
-  let validAmount = typeof amount === 'number' ? amount : parseFloat(amount) || 0;
-
-  if (quoteId || itemRateKey) {
-    const verified = await PricingEngine.getVerifiedAmount(quoteId, itemRateKey);
-    if (verified.valid && verified.amountPkr > 0) {
-      console.log(`🔒 [PayOnSite] Using server-verified quote price: PKR ${verified.amountPkr} (client sent: ${amount})`);
-      validAmount = verified.amountPkr;
-    }
-  }
-
-  console.log('🏨 Creating Pay on Site booking:', {
-    userId: userId.toString(),
-    amount: validAmount,
-    currency,
-    bookingId,
-    quoteId,
-    userEmail: userData?.email
-  });
-
-  // ✅ VALIDATION
-  if (!validAmount || typeof validAmount !== 'number' || validAmount <= 0) {
-    console.error('❌ Invalid amount:', { amount, validAmount, type: typeof validAmount });
-    return ApiResponse.error(res, `Invalid payment amount: ${amount}`, 400);
-  }
 
   if (!userData || !userData.email || !userData.firstName) {
     return ApiResponse.error(res, 'Invalid user data - email and name required', 400);
@@ -2409,34 +2176,393 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     return ApiResponse.error(res, 'Invalid booking data - items required', 400);
   }
 
-  if (!bookingId) {
-    return ApiResponse.error(res, 'Booking ID is required', 400);
+  // If bookingId is a MongoDB ObjectId, verify booking ownership and state
+  let bookingRecord = null;
+  if (bookingId && mongoose.Types.ObjectId.isValid(bookingId)) {
+    bookingRecord = await bookingModel.findOne({
+      _id: bookingId,
+      $or: [{ userId }, { user: userId }]
+    });
+    if (!bookingRecord) {
+      const existingOther = await bookingModel.findOne({ _id: bookingId });
+      if (existingOther) {
+        return ApiResponse.error(res, 'Booking access denied - belongs to different user', 403);
+      }
+      return ApiResponse.error(res, 'Booking not found', 404);
+    }
+
+    if (
+      ['completed', 'paid'].includes(bookingRecord.payment?.status) ||
+      ['completed', 'paid'].includes(bookingRecord.paymentStatus)
+    ) {
+      return ApiResponse.error(res, 'This booking is already paid', 400);
+    }
+    if (['confirmed', 'cancelled', 'expired', 'refunded', 'completed'].includes(bookingRecord.status)) {
+      return ApiResponse.error(res, `Cannot create Pay on Site payment for ${bookingRecord.status} booking`, 400);
+    }
   }
 
-  // ✅ SKIP BOOKING VERIFICATION FOR HOTELBEDS (external API bookings)
-  // Hotelbeds bookings are created directly via their API and don't exist in MongoDB
-  console.log('ℹ️ Skipping MongoDB booking verification for Hotelbeds booking:', bookingId);
+  const isTransfer = (bookingData.bookingType || req.body.bookingType) === 'transfer' ||
+    (typeof bookingId === 'string' && bookingId.startsWith('TRANSFER_')) ||
+    bookingRecord?.bookingType === 'transfer';
 
-  // ✅ CREATE PAYMENT RECORD
+  let paymentAmount = 0;
+  let currency = 'PKR';
+  let resolvedConversion = currencyConversion || null;
+
+  if (isTransfer && !bookingRecord) {
+    // Verify transfer price server-side via Quote / HBX availability + currencyService.convertCurrency (never req.body.amount)
+    const primaryRateKey = req.body.rateKey || bookingData.items?.[0]?.rateKey || null;
+    let verifiedTransfer = false;
+
+    if (quoteId || primaryRateKey) {
+      const qv = await PricingEngine.getVerifiedAmount(quoteId || null, primaryRateKey);
+      if (qv.valid && qv.amountPkr > 0) {
+        paymentAmount = Math.ceil(Number(qv.amountPkr));
+        currency = (qv.quote?.displayCurrency || 'PKR').toUpperCase();
+        verifiedTransfer = true;
+      }
+    }
+
+    if (!verifiedTransfer) {
+      try {
+        const avail = await hotelbedsTransfersService.checkAvailability({
+          rateKey: primaryRateKey,
+          transfers: bookingData.items.map(item => ({
+            rateKey: item.rateKey || primaryRateKey,
+            transferDetails: [{
+              date: item.pickupDate || bookingData.pickupDate || bookingData.checkIn,
+              time: item.pickupTime || bookingData.pickupTime || '10:00'
+            }]
+          }))
+        });
+        const supplierAmt = Number(avail?.price?.amount ?? avail?.services?.[0]?.price?.totalAmount ?? 0);
+        const supplierCur = (avail?.price?.currency || avail?.services?.[0]?.price?.currencyId || 'EUR').toUpperCase();
+        if (Number.isFinite(supplierAmt) && supplierAmt > 0) {
+          if (supplierCur === 'PKR') {
+            paymentAmount = Math.ceil(supplierAmt);
+          } else {
+            const converted = await currencyService.convertCurrency(supplierAmt, supplierCur);
+            if (!converted || !Number.isFinite(converted.totalPKR) || converted.totalPKR <= 0) {
+              return ApiResponse.error(res, 'Unable to convert transfer amount to PKR', 502);
+            }
+            paymentAmount = Math.ceil(converted.totalPKR);
+            resolvedConversion = converted;
+          }
+          currency = 'PKR';
+          verifiedTransfer = true;
+        }
+      } catch (availErr) {
+        const errStatus = availErr.status || availErr.response?.status || 502;
+        return ApiResponse.error(res, availErr.message || 'Unable to verify transfer pricing from supplier', errStatus >= 400 && errStatus < 600 ? errStatus : 502);
+      }
+    }
+
+    if (!verifiedTransfer || !Number.isFinite(paymentAmount) || paymentAmount <= 0) {
+      return ApiResponse.error(res, 'Unable to verify server transfer pricing', 400);
+    }
+  } else {
+    // Fail-closed server-side pricing verification (NEVER fall back to client req.body.amount)
+    const serverVerified = await resolveVerifiedPaymentAmount({
+      quoteId,
+      rateKey: req.body.rateKey,
+      items: bookingData.items,
+      bookingRecord,
+      bookingData
+    });
+
+    if (!serverVerified.valid || !serverVerified.amountPkr || serverVerified.amountPkr <= 0) {
+      return ApiResponse.error(res, serverVerified.error || 'Unable to verify payment amount from server pricing', serverVerified.statusCode || 400);
+    }
+
+    paymentAmount = serverVerified.amountPkr;
+    currency = serverVerified.currency || 'PKR';
+  }
+
+  console.log('🏨 Creating Pay on Site booking:', {
+    userId: userId.toString(),
+    amount: paymentAmount,
+    currency,
+    bookingType: isTransfer ? 'transfer' : (bookingData.bookingType || 'hotel'),
+    bookingId: bookingId || null,
+    quoteId: quoteId || null
+  });
+
   try {
     const paymentId = generatePaymentId();
     const orderId = generateOrderId();
-    const paymentAmount = validAmount;
+    const hotelbedsBookingRequest = bookingData.hotelbedsBookingRequest || null;
+    const Booking = require('../models/booking.model');
 
-    if (isNaN(paymentAmount) || paymentAmount <= 0) {
-      return ApiResponse.error(res, `Invalid payment amount: ${paymentAmount}`, 400);
+    let newBooking = bookingRecord;
+
+    if (!newBooking) {
+      if (isTransfer) {
+        const bookingTimestamp = Date.now().toString().slice(-8);
+        const bookingRandom = Math.random().toString(36).substr(2, 4).toUpperCase();
+        const bookingReference = `T${bookingTimestamp}${bookingRandom}`;
+        const pickupDateVal = bookingData.pickupDate || bookingData.checkIn || bookingData.items?.[0]?.pickupDate;
+        const parsedPickupDate = pickupDateVal ? new Date(pickupDateVal) : new Date();
+        const primaryRateKey = req.body.rateKey || bookingData.items?.[0]?.rateKey || null;
+
+        newBooking = await Booking.create({
+          user: userId,
+          bookingType: 'transfer',
+          bookingReference,
+          status: 'pending',
+          currencyConversion: resolvedConversion ? {
+            ...resolvedConversion,
+            originalCurrency: (resolvedConversion.fromCurrency || resolvedConversion.originalCurrency || 'EUR').toUpperCase()
+          } : {
+            originalAmount: paymentAmount,
+            originalCurrency: 'PKR',
+            conversionDate: new Date()
+          },
+          pricing: {
+            basePrice: paymentAmount,
+            totalAmount: paymentAmount,
+            currency: 'PKR',
+            taxes: 0,
+            fees: 0,
+            discounts: 0
+          },
+          transferBooking: {
+            rateKey: primaryRateKey,
+            holder: {
+              name: userData.firstName,
+              surname: userData.lastName,
+              email: userData.email,
+              phone: userData.phone || ''
+            },
+            transfers: (bookingData.items || []).map(item => ({
+              transferType: item.transferType || 'PRIVATE',
+              vehicle: item.vehicle || item.name || 'Transfer Vehicle',
+              pickupDate: item.pickupDate ? new Date(item.pickupDate) : parsedPickupDate,
+              pickupTime: item.pickupTime || bookingData.pickupTime || '10:00',
+              pickupLocation: { description: item.from || '' },
+              dropoffLocation: { description: item.to || '' }
+            })),
+            clientReference: bookingData.clientReference || bookingReference,
+            confirmationNumber: null
+          },
+          guestInfo: {
+            primaryGuest: {
+              firstName: userData.firstName,
+              lastName: userData.lastName,
+              email: userData.email,
+              phone: userData.phone || ''
+            },
+            totalGuests: {
+              adults: bookingData.guests || 1,
+              children: 0,
+              infants: 0
+            }
+          },
+          payment: {
+            method: 'pay_on_site',
+            status: 'pending',
+            paidAmount: 0
+          },
+          travelDates: {
+            departureDate: parsedPickupDate,
+            returnDate: parsedPickupDate,
+            duration: 1
+          },
+          source: {
+            platform: 'web'
+          }
+        });
+      } else {
+        const { getHotelContent } = require('../services/hotelbeds.content.service');
+
+        let hotelCode = null;
+        if (hotelbedsBookingRequest?.rooms?.[0]?.rateKey) {
+          const rateKeyParts = hotelbedsBookingRequest.rooms[0].rateKey.split('|');
+          if (rateKeyParts.length >= 5) hotelCode = rateKeyParts[4];
+        }
+        if (!hotelCode && bookingData.items?.[0]?.id) {
+          const idParts = String(bookingData.items[0].id).split('-');
+          if (idParts.length >= 1 && /^\d+$/.test(idParts[0])) hotelCode = idParts[0];
+        }
+
+        let hotelContent = null;
+        if (hotelCode) {
+          try {
+            hotelContent = await getHotelContent(hotelCode);
+          } catch (contentErr) {
+            console.warn('⚠️ [CONTENT-API] Failed to fetch hotel content:', contentErr.message);
+          }
+        }
+
+        const checkInDate = bookingData.checkIn ? new Date(bookingData.checkIn) : null;
+        const checkOutDate = bookingData.checkOut ? new Date(bookingData.checkOut) : null;
+        const nights = (checkInDate && checkOutDate)
+          ? Math.max(1, Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24)))
+          : 1;
+
+        const bookingRefPrefix = 'H';
+        const bookingTimestamp = Date.now().toString().slice(-8);
+        const bookingRandom = Math.random().toString(36).substr(2, 4).toUpperCase();
+        const bookingReference = `${bookingRefPrefix}${bookingTimestamp}${bookingRandom}`;
+
+        const builtRooms = [];
+        (bookingData.items || []).forEach((item, idx) => {
+          const hbRoom = hotelbedsBookingRequest?.rooms?.[idx];
+          const paxes = hbRoom?.paxes || [];
+          const childAges = paxes.filter(p => p.type === 'CH').map(p => p.age);
+          const adults = item.adults || paxes.filter(p => p.type === 'AD').length || bookingData.guests || 1;
+          const children = item.children || paxes.filter(p => p.type === 'CH').length || 0;
+          const roomTotal = parseFloat(item.pricePkr) || parseFloat(item.totalPrice) || parseFloat(item.price) || 0;
+
+          builtRooms.push({
+            roomName: item.roomName || item.name || `Room ${idx + 1}`,
+            roomCode: item.roomCode || null,
+            boardName: item.boardName || item.board || 'Room Only',
+            rateComments: item.rateComments || null,
+            adults,
+            children,
+            childAges: item.childAges?.length > 0 ? item.childAges : (childAges.length > 0 ? childAges : []),
+            netPrice: roomTotal,
+            sellingPrice: roomTotal,
+            paymentType: 'AT_HOTEL',
+            cancellationPolicies: item.cancellationPolicies || [],
+            taxes: item.taxes || null,
+            rateClass: item.rateClass || null,
+            paxes
+          });
+        });
+
+        if (builtRooms.length === 0 && hotelbedsBookingRequest?.rooms) {
+          hotelbedsBookingRequest.rooms.forEach((hbRoom, idx) => {
+            const paxes = hbRoom.paxes || [];
+            const childAges = paxes.filter(p => p.type === 'CH').map(p => p.age);
+            const adults = paxes.filter(p => p.type === 'AD').length || bookingData.guests || 1;
+            const children = paxes.filter(p => p.type === 'CH').length || 0;
+            builtRooms.push({
+              roomName: hbRoom.name || `Room ${idx + 1}`,
+              roomCode: hbRoom.code || null,
+              boardName: 'Room Only',
+              rateComments: null,
+              adults,
+              children,
+              childAges,
+              netPrice: 0,
+              sellingPrice: 0,
+              paymentType: 'AT_HOTEL',
+              cancellationPolicies: [],
+              taxes: null,
+              rateClass: null,
+              paxes
+            });
+          });
+        }
+
+        const resolvedSupplierCurrency = (
+          resolvedConversion?.fromCurrency ||
+          resolvedConversion?.originalCurrency ||
+          'AED'
+        ).toUpperCase();
+
+        newBooking = await Booking.create({
+          user: userId,
+          bookingType: bookingData.bookingType || 'hotel',
+          bookingReference,
+          status: 'pending',
+          currencyConversion: resolvedConversion ? {
+            ...resolvedConversion,
+            originalCurrency: resolvedSupplierCurrency,
+            fromCurrency: resolvedSupplierCurrency
+          } : {
+            originalAmount: paymentAmount,
+            originalCurrency: 'PKR',
+            conversionDate: new Date()
+          },
+          pricing: {
+            basePrice: paymentAmount,
+            totalAmount: paymentAmount,
+            currency: 'PKR',
+            taxes: 0,
+            fees: 0,
+            discounts: 0
+          },
+          hotelBooking: {
+            hotelName: bookingData.hotelName || 'Hotel Booking',
+            hotelCode,
+            checkIn: checkInDate,
+            checkOut: checkOutDate,
+            nights,
+            rooms: builtRooms,
+            hotelAddress: {
+              city: hotelContent?.city?.content || hotelContent?.city || bookingData.city || userData.city || '',
+              zone: hotelContent?.zone?.content || hotelContent?.zone || '',
+              street: hotelContent?.address?.content || hotelContent?.address?.street || '',
+              fullAddress: hotelContent
+                ? [hotelContent.address?.content || hotelContent.address?.street, hotelContent.city?.content || hotelContent.city, hotelContent.postalCode].filter(Boolean).join(', ')
+                : (bookingData.address || '')
+            },
+            hotelPhone: hotelContent?.phones?.[0]?.phoneNumber || null,
+            hotelEmail: hotelContent?.email || null,
+            accommodationTypeCode: hotelContent?.accommodationTypeCode || null,
+            accommodationType: hotelContent?.accommodationType || null,
+            paidFacilities: [
+              ...(hotelContent?.paidFacilities || []),
+              ...(hotelContent?.roomPaidFacilities || [])
+            ],
+            description: hotelContent?.description || null,
+            confirmationNumber: null,
+            currency: resolvedSupplierCurrency,
+            remark: bookingData.specialRequests || null
+          },
+          guestInfo: {
+            primaryGuest: {
+              firstName: userData.firstName,
+              lastName: userData.lastName,
+              email: userData.email,
+              phone: userData.phone || ''
+            },
+            totalGuests: {
+              adults: (bookingData.hotelbedsBookingRequest?.rooms || []).reduce((sum, room) => {
+                const match = room.rateKey?.match(/\|\|(\d+)~(\d+)~(\d+)/);
+                return sum + (match ? parseInt(match[2], 10) : (bookingData.guests || 2));
+              }, 0) || bookingData.guests || 1,
+              children: (bookingData.hotelbedsBookingRequest?.rooms || []).reduce((sum, room) => {
+                const match = room.rateKey?.match(/\|\|(\d+)~(\d+)~(\d+)/);
+                return sum + (match ? parseInt(match[3], 10) : 0);
+              }, 0),
+              infants: 0
+            }
+          },
+          payment: {
+            method: 'pay_on_site',
+            status: 'pending',
+            paidAmount: 0
+          },
+          travelDates: {
+            departureDate: checkInDate,
+            returnDate: checkOutDate,
+            duration: nights
+          },
+          source: {
+            platform: 'web'
+          },
+          backup: {
+            hotelbedsBookingRequest: hotelbedsBookingRequest,
+            hotelbedsBookingData: null
+          }
+        });
+      }
     }
 
-    // Create payment record with PENDING status
+    // Save Payment AFTER Booking is resolved/created so failed Booking.create never orphans a Payment
     const payment = new paymentModel({
       paymentId,
       userId,
-      bookingId: bookingId, // Store Hotelbeds reference as-is
+      bookingId: newBooking._id,
       amount: paymentAmount,
       currency,
       status: 'pending',
       paymentMethod: 'pay_on_site',
-      orderId: orderId,
+      orderId,
       billing: {
         firstName: userData.firstName,
         lastName: userData.lastName,
@@ -2464,7 +2590,8 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
         ipAddress: req.ip,
         userAgent: req.get('User-Agent'),
         paymentType: 'pay_on_site',
-        hotelbedsReference: bookingId
+        pendingHotelbedsConfirmation: Boolean(hotelbedsBookingRequest) || isTransfer,
+        ...(hotelbedsBookingRequest ? { hotelbedsBookingRequest } : {})
       },
       initiatedAt: new Date()
     });
@@ -2472,266 +2599,27 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     await payment.save();
     console.log('💾 Pay on Site payment record created:', paymentId);
 
-    // ✅ PAY-ON-SITE WORKFLOW: In test environment (or directConfirm), confirm with Hotelbeds Test API immediately
-    let hotelbedsReference = null;
-    let hotelbedsResult = null;
-    let hotelbedsBookingRequest = bookingData.hotelbedsBookingRequest || null;
-
-    const isTestEnv = (process.env.HOTELBEDS_BASE_URL || '').includes('test') || (process.env.HOTELBEDS_ENV || 'test').toLowerCase() === 'test';
-
-    if (hotelbedsBookingRequest && (isTestEnv || req.body.confirmImmediately === true)) {
-      console.log('🧪 [TEST ENV] Confirming booking with Hotelbeds Test API immediately for certification testing...');
-      try {
-        const { confirmBookingWithHotelbeds } = require('../services/hotelbeds.booking.service');
-        hotelbedsResult = await confirmBookingWithHotelbeds(hotelbedsBookingRequest);
-        if (hotelbedsResult?.success) {
-          hotelbedsReference = hotelbedsResult.hotelbedsReference;
-          console.log('✅ Hotelbeds booking confirmed:', hotelbedsReference);
-          
-          await payment.updateOne({
-            'metadata.hotelbedsReference': hotelbedsReference,
-            'metadata.hotelbedsBookingData': hotelbedsResult.hotelbedsData,
-            'metadata.pendingHotelbedsConfirmation': false,
-            updatedAt: new Date()
-          });
-        } else if (req.body.confirmImmediately === true) {
-          console.error('❌ Hotelbeds immediate booking failed:', hotelbedsResult?.error);
-          return ApiResponse.error(res, hotelbedsResult?.error || 'Hotelbeds booking confirmation failed', 400);
-        }
-      } catch (hbErr) {
-        console.error('⚠️ Hotelbeds test booking failed:', hbErr.message);
-        if (req.body.confirmImmediately === true) {
-          return ApiResponse.error(res, hbErr.message || 'Hotelbeds booking confirmation failed', 400);
-        }
-      }
-    } else if (hotelbedsBookingRequest) {
-      console.log('🏨 [PAY-ON-SITE] Booking reserved locally. Hotelbeds confirmation pending admin payment verification.');
-      
-      // Store the Hotelbeds request in payment metadata for admin confirmation later
-      await payment.updateOne({
-        'metadata.hotelbedsBookingRequest': hotelbedsBookingRequest,
-        'metadata.pendingHotelbedsConfirmation': true,
-        updatedAt: new Date()
-      });
-    }
-
-    // ✅ CREATE A BOOKING RECORD so it shows in "My Bookings"
-    const Booking = require('../models/booking.model');
-    const { getHotelContent } = require('../services/hotelbeds.content.service');
-
-    // Extract hotel code from booking request for Content API lookup
-    let hotelCode = null;
-    if (hotelbedsBookingRequest?.rooms?.[0]?.rateKey) {
-      const rateKeyParts = hotelbedsBookingRequest.rooms[0].rateKey.split('|');
-      if (rateKeyParts.length >= 5) hotelCode = rateKeyParts[4];
-    }
-    // Fallback: try to extract from first item id (format: HOTELCODE-ROOMCODE-...)
-    if (!hotelCode && bookingData.items?.[0]?.id) {
-      const idParts = bookingData.items[0].id.split('-');
-      if (idParts.length >= 1 && /^\d+$/.test(idParts[0])) hotelCode = idParts[0];
-    }
-
-    // Fetch hotel phone/address/facilities from Content API for voucher display
-    let hotelContent = null;
-    if (hotelCode) {
-      try {
-        hotelContent = await getHotelContent(hotelCode);
-        console.log('📋 [CONTENT-API] Hotel details fetched for code:', hotelCode);
-      } catch (contentErr) {
-        console.warn('⚠️ [CONTENT-API] Failed to fetch hotel content:', contentErr.message);
-      }
-    }
-
     const checkInDate = bookingData.checkIn ? new Date(bookingData.checkIn) : null;
     const checkOutDate = bookingData.checkOut ? new Date(bookingData.checkOut) : null;
     const nights = (checkInDate && checkOutDate)
-      ? Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24))
+      ? Math.max(1, Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24)))
       : 1;
 
-    const bookingRefPrefix = 'H';
-    const bookingTimestamp = Date.now().toString().slice(-8);
-    const bookingRandom = Math.random().toString(36).substr(2, 4).toUpperCase();
-    const bookingReference = `${bookingRefPrefix}${bookingTimestamp}${bookingRandom}`;
-
-    // Build room details from bookingData.items (frontend cart) since Hotelbeds response not available yet
-    const builtRooms = [];
-    (bookingData.items || []).forEach((item, idx) => {
-      const hbRoom = hotelbedsBookingRequest?.rooms?.[idx];
-      const paxes = hbRoom?.paxes || [];
-      const childAges = paxes.filter(p => p.type === 'CH').map(p => p.age);
-      // Prefer per-room pax from item (frontend cart), fallback to paxes from hotelbeds request
-      const adults = item.adults || paxes.filter(p => p.type === 'AD').length || bookingData.guests || 1;
-      const children = item.children || paxes.filter(p => p.type === 'CH').length || 0;
-      // Use totalPrice (full room cost) not price (per-night)
-      const roomTotal = parseFloat(item.totalPrice) || parseFloat(item.price) || parseFloat(item.netPrice) || 0;
-
-      builtRooms.push({
-        roomName: item.roomName || item.name || `Room ${idx + 1}`,
-        roomCode: item.roomCode || null,
-        boardName: item.boardName || item.board || 'Room Only',
-        rateComments: item.rateComments || null,
-        adults,
-        children,
-        childAges: item.childAges?.length > 0 ? item.childAges : (childAges.length > 0 ? childAges : []),
-        netPrice: roomTotal,
-        sellingPrice: roomTotal,
-        paymentType: 'AT_HOTEL',
-        cancellationPolicies: item.cancellationPolicies || [],
-        taxes: item.taxes || null,
-        rateClass: item.rateClass || null,
-        paxes
-      });
-    });
-
-
-    // If no items but hotelbedsBookingRequest has rooms, build from that
-    if (builtRooms.length === 0 && hotelbedsBookingRequest?.rooms) {
-      hotelbedsBookingRequest.rooms.forEach((hbRoom, idx) => {
-        const paxes = hbRoom.paxes || [];
-        const childAges = paxes.filter(p => p.type === 'CH').map(p => p.age);
-        const adults = paxes.filter(p => p.type === 'AD').length || bookingData.guests || 1;
-        const children = paxes.filter(p => p.type === 'CH').length || 0;
-        builtRooms.push({
-          roomName: hbRoom.name || `Room ${idx + 1}`,
-          roomCode: hbRoom.code || null,
-          boardName: 'Room Only',
-          rateComments: null,
-          adults,
-          children,
-          childAges,
-          netPrice: 0,
-          sellingPrice: 0,
-          paymentType: 'AT_HOTEL',
-          cancellationPolicies: [],
-          taxes: null,
-          rateClass: null,
-          paxes
-        });
-      });
-    }
-
-    const resolvedSupplierCurrency = (
-      hotelbedsResult?.hotelbedsData?.booking?.hotel?.currency ||
-      hotelbedsResult?.hotelbedsData?.booking?.currency ||
-      currency ||
-      'AED'
-    ).toUpperCase();
-
-    const newBooking = await Booking.create({
-      user: userId,
-      bookingType: 'hotel',
-      bookingReference: bookingReference,
-      status: hotelbedsReference ? 'confirmed' : 'pending',
-      currencyConversion: currencyConversion ? {
-        ...currencyConversion,
-        originalCurrency: resolvedSupplierCurrency,
-        fromCurrency: resolvedSupplierCurrency
-      } : {
-        originalAmount: paymentAmount,
-        originalCurrency: resolvedSupplierCurrency,
-        conversionDate: new Date()
-      },
-      pricing: {
-        basePrice: paymentAmount,
-        totalAmount: paymentAmount,
-        currency: resolvedSupplierCurrency,
-        taxes: 0,
-        fees: 0,
-        discounts: 0
-      },
-      hotelBooking: {
-        hotelName: bookingData.hotelName || 'Hotel Booking',
-        hotelCode: hotelCode,
-        checkIn: checkInDate,
-        checkOut: checkOutDate,
-        nights: nights,
-        rooms: builtRooms,
-        hotelAddress: {
-          city: hotelContent?.city?.content || hotelContent?.city || bookingData.city || userData.city || '',
-          zone: hotelContent?.zone?.content || hotelContent?.zone || '',
-          street: hotelContent?.address?.content || hotelContent?.address?.street || '',
-          fullAddress: hotelContent
-            ? [hotelContent.address?.content || hotelContent.address?.street, hotelContent.city?.content || hotelContent.city, hotelContent.postalCode].filter(Boolean).join(', ')
-            : (bookingData.address || '')
-        },
-        hotelPhone: hotelContent?.phones?.[0]?.phoneNumber || null,
-        hotelEmail: hotelContent?.email || null,
-        accommodationTypeCode: hotelContent?.accommodationTypeCode || null,
-        accommodationType: hotelContent?.accommodationType || null,
-        paidFacilities: [
-          ...(hotelContent?.paidFacilities || []),
-          ...(hotelContent?.roomPaidFacilities || [])
-        ],
-        description: hotelContent?.description || null,
-        confirmationNumber: hotelbedsReference || null,
-        supplier: hotelbedsResult?.hotelbedsData?.booking?.hotel?.supplier || hotelbedsResult?.hotelbedsData?.booking?.supplier || null,
-        invoiceCompany: hotelbedsResult?.hotelbedsData?.booking?.invoiceCompany || null,
-        totalNet: hotelbedsResult?.hotelbedsData?.booking?.totalNet || null,
-        currency: resolvedSupplierCurrency,
-        remark: bookingData.specialRequests || null
-      },
-      guestInfo: {
-        primaryGuest: {
-          firstName: userData.firstName,
-          lastName: userData.lastName,
-          email: userData.email,
-          phone: userData.phone || ''
-        },
-        totalGuests: {
-          adults: (bookingData.hotelbedsBookingRequest?.rooms || []).reduce((sum, room) => {
-            const match = room.rateKey?.match(/\|\|(\d+)~(\d+)~(\d+)/);
-            return sum + (match ? parseInt(match[2]) : (bookingData.guests || 2));
-          }, 0) || bookingData.guests || 1,
-          children: (bookingData.hotelbedsBookingRequest?.rooms || []).reduce((sum, room) => {
-            const match = room.rateKey?.match(/\|\|(\d+)~(\d+)~(\d+)/);
-            return sum + (match ? parseInt(match[3]) : 0);
-          }, 0),
-          infants: 0
-        }
-      },
-      payment: {
-        method: 'pay_on_site',
-        status: 'pending',
-        paidAmount: 0
-      },
-      travelDates: {
-        departureDate: checkInDate,
-        returnDate: checkOutDate,
-        duration: nights
-      },
-      source: {
-        platform: 'web'
-      },
-      backup: {
-        hotelbedsBookingRequest: hotelbedsBookingRequest,
-        hotelbedsBookingData: hotelbedsResult?.hotelbedsData || null
-      }
-    });
-
-    console.log('📋 Booking record created for Pay on Site:', newBooking.bookingReference);
-
-    // Update payment with the new booking reference
-    await payment.updateOne({
-      bookingId: newBooking._id,
-      updatedAt: new Date()
-    });
-
-    // ✅ RETURN SUCCESS RESPONSE
     return ApiResponse.success(res, {
       success: true,
       bookingId: newBooking._id,
-      bookingReference: hotelbedsReference || newBooking.bookingReference,
-      hotelbedsReference: hotelbedsReference,
+      bookingReference: newBooking.bookingReference,
+      hotelbedsReference: null,
       paymentId,
       orderId,
       amount: paymentAmount,
-      currency,
+      currency: 'PKR',
       paymentMethod: 'pay_on_site',
       status: 'pending',
-      message: 'Booking reserved! Please visit the Telitrip office to complete payment. Your room will be confirmed once payment is received.',
+      message: 'Booking reserved! Please visit the Telitrip office to complete payment. Your booking will be confirmed once payment is received.',
       instructions: [
-        'Your hotel room is reserved',
-        'Payment must be completed at the Telitrip office before check-in',
+        'Your booking is reserved',
+        'Payment must be completed at the Telitrip office before travel',
         'Please bring a valid ID and payment method',
         'Booking will be confirmed once payment is received',
         'You can view this booking in your dashboard'
@@ -2744,89 +2632,27 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
         guests: bookingData.guests,
         rooms: bookingData.items?.length || 1,
         roomsList: (bookingData.items || []).map((item, idx) => ({
-          name: item.roomName || item.name || `Room ${idx + 1}`,
+          name: item.roomName || item.name || `Item ${idx + 1}`,
           boardName: item.boardName || item.board || 'Room Only',
           adults: item.adults || item.guests || 1,
           children: item.children || 0,
           childAges: item.childAges || [],
-          netPrice: parseFloat(item.totalPrice) || parseFloat(item.price) || parseFloat(item.netPrice) || 0,
+          netPrice: parseFloat(item.pricePkr) || parseFloat(item.totalPrice) || parseFloat(item.price) || 0,
           nights: item.nights || nights || 1,
           rateComments: item.rateComments || null
-        })),
-        totalNetEUR: (bookingData.items || []).reduce((sum, item) => sum + (parseFloat(item.totalPrice) || parseFloat(item.price) || parseFloat(item.netPrice) || 0), 0)
+        }))
       }
     }, 'Pay at Office booking created successfully', 201);
 
   } catch (error) {
-    console.error('❌ Pay on Site booking creation error:', error);
+    console.error('❌ Pay on Site booking creation error:', error.message);
     return ApiResponse.error(res, error.message || 'Failed to create booking', 500);
   }
 });
 
 
 
-// Enhanced test endpoint for Render deployment debugging
-// Test endpoint for native decryption
-// Test endpoint for native decryption
-module.exports.testNativeDecryption = asyncErrorHandler(async (req, res) => {
-  console.log('\n🧪 ========== NATIVE DECRYPTION TEST ==========');
-  
-  const { testData } = req.body;
-  
-  if (!testData) {
-    return res.status(400).json({
-      success: false,
-      error: 'Please provide testData in request body',
-      environment: {
-        nodeVersion: process.version,
-        platform: process.platform,
-        hasPrivateKey: !!process.env.MERCHANT_PRIVATE_KEY_PEM
-      }
-    });
-  }
-
-  console.log('🧪 [TEST] Testing native decryption...');
-  console.log('🧪 [TEST] Environment:', process.env.NODE_ENV);
-  console.log('🧪 [TEST] Platform:', process.platform);
-  console.log('🧪 [TEST] Node version:', process.version);
-  
-  const privateKeyPem = process.env.MERCHANT_PRIVATE_KEY_PEM;
-  
-  if (!privateKeyPem) {
-    return res.status(500).json({
-      success: false,
-      error: 'Private key not found in environment variables'
-    });
-  }
-  
-  const startTime = Date.now();
-  const result = enhancedDecryptionNative(testData, privateKeyPem);
-  const endTime = Date.now();
-  
-  console.log('⏱️ [TEST] Decryption took:', endTime - startTime, 'ms');
-  console.log('📊 [TEST] Result:', JSON.stringify(result, null, 2));
-  
-  return res.json({
-    success: result && Object.keys(result).length > 0,
-    decryptedData: result,
-    performance: {
-      decryptionTime: endTime - startTime,
-      memoryUsage: process.memoryUsage()
-    },
-    environment: {
-      nodeVersion: process.version,
-      platform: process.platform,
-      architecture: process.arch,
-      hasPrivateKey: !!privateKeyPem,
-      privateKeyLength: privateKeyPem ? privateKeyPem.length : 0
-    },
-    debugging: {
-      originalDataLength: testData.length,
-      originalDataSample: testData.substring(0, 100) + '...',
-      method: 'native-nodejs-crypto'
-    }
-  });
-});
+// Diagnostic decryption helper (non-production admin only)
 
 module.exports.testHBLDecrypt = asyncErrorHandler(async (req, res) => {
   console.log('\n🧪 ========== HBL DECRYPT TEST (POSTMAN) ==========');
@@ -3012,7 +2838,7 @@ module.exports.testHBLDecrypt = asyncErrorHandler(async (req, res) => {
       immediateAction: {
         step1: 'Contact HBL IPG Support NOW',
         step2: 'Email: hblpay.support@hbl.com',
-        step3: 'Subject: URGENT - Public Key Mismatch - Merchant teliadmin',
+        step3: 'Subject: URGENT - Public Key Mismatch',
         step4: 'Send them your MERCHANT_PUBLIC_KEY_PEM from .env file',
         step5: 'Request immediate key verification and update'
       },
@@ -3122,68 +2948,7 @@ module.exports.testYourKeys = asyncErrorHandler(async (req, res) => {
 });
 
 
-// Enhanced test endpoint for Render deployment debugging
-// Test endpoint for native decryption
-// Test endpoint for native decryption
-module.exports.testNativeDecryption = asyncErrorHandler(async (req, res) => {
-  console.log('\n🧪 ========== NATIVE DECRYPTION TEST ==========');
-  
-  const { testData } = req.body;
-  
-  if (!testData) {
-    return res.status(400).json({
-      success: false,
-      error: 'Please provide testData in request body',
-      environment: {
-        nodeVersion: process.version,
-        platform: process.platform,
-        hasPrivateKey: !!process.env.MERCHANT_PRIVATE_KEY_PEM
-      }
-    });
-  }
-
-  console.log('🧪 [TEST] Testing native decryption...');
-  console.log('🧪 [TEST] Environment:', process.env.NODE_ENV);
-  console.log('🧪 [TEST] Platform:', process.platform);
-  console.log('🧪 [TEST] Node version:', process.version);
-  
-  const privateKeyPem = process.env.MERCHANT_PRIVATE_KEY_PEM;
-  
-  if (!privateKeyPem) {
-    return res.status(500).json({
-      success: false,
-      error: 'Private key not found in environment variables'
-    });
-  }
-  
-  const startTime = Date.now();
-  const result = enhancedDecryptionNative(testData, privateKeyPem);
-  const endTime = Date.now();
-  
-  console.log('⏱️ [TEST] Decryption took:', endTime - startTime, 'ms');
-  console.log('📊 [TEST] Result:', JSON.stringify(result, null, 2));
-  
-  return res.json({
-    success: result && Object.keys(result).length > 0,
-    decryptedData: result,
-    performance: {
-      decryptionTime: endTime - startTime,
-      memoryUsage: process.memoryUsage()
-    },
-    environment: {
-      nodeVersion: process.version,
-      platform: process.platform,
-      architecture: process.arch,
-      hasPrivateKey: !!privateKeyPem,
-      privateKeyLength: privateKeyPem ? privateKeyPem.length : 0
-    },
-    debugging: {
-      originalDataLength: testData.length,
-      originalDataSample: testData.substring(0, 100) + '...',
-      method: 'native-nodejs-crypto'
-    }
-  });
-});
+// Diagnostic decryption helper (non-production admin only)
 
 
 
@@ -3209,9 +2974,7 @@ module.exports.diagnoseHBLIntegration = asyncErrorHandler(async (req, res) => {
         length: process.env.HBLPAY_USER_ID?.length || 0
       },
       HBLPAY_PASSWORD: {
-        exists: !!process.env.HBLPAY_PASSWORD,
-        value: process.env.HBLPAY_PASSWORD ? '***' + process.env.HBLPAY_PASSWORD.slice(-3) : 'NOT SET',
-        length: process.env.HBLPAY_PASSWORD?.length || 0
+        exists: !!process.env.HBLPAY_PASSWORD
       },
       HBL_PUBLIC_KEY_PEM: {
         exists: !!process.env.HBL_PUBLIC_KEY_PEM,
@@ -3374,13 +3137,7 @@ module.exports.diagnoseHBLIntegration = asyncErrorHandler(async (req, res) => {
       TYPE_ID: '0'
     };
 
-    console.log('📤 Sending minimal UNENCRYPTED request...');
-    console.log('Request:', JSON.stringify(minimalRequest, null, 2));
-
-    const https = require('https');
-    const httpsAgent = new https.Agent({
-      rejectUnauthorized: false
-    });
+    console.log('📤 Sending minimal UNENCRYPTED diagnostic request...');
 
     const response = await fetch(process.env.HBL_SANDBOX_API_URL, {
       method: 'POST',
@@ -3395,7 +3152,7 @@ module.exports.diagnoseHBLIntegration = asyncErrorHandler(async (req, res) => {
     const responseText = await response.text();
     
     unencryptedTest.details = {
-      requestSent: minimalRequest,
+      requestSent: { ...minimalRequest, PASSWORD: '[REDACTED]' },
       responseStatus: response.status,
       responseStatusText: response.statusText,
       responseBody: responseText,
@@ -3408,7 +3165,7 @@ module.exports.diagnoseHBLIntegration = asyncErrorHandler(async (req, res) => {
       unencryptedTest.message = '⚠️ API is reachable but rejecting request - likely invalid USER_ID or PASSWORD';
       unencryptedTest.recommendations = [
         '1. Contact HBL support to verify your USER_ID: ' + process.env.HBLPAY_USER_ID,
-        '2. Verify your PASSWORD is correct (currently: ' + (process.env.HBLPAY_PASSWORD?.length || 0) + ' characters)',
+        '2. Verify your PASSWORD is correct',
         '3. Confirm your sandbox account is activated',
         '4. Ask HBL if CHANNEL name "' + (process.env.HBL_CHANNEL || 'HBLPay_Teli_Website') + '" is correct'
       ];
@@ -3484,11 +3241,6 @@ module.exports.diagnoseHBLIntegration = asyncErrorHandler(async (req, res) => {
     }
 
     console.log('📤 Sending ENCRYPTED request...');
-
-    const https = require('https');
-    const httpsAgent = new https.Agent({
-      rejectUnauthorized: false
-    });
 
     const response = await fetch(process.env.HBL_SANDBOX_API_URL, {
       method: 'POST',
@@ -3694,11 +3446,6 @@ module.exports.checkHBLServerStatus = asyncErrorHandler(async (req, res) => {
   };
 
   try {
-    const https = require('https');
-    const httpsAgent = new https.Agent({
-      rejectUnauthorized: false
-    });
-
     const minimalRequest = {
       USER_ID: process.env.HBLPAY_USER_ID,
       PASSWORD: process.env.HBLPAY_PASSWORD,
@@ -3899,17 +3646,20 @@ module.exports.quickHBLCheck = asyncErrorHandler(async (req, res) => {
 
 module.exports.testUnencryptedHBL = asyncErrorHandler(async (req, res) => {
   console.log('\n🧪 ========== TESTING UNENCRYPTED HBL REQUEST ==========\n');
-  
+
   try {
+    const cfg = getHblConfig();
+    if (!cfg.userId || !cfg.password) {
+      return res.status(503).json({ success: false, error: 'HBLPay credentials not configured' });
+    }
     const backendUrl = process.env.BACKEND_URL || 'http://localhost:3000';
-    
-    // Build the EXACT request from HBL PDF (page 8-9)
+
     const unencryptedRequest = {
-      "USER_ID": process.env.HBLPAY_USER_ID || 'teliadmin',
-      "PASSWORD": process.env.HBLPAY_PASSWORD || '9S2n37TVT!',
+      "USER_ID": cfg.userId,
+      "PASSWORD": cfg.password,
       "RETURN_URL": `${backendUrl}/api/payments/success`,
       "CANCEL_URL": `${backendUrl}/api/payments/cancel`,
-      "CHANNEL": process.env.HBL_CHANNEL || 'HBLPay_Teli_Website',
+      "CHANNEL": cfg.channel,
       "TYPE_ID": "0",
       "ORDER": {
         "DISCOUNT_ON_TOTAL": "0",
@@ -3954,20 +3704,11 @@ module.exports.testUnencryptedHBL = asyncErrorHandler(async (req, res) => {
         "SHIP_TO_ADDRESS_COUNTRY": "PK",
         "SHIP_TO_ADDRESS_POSTAL_CODE": "75500",
         "MerchantFields": {
-          "MDD1": process.env.HBL_CHANNEL || 'HBLPay_Teli_Website',
+          "MDD1": cfg.channel,
           "MDD2": "N"
         }
       }
     };
-
-    console.log('📋 Sending UNENCRYPTED request to HBL...');
-    console.log('🔗 URL:', process.env.HBL_SANDBOX_API_URL);
-    console.log('📦 Request:', JSON.stringify(unencryptedRequest, null, 2));
-
-    const https = require('https');
-    const httpsAgent = new https.Agent({
-      rejectUnauthorized: false
-    });
 
     const response = await fetch(process.env.HBL_SANDBOX_API_URL, {
       method: 'POST',
@@ -3980,8 +3721,6 @@ module.exports.testUnencryptedHBL = asyncErrorHandler(async (req, res) => {
     });
 
     const responseText = await response.text();
-    console.log('📥 HBL Response:', responseText);
-
     let parsedResponse;
     try {
       parsedResponse = JSON.parse(responseText);
@@ -3992,7 +3731,7 @@ module.exports.testUnencryptedHBL = asyncErrorHandler(async (req, res) => {
     return res.json({
       success: true,
       message: 'Unencrypted test complete',
-      request: unencryptedRequest,
+      request: { ...unencryptedRequest, PASSWORD: '[REDACTED]' },
       response: parsedResponse,
       responseStatus: response.status,
       analysis: {
@@ -4004,7 +3743,7 @@ module.exports.testUnencryptedHBL = asyncErrorHandler(async (req, res) => {
     });
 
   } catch (error) {
-    console.error('❌ Test failed:', error);
+    console.error('❌ Test failed:', error.message);
     return res.status(500).json({
       success: false,
       error: error.message
@@ -4014,15 +3753,19 @@ module.exports.testUnencryptedHBL = asyncErrorHandler(async (req, res) => {
 
 module.exports.testHBLPDFSample = asyncErrorHandler(async (req, res) => {
   console.log('\n🧪 ========== TESTING WITH HBL PDF EXACT SAMPLE ==========\n');
-  
+
   try {
-    // EXACT request from HBL PDF page 8-9
+    const cfg = getHblConfig();
+    if (!cfg.userId || !cfg.password) {
+      return res.status(503).json({ success: false, error: 'HBLPay credentials not configured' });
+    }
+
     const pdfSampleRequest = {
-      "USER_ID": "testmerchant", // HBL's test merchant from PDF
-      "PASSWORD": "hbl@1234", // HBL's test password from PDF
-      "RETURN_URL": "http://localhost:64149/Home/ThankYouPage",
-      "CANCEL_URL": "http://localhost:64149/Home/FailedPurchase",
-      "CHANNEL": "BOOKME_WEB",
+      "USER_ID": cfg.userId,
+      "PASSWORD": cfg.password,
+      "RETURN_URL": `${process.env.BACKEND_URL || 'http://localhost:3000'}/api/payments/success`,
+      "CANCEL_URL": `${process.env.BACKEND_URL || 'http://localhost:3000'}/api/payments/cancel`,
+      "CHANNEL": cfg.channel,
       "TYPE_ID": "0",
       "ORDER": {
         "DISCOUNT_ON_TOTAL": "20",
@@ -4081,13 +3824,6 @@ module.exports.testHBLPDFSample = asyncErrorHandler(async (req, res) => {
       }
     };
 
-    console.log('📋 Sending HBL PDF sample request...');
-
-    const https = require('https');
-    const httpsAgent = new https.Agent({
-      rejectUnauthorized: false
-    });
-
     const response = await fetch(process.env.HBL_SANDBOX_API_URL, {
       method: 'POST',
       headers: {
@@ -4099,8 +3835,6 @@ module.exports.testHBLPDFSample = asyncErrorHandler(async (req, res) => {
     });
 
     const responseText = await response.text();
-    console.log('📥 HBL Response:', responseText);
-
     let parsedResponse;
     try {
       parsedResponse = JSON.parse(responseText);
@@ -4112,24 +3846,19 @@ module.exports.testHBLPDFSample = asyncErrorHandler(async (req, res) => {
       success: true,
       message: 'PDF sample test complete',
       usedCredentials: {
-        userId: 'testmerchant',
-        password: 'hbl@1234',
-        channel: 'BOOKME_WEB'
+        userId: cfg.userId,
+        channel: cfg.channel
       },
       response: parsedResponse,
       analysis: {
-        note: 'Testing with HBL\'s own credentials from PDF',
         works: parsedResponse.IsSuccess === true || !!parsedResponse.Data?.SESSION_ID,
         responseCode: parsedResponse.ResponseCode,
         responseMessage: parsedResponse.ResponseMessage
-      },
-      conclusion: parsedResponse.IsSuccess 
-        ? '✅ HBL API works with their credentials - YOUR credentials are the problem'
-        : '❌ Even HBL\'s own credentials fail - API might be down or changed'
+      }
     });
 
   } catch (error) {
-    console.error('❌ Test failed:', error);
+    console.error('❌ Test failed:', error.message);
     return res.status(500).json({
       success: false,
       error: error.message
@@ -4139,17 +3868,20 @@ module.exports.testHBLPDFSample = asyncErrorHandler(async (req, res) => {
 
 module.exports.testYourCredentials = asyncErrorHandler(async (req, res) => {
   console.log('\n🧪 ========== TESTING YOUR CREDENTIALS (UNENCRYPTED) ==========\n');
-  
+
   try {
+    const cfg = getHblConfig();
+    if (!cfg.userId || !cfg.password) {
+      return res.status(503).json({ success: false, error: 'HBLPay credentials not configured' });
+    }
     const backendUrl = process.env.BACKEND_URL || 'http://localhost:3000';
-    
-    // Minimal request with YOUR credentials
+
     const minimalRequest = {
-      "USER_ID": process.env.HBLPAY_USER_ID,
-      "PASSWORD": process.env.HBLPAY_PASSWORD,
+      "USER_ID": cfg.userId,
+      "PASSWORD": cfg.password,
       "RETURN_URL": `${backendUrl}/api/payments/success`,
       "CANCEL_URL": `${backendUrl}/api/payments/cancel`,
-      "CHANNEL": process.env.HBL_CHANNEL,
+      "CHANNEL": cfg.channel,
       "TYPE_ID": "0",
       "ORDER": {
         "SUBTOTAL": "100.00",
@@ -4171,18 +3903,6 @@ module.exports.testYourCredentials = asyncErrorHandler(async (req, res) => {
       }
     };
 
-    console.log('📋 Testing YOUR credentials:', {
-      USER_ID: minimalRequest.USER_ID,
-      PASSWORD: minimalRequest.PASSWORD ? '***' + minimalRequest.PASSWORD.slice(-3) : 'MISSING',
-      CHANNEL: minimalRequest.CHANNEL,
-      RETURN_URL: minimalRequest.RETURN_URL
-    });
-
-    const https = require('https');
-    const httpsAgent = new https.Agent({
-      rejectUnauthorized: false
-    });
-
     const response = await fetch(process.env.HBL_SANDBOX_API_URL, {
       method: 'POST',
       headers: {
@@ -4194,8 +3914,6 @@ module.exports.testYourCredentials = asyncErrorHandler(async (req, res) => {
     });
 
     const responseText = await response.text();
-    console.log('📥 Response:', responseText);
-
     let parsedResponse;
     try {
       parsedResponse = JSON.parse(responseText);
@@ -4203,7 +3921,6 @@ module.exports.testYourCredentials = asyncErrorHandler(async (req, res) => {
       parsedResponse = { raw: responseText };
     }
 
-    // Analyze the response
     const diagnosis = {
       responseCode: parsedResponse.ResponseCode,
       responseMessage: parsedResponse.ResponseMessage,
@@ -4231,22 +3948,11 @@ module.exports.testYourCredentials = asyncErrorHandler(async (req, res) => {
         channel: minimalRequest.CHANNEL
       },
       response: parsedResponse,
-      diagnosis,
-      nextSteps: diagnosis.problem 
-        ? [
-            'Contact HBL support',
-            'Verify your credentials',
-            'Ask HBL for a working example with YOUR merchant ID'
-          ]
-        : [
-            'Credentials work!',
-            'The issue is with encryption',
-            'Try encrypting one field at a time'
-          ]
+      diagnosis
     });
 
   } catch (error) {
-    console.error('❌ Test failed:', error);
+    console.error('❌ Test failed:', error.message);
     return res.status(500).json({
       success: false,
       error: error.message
@@ -4254,18 +3960,21 @@ module.exports.testYourCredentials = asyncErrorHandler(async (req, res) => {
   }
 });
 
-
 module.exports.testExactPDFFormat = asyncErrorHandler(async (req, res) => {
   console.log('\n🧪 ========== TESTING EXACT HBL PDF FORMAT ==========\n');
-  
+
   try {
-    // EXACT structure from HBL PDF page 8-9 with YOUR credentials
+    const cfg = getHblConfig();
+    if (!cfg.userId || !cfg.password) {
+      return res.status(503).json({ success: false, error: 'HBLPay credentials not configured' });
+    }
+
     const exactRequest = {
-      "USER_ID": process.env.HBLPAY_USER_ID,
-      "PASSWORD": process.env.HBLPAY_PASSWORD,
-      "RETURN_URL": "http://localhost:3000/api/payments/success",
-      "CANCEL_URL": "http://localhost:3000/api/payments/cancel",
-      "CHANNEL": process.env.HBL_CHANNEL,
+      "USER_ID": cfg.userId,
+      "PASSWORD": cfg.password,
+      "RETURN_URL": `${process.env.BACKEND_URL || 'http://localhost:3000'}/api/payments/success`,
+      "CANCEL_URL": `${process.env.BACKEND_URL || 'http://localhost:3000'}/api/payments/cancel`,
+      "CHANNEL": cfg.channel,
       "TYPE_ID": "0",
       "ORDER": {
         "DISCOUNT_ON_TOTAL": "20",
@@ -4319,35 +4028,10 @@ module.exports.testExactPDFFormat = asyncErrorHandler(async (req, res) => {
         "SHIP_TO_ADDRESS_POSTAL_CODE": "94043",
         "MerchantFields": {
           "MDD1": "mdd1",
-          "MDD2": "mdd2",
-          "MDD3": "mdd3",
-          "MDD4": "mdd4",
-          "MDD5": "mdd5",
-          "MDD6": "mdd6",
-          "MDD7": "mdd7",
-          "MDD8": "mdd8",
-          "MDD9": "mdd9",
-          "MDD10": "mdd10",
-          "MDD11": "mdd11",
-          "MDD12": "mdd12",
-          "MDD13": "mdd13",
-          "MDD14": "mdd14",
-          "MDD15": "mdd15",
-          "MDD16": "mdd16",
-          "MDD17": "mdd17",
-          "MDD18": "mdd18",
-          "MDD19": "mdd19",
-          "MDD20": "mdd20"
+          "MDD2": "mdd2"
         }
       }
     };
-
-    console.log('📤 Sending EXACT PDF format with YOUR credentials...');
-
-    const https = require('https');
-    const httpsAgent = new https.Agent({
-      rejectUnauthorized: false
-    });
 
     const response = await fetch(process.env.HBL_SANDBOX_API_URL, {
       method: 'POST',
@@ -4360,8 +4044,6 @@ module.exports.testExactPDFFormat = asyncErrorHandler(async (req, res) => {
     });
 
     const responseText = await response.text();
-    console.log('📥 Response:', responseText);
-
     let parsedResponse;
     try {
       parsedResponse = JSON.parse(responseText);
@@ -4371,29 +4053,22 @@ module.exports.testExactPDFFormat = asyncErrorHandler(async (req, res) => {
 
     return res.json({
       success: true,
-      message: 'Exact PDF format test with YOUR credentials',
+      message: 'Exact PDF format test complete',
       credentials: {
-        userId: process.env.HBLPAY_USER_ID,
-        channel: process.env.HBL_CHANNEL
+        userId: cfg.userId,
+        channel: cfg.channel
       },
       response: parsedResponse,
       analysis: {
         works: parsedResponse.IsSuccess === true,
         hasSessionId: !!parsedResponse.Data?.SESSION_ID,
         responseCode: parsedResponse.ResponseCode,
-        responseMessage: parsedResponse.ResponseMessage,
-        diagnosis: parsedResponse.ResponseCode === '30' 
-          ? '❌ INVALID_DATA - Either wrong credentials OR HBL changed their API format'
-          : parsedResponse.ResponseCode === '188'
-          ? '❌ INVALID_USERNAME_OR_PASSWORD - Credentials are wrong'
-          : parsedResponse.IsSuccess
-          ? '✅ SUCCESS - Credentials and format are correct!'
-          : '❓ Unknown error'
+        responseMessage: parsedResponse.ResponseMessage
       }
     });
 
   } catch (error) {
-    console.error('❌ Test failed:', error);
+    console.error('❌ Test failed:', error.message);
     return res.status(500).json({
       success: false,
       error: error.message
@@ -4401,40 +4076,38 @@ module.exports.testExactPDFFormat = asyncErrorHandler(async (req, res) => {
   }
 });
 
-// ============================================================================
-// MINIMAL REQUEST TEST - Remove one field at a time to find the culprit
-// ============================================================================
-
 module.exports.testMinimalFields = asyncErrorHandler(async (req, res) => {
   console.log('\n🧪 ========== TESTING MINIMAL REQUIRED FIELDS ==========\n');
-  
+
   try {
+    const cfg = getHblConfig();
+    if (!cfg.userId || !cfg.password) {
+      return res.status(503).json({ success: false, error: 'HBLPay credentials not configured' });
+    }
+
     const tests = [];
-    
-    // Test 1: Absolute minimum
+    const backendUrl = process.env.BACKEND_URL || 'http://localhost:3000';
+
     const test1 = {
-      "USER_ID": process.env.HBLPAY_USER_ID,
-      "PASSWORD": process.env.HBLPAY_PASSWORD,
-      "CHANNEL": process.env.HBL_CHANNEL,
+      "USER_ID": cfg.userId,
+      "PASSWORD": cfg.password,
+      "CHANNEL": cfg.channel,
       "TYPE_ID": "0"
     };
-    
-    // Test 2: Add URLs
+
     const test2 = {
       ...test1,
-      "RETURN_URL": "http://localhost:3000/api/payments/success",
-      "CANCEL_URL": "http://localhost:3000/api/payments/cancel"
+      "RETURN_URL": `${backendUrl}/api/payments/success`,
+      "CANCEL_URL": `${backendUrl}/api/payments/cancel`
     };
-    
-    // Test 3: Add ORDER
+
     const test3 = {
       ...test2,
       "ORDER": {
         "SUBTOTAL": "100.00"
       }
     };
-    
-    // Test 4: Add ORDER with items
+
     const test4 = {
       ...test2,
       "ORDER": {
@@ -4446,22 +4119,15 @@ module.exports.testMinimalFields = asyncErrorHandler(async (req, res) => {
         }]
       }
     };
-    
-    const https = require('https');
-    const httpsAgent = new https.Agent({
-      rejectUnauthorized: false
-    });
-    
+
     const testRequests = [
       { name: 'Test 1: Bare minimum', data: test1 },
       { name: 'Test 2: With URLs', data: test2 },
       { name: 'Test 3: With ORDER (no items)', data: test3 },
       { name: 'Test 4: With ORDER items', data: test4 }
     ];
-    
+
     for (const test of testRequests) {
-      console.log(`\n📋 ${test.name}...`);
-      
       try {
         const response = await fetch(process.env.HBL_SANDBOX_API_URL, {
           method: 'POST',
@@ -4472,21 +4138,18 @@ module.exports.testMinimalFields = asyncErrorHandler(async (req, res) => {
           body: JSON.stringify(test.data),
           agent: httpsAgent
         });
-        
+
         const responseText = await response.text();
         const parsedResponse = JSON.parse(responseText);
-        
+
         tests.push({
           test: test.name,
-          request: test.data,
+          request: { ...test.data, PASSWORD: '[REDACTED]' },
           response: parsedResponse,
           works: parsedResponse.IsSuccess === true,
           responseCode: parsedResponse.ResponseCode,
           responseMessage: parsedResponse.ResponseMessage
         });
-        
-        console.log(`   Response: ${parsedResponse.ResponseCode} - ${parsedResponse.ResponseMessage}`);
-        
       } catch (error) {
         tests.push({
           test: test.name,
@@ -4494,16 +4157,16 @@ module.exports.testMinimalFields = asyncErrorHandler(async (req, res) => {
         });
       }
     }
-    
+
     return res.json({
       success: true,
       message: 'Minimal fields test complete',
       tests,
-      conclusion: tests.find(t => t.works) 
+      conclusion: tests.find(t => t.works)
         ? `✅ Working format found: ${tests.find(t => t.works).test}`
         : '❌ No working format found - contact HBL support'
     });
-    
+
   } catch (error) {
     return res.status(500).json({
       success: false,

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
 import {
   Search,
   MapPin,
@@ -33,6 +33,7 @@ import {
   getInstantSuggestions
 } from "../utils/instantSearchData";
 import { searchTransfers } from "../services/transfersApi";
+import { getApiBaseUrl } from "../utils/apiConfig";
 
 import "react-date-range/dist/styles.css";
 import "react-date-range/dist/theme/default.css";
@@ -42,7 +43,7 @@ const LazyDateRange = lazy(() =>
   import("react-date-range").then((mod) => ({ default: mod.DateRange }))
 );
 
-const API_BASE = import.meta.env.VITE_BASE_URL || "https://telitrip-backend.onrender.com";
+const API_BASE = getApiBaseUrl();
 
 // Curated Category Data: Dynamic Taglines & High-Resolution Sliding Visuals
 const TAB_DATA = {
@@ -596,19 +597,6 @@ export default function HeroSection() {
       setActiveTab(tabParam);
     }
   }, []);
-
-  const handleStartSearchClick = () => {
-    if (activeTab === "stays") {
-      setShowLocationDropdown(true);
-    } else if (activeTab === "transfers") {
-      setShowPickupDropdown(true);
-    } else if (activeTab === "experiences") {
-      setShowExperienceDropdown(true);
-    }
-    if (searchBarRef.current) {
-      searchBarRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  };
 
   // ═══════════════════════════════════════════════════════════════════════════
   // COMPREHENSIVE SEARCH SUBMISSION (Audited from HotelSearchForm.jsx)
