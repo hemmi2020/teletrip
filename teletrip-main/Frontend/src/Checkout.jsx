@@ -2,7 +2,7 @@ import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { UserDataContext, useCart, AuthModal } from './components/CartSystem';
 import { useCurrency } from './context/CurrencyContext';
-import { getApiBaseUrl } from './utils/apiConfig';
+import { getApiBaseUrl, getApiUrl } from './utils/apiConfig';
 import Header from './components/Header';
 import axios from 'axios';
 import { hotelApi } from './services/hotelApi';
