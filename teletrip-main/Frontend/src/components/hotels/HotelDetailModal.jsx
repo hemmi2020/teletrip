@@ -362,7 +362,6 @@ export const HotelDetailModal = ({
       })
       .filter(Boolean);
     if (list.length === 0 && hotel?.thumbnail) list.push(hotel.thumbnail);
-    if (list.length === 0) list.push('https://images.pexels.com/photos/258154/pexels-photo-258154.jpeg');
     return list;
   }, [rawPool, hotel?.thumbnail]);
 
@@ -406,7 +405,7 @@ export const HotelDetailModal = ({
     ? Math.max(1, Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24)))
     : 1;
 
-  const headerBg = allImages[0] || hotel.thumbnail || 'https://images.pexels.com/photos/258154/pexels-photo-258154.jpeg';
+  const headerBg = allImages[0] || hotel.thumbnail || null;
 
   // Dynamic Map Coordinates & URLs
   const hotelLat = hotel.latitude || hotel.coordinates?.latitude || hotel.coordinates?.lat || hotelContentData?.coordinates?.latitude;
@@ -473,14 +472,16 @@ export const HotelDetailModal = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* ── HEADER WITH HOTEL PICTURE BACKGROUND ── */}
-        <div className="relative flex-shrink-0 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
+        <div className="relative flex-shrink-0 bg-slate-900 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
           {/* Background Image */}
-          <img
-            src={headerBg}
-            alt={hotel.name}
-            className="absolute inset-0 w-full h-full object-cover select-none"
-            onError={(e) => { e.target.src = 'https://images.pexels.com/photos/258154/pexels-photo-258154.jpeg'; }}
-          />
+          {headerBg && (
+            <img
+              src={headerBg}
+              alt={hotel.name}
+              className="absolute inset-0 w-full h-full object-cover select-none"
+              onError={(e) => { e.target.style.display = 'none'; }}
+            />
+          )}
           {/* Deep dark gradient overlay for crystal clear contrast */}
           <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/60 to-black/40 backdrop-blur-[0.5px]" />
 
