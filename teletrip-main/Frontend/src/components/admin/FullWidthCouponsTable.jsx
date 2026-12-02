@@ -31,7 +31,7 @@ export default function FullWidthCouponsTable({ showToast }) {
     discountValue: 10,
     minBookingAmount: 0,
     maxDiscountAmount: '',
-    currency: 'USD',
+    currency: 'PKR',
     validFrom: new Date().toISOString().split('T')[0],
     validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     usageLimit: 100,
@@ -79,7 +79,7 @@ export default function FullWidthCouponsTable({ showToast }) {
         discountValue: coupon.discountValue || 10,
         minBookingAmount: coupon.minBookingAmount || 0,
         maxDiscountAmount: coupon.maxDiscountAmount || '',
-        currency: coupon.currency || 'USD',
+        currency: coupon.currency || 'PKR',
         validFrom: coupon.validFrom ? new Date(coupon.validFrom).toISOString().split('T')[0] : '',
         validUntil: coupon.validUntil ? new Date(coupon.validUntil).toISOString().split('T')[0] : '',
         usageLimit: coupon.usageLimit || 100,
@@ -95,7 +95,7 @@ export default function FullWidthCouponsTable({ showToast }) {
         discountValue: 10,
         minBookingAmount: 0,
         maxDiscountAmount: '',
-        currency: 'USD',
+        currency: 'PKR',
         validFrom: new Date().toISOString().split('T')[0],
         validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
         usageLimit: 100,
@@ -300,7 +300,7 @@ export default function FullWidthCouponsTable({ showToast }) {
                       {/* Discount Value */}
                       <td className="py-3 px-4 whitespace-nowrap">
                         <span className="font-bold text-emerald-700 text-sm bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                          {coupon.discountType === 'percentage' ? `${coupon.discountValue}% OFF` : `$${coupon.discountValue} OFF`}
+                          {coupon.discountType === 'percentage' ? `${coupon.discountValue}% OFF` : `PKR ${coupon.discountValue.toLocaleString()} OFF`}
                         </span>
                       </td>
 
@@ -308,11 +308,11 @@ export default function FullWidthCouponsTable({ showToast }) {
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="text-[11px] space-y-0.5">
                           <div>
-                            Min Spend: <span className="font-semibold text-gray-800">${coupon.minBookingAmount || 0}</span>
+                            Min Spend: <span className="font-semibold text-gray-800">PKR {(coupon.minBookingAmount || 0).toLocaleString()}</span>
                           </div>
                           {coupon.maxDiscountAmount ? (
                             <div className="text-gray-500">
-                              Max Cap: <span className="font-semibold text-gray-800">${coupon.maxDiscountAmount}</span>
+                              Max Cap: <span className="font-semibold text-gray-800">PKR {coupon.maxDiscountAmount.toLocaleString()}</span>
                             </div>
                           ) : (
                             <div className="text-gray-400 italic">No cap</div>
@@ -442,7 +442,7 @@ export default function FullWidthCouponsTable({ showToast }) {
                     className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-1 focus:ring-purple-500 focus:outline-none bg-white"
                   >
                     <option value="percentage">Percentage Off (%)</option>
-                    <option value="fixed_amount">Fixed Amount Off ($)</option>
+                    <option value="fixed_amount">Fixed Amount Off (PKR)</option>
                   </select>
                 </div>
               </div>
@@ -461,7 +461,7 @@ export default function FullWidthCouponsTable({ showToast }) {
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-gray-700 mb-1">
-                    Value ({formData.discountType === 'percentage' ? '%' : '$'}) *
+                    Value ({formData.discountType === 'percentage' ? '%' : 'PKR'}) *
                   </label>
                   <input
                     type="number"
@@ -475,7 +475,7 @@ export default function FullWidthCouponsTable({ showToast }) {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Min Spend ($)</label>
+                  <label className="block font-semibold text-gray-700 mb-1">Min Spend (PKR)</label>
                   <input
                     type="number"
                     min="0"
@@ -486,7 +486,7 @@ export default function FullWidthCouponsTable({ showToast }) {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Max Cap ($)</label>
+                  <label className="block font-semibold text-gray-700 mb-1">Max Cap (PKR)</label>
                   <input
                     type="number"
                     min="0"

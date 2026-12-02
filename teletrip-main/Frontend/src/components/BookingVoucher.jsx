@@ -337,6 +337,38 @@ const BookingVoucher = ({ booking, onClose }) => {
 
         {/* Voucher Content */}
         <div ref={voucherRef} className="p-5 md:p-8 bg-gray-50">
+          {/* Test 3 & Checklist 4.12: Direct Integration Product — exclusively show Hotelbeds PDF/Barcode voucher if returned */}
+          {Array.isArray(booking?.activityBooking?.vouchers) && booking.activityBooking.vouchers.length > 0 ? (
+            <div className="bg-white border border-blue-200 rounded-2xl p-6 text-center space-y-4">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-xs font-bold">
+                Official Supplier Ticket / PDF Voucher
+              </div>
+              <h3 className="text-lg font-bold text-gray-900">
+                {booking.activityBooking?.activities?.[0]?.name || booking.hotelBooking?.hotelName || 'Activity Booking'}
+              </h3>
+              <p className="text-xs text-gray-500">
+                Reference: <strong className="text-gray-900">{booking.bookingReference || booking.activityBooking?.confirmationNumber}</strong>
+              </p>
+              <p className="text-xs text-gray-600 max-w-md mx-auto">
+                This is a direct-integration product. Please download and present the official supplier voucher(s) below at the venue.
+              </p>
+              <div className="flex flex-wrap justify-center gap-3 pt-2">
+                {booking.activityBooking.vouchers.map((v, idx) => (
+                  <a
+                    key={idx}
+                    href={v.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors"
+                  >
+                    Open Official PDF Voucher {booking.activityBooking.vouchers.length > 1 ? `#${idx + 1}` : ''}
+                  </a>
+                ))}
+              </div>
+              <p className="text-[11px] text-gray-400 pt-2">Bookable and payable by Hotelbeds</p>
+            </div>
+          ) : (
+            <>
 
           {/* Header */}
           <div className="bg-white rounded-2xl border border-gray-100 p-5 mb-4">
@@ -675,13 +707,45 @@ const BookingVoucher = ({ booking, onClose }) => {
             </p>
           </div>
 
+          {/* Activity-specific Details (Checklist 4.2 - 4.11) */}
+          {booking?.bookingType === 'activity' && booking?.activityBooking?.activities?.[0] && (
+            <div className="bg-white border border-gray-200 rounded-2xl p-4 mb-4 space-y-2 text-xs">
+              <h3 className="text-[10px] font-semibold text-gray-600 uppercase tracking-wider">Activity Details & Remarks</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-gray-700">
+                <div><span className="text-gray-400">Modality:</span> <strong>{booking.activityBooking.activities[0].modality || 'Standard'}</strong></div>
+                {booking.activityBooking.activities[0].session && (
+                  <div><span className="text-gray-400">Session:</span> <strong>{booking.activityBooking.activities[0].session?.name || booking.activityBooking.activities[0].session?.code}</strong></div>
+                )}
+                {booking.activityBooking.activities[0].language && (
+                  <div><span className="text-gray-400">Language:</span> <strong>{booking.activityBooking.activities[0].language?.description || booking.activityBooking.activities[0].language?.code}</strong></div>
+                )}
+                {Array.isArray(booking.activityBooking.activities[0].paxes) && (
+                  <div>
+                    <span className="text-gray-400">Pax Ages:</span>{' '}
+                    <strong>{booking.activityBooking.activities[0].paxes.map((p) => p.age).join(', ')}</strong>
+                  </div>
+                )}
+              </div>
+              {Array.isArray(booking.activityBooking.activities[0].comments) && booking.activityBooking.activities[0].comments.length > 0 && (
+                <div className="pt-2 border-t border-gray-100 space-y-1">
+                  <span className="text-[10px] font-semibold text-gray-500 uppercase">Contract Remarks</span>
+                  {booking.activityBooking.activities[0].comments.map((c, ci) => (
+                    <p key={ci} className="text-[11px] text-gray-600">{c.text || c}</p>
+                  ))}
+                </div>
+              )}
+              <p className="text-[11px] font-semibold text-blue-700 pt-1">Bookable and payable by Hotelbeds</p>
+            </div>
+          )}
+
           {/* Footer */}
           <div className="text-center pt-4 border-t border-gray-200">
             <p className="text-xs font-semibold text-gray-600">Telitrip — Your Travel Partner</p>
             <p className="text-[10px] text-gray-400 mt-1">Contact: customer@telitrip.com | www.telitrip.com</p>
             <p className="text-[10px] text-gray-400 mt-0.5">This voucher was generated on {new Date().toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
           </div>
-
+          </>
+          )}
         </div>
       </div>
     </div>

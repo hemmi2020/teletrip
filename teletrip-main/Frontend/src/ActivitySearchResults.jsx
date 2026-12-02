@@ -15,13 +15,25 @@ import logo from './images/Telitrip-Logo.png';
 const ActivitySearchResults = () => {
   const [searchParams] = useSearchParams();
   const { addToCart } = useCart();
-  const { formatPKR, convert } = useCurrency();
+  const { formatPKR, convert, dummyDiscountPercentage = 0, getCrossoutPrice } = useCurrency();
 
   const destination = searchParams.get('destination');
   const country = searchParams.get('country');
   const from = searchParams.get('from');
   const to = searchParams.get('to');
   const adults = searchParams.get('adults') || '2';
+  const childrenCount = parseInt(searchParams.get('children') || '0', 10) || 0;
+  const childAgesRaw = searchParams.get('childAges') || '';
+  const paxesArray = useMemo(() => {
+    const list = Array(Math.max(1, parseInt(adults, 10) || 1)).fill(null).map(() => ({ age: 30 }));
+    if (childrenCount > 0) {
+      const ages = childAgesRaw.split(',').map((a) => parseInt(a, 10)).filter((n) => !isNaN(n));
+      for (let i = 0; i < childrenCount; i++) {
+        list.push({ age: ages[i] ?? 8 });
+      }
+    }
+    return list;
+  }, [adults, childrenCount, childAgesRaw]);
 
   const [activities, setActivities] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -45,6 +57,10 @@ const ActivitySearchResults = () => {
   const [activityDetail, setActivityDetail] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [selectedModality, setSelectedModality] = useState(null);
+  const [selectedRateDetail, setSelectedRateDetail] = useState(null);
+  const [selectedSession, setSelectedSession] = useState(null);
+  const [selectedLanguage, setSelectedLanguage] = useState(null);
+  const [questionAnswers, setQuestionAnswers] = useState({});
   const [selectedTime, setSelectedTime] = useState(null);
   const [selectedDate, setSelectedDate] = useState(from);
 
@@ -85,7 +101,7 @@ const ActivitySearchResults = () => {
             country,
             from,
             to,
-            paxes: Array(parseInt(adults)).fill({ age: 30 }),
+            paxes: paxesArray,
             language: 'en'
           })
         });
@@ -115,11 +131,21 @@ const ActivitySearchResults = () => {
 
   // Fetch activity detail when modal opens
   useEffect(() => {
-    if (!selectedActivity) { setActivityDetail(null); setSelectedModality(null); setSelectedTime(null); setSelectedDate(from); return; }
+    if (!selectedActivity) {
+      setActivityDetail(null);
+      setSelectedModality(null);
+      setSelectedRateDetail(null);
+      setSelectedSession(null);
+      setSelectedLanguage(null);
+      setQuestionAnswers({});
+      setSelectedTime(null);
+      setSelectedDate(from);
+      return;
+    }
     const fetchDetail = async () => {
       setLoadingDetail(true);
       try {
-        const res = await fetch(`${API_BASE_URL}/activities/detail/${selectedActivity.code}?from=${from}&to=${to}&language=en`);
+        const res = await fetch(`${API_BASE_URL}/activities/detail/${selectedActivity.code}?from=${from}&to=${to}&language=en&paxes=${encodeURIComponent(JSON.stringify(paxesArray))}`);
         if (res.ok) {
           const data = await res.json();
           if (data.success) setActivityDetail(data.data);
@@ -157,13 +183,27 @@ const ActivitySearchResults = () => {
 
   const handleAddActivityToCart = (activity, modality = null, pricing = null, time = null) => {
     const { rawCurrency, paxCount, rawTotal, pkrTotal } = getModalityPricingTotal(activity, modality, pricing, adults);
+    const activeRateKey = selectedRateDetail?.rateKey || modality?.rateDetails?.[0]?.rateKey || pricing?.rateKey || null;
+    const formattedAnswers = (modality?.questions || [])
+      .map((q) => ({
+        question: { code: q.code, text: q.text },
+        answer: (questionAnswers[q.code] || '').trim()
+      }))
+      .filter((a) => a.answer);
+
     addToCart({
-      id: `activity-${activity.code}-${modality?.code || 'default'}-${selectedDate}-${time || ''}`,
+      id: `activity-${activity.code}-${modality?.code || 'default'}-${selectedDate}-${time || selectedSession?.code || ''}`,
       type: 'activity',
       name: activity.name,
       code: activity.code,
       activityCode: activity.code,
       modalityCode: modality?.code || null,
+      rateKey: activeRateKey,
+      session: selectedSession || null,
+      language: selectedLanguage || null,
+      answers: formattedAnswers,
+      comments: modality?.comments || [],
+      cancellationPolicies: modality?.cancellationPolicies || activityDetail?.cancellationPolicies || [],
       price: pkrTotal,
       totalPrice: pkrTotal,
       pricePkr: pkrTotal,
@@ -174,16 +214,17 @@ const ActivitySearchResults = () => {
       checkOut: to,
       from: selectedDate,
       to: to,
-      guests: paxCount,
-      adults: paxCount,
-      paxes: Array(paxCount).fill({ age: 30 }),
+      guests: paxesArray.length,
+      adults: parseInt(adults, 10) || 1,
+      children: childrenCount,
+      paxes: paxesArray,
       destination: activity.destination,
       country: activity.country,
       category: activity.activityFactsheetType,
       supplier: activity.supplier,
       thumbnail: activity.images?.[0],
       modalityName: modality?.name || activity.activityFactsheetType || 'Standard',
-      selectedTime: time,
+      selectedTime: time || selectedSession?.name || null,
       selectedDate: selectedDate,
       duration: modality?.duration || (activity.scheduling?.duration?.value ? `${activity.scheduling.duration.value}h` : null),
       addedAt: new Date().toISOString(),
@@ -927,7 +968,17 @@ const ActivitySearchResults = () => {
                       const bestPrice = mod.pricing?.find(p => p.paxType === 'ADULT') || mod.pricing?.[0];
                       const isBestTotal = Boolean(bestPrice?.rateKey && !bestPrice?.paxType);
                       return (
-                        <div key={mi} onClick={() => setSelectedModality(mod)} className={`border rounded-xl p-3 transition-all cursor-pointer ${isSelected ? 'border-blue-500 bg-blue-50/50 ring-1 ring-blue-200' : 'border-gray-100 hover:border-gray-200'}`}>
+                        <div
+                          key={mi}
+                          onClick={() => {
+                            setSelectedModality(mod);
+                            setSelectedRateDetail(mod.rateDetails?.[0] || null);
+                            setSelectedSession(null);
+                            setSelectedLanguage(null);
+                            setQuestionAnswers({});
+                          }}
+                          className={`border rounded-xl p-3 transition-all cursor-pointer ${isSelected ? 'border-blue-500 bg-blue-50/50 ring-1 ring-blue-200' : 'border-gray-100 hover:border-gray-200'}`}
+                        >
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-2">
                               <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${isSelected ? 'border-blue-500' : 'border-gray-300'}`}>
@@ -962,6 +1013,109 @@ const ActivitySearchResults = () => {
                 </div>
                 );
               })()}
+
+              {/* Sessions & Languages (Test 2 Certification) */}
+              {selectedModality?.rateDetails?.some((rd) => (rd.sessions?.length > 0) || (rd.languages?.length > 0)) && (() => {
+                const allSessions = [];
+                const allLanguages = [];
+                selectedModality.rateDetails.forEach((rd) => {
+                  (rd.sessions || []).forEach((s) => {
+                    if (!allSessions.some((x) => (x.code || x.name) === (s.code || s.name))) {
+                      allSessions.push({ ...s, rateDetail: rd });
+                    }
+                  });
+                  (rd.languages || []).forEach((l) => {
+                    if (!allLanguages.some((x) => (x.code || x.description) === (l.code || l.description))) {
+                      allLanguages.push({ ...l, rateDetail: rd });
+                    }
+                  });
+                });
+                return (
+                  <div className="space-y-3">
+                    {allSessions.length > 0 && (
+                      <div>
+                        <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Select Session</div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {allSessions.map((sess, si) => {
+                            const key = sess.code || sess.name;
+                            const isSel = (selectedSession?.code || selectedSession?.name) === key;
+                            return (
+                              <button
+                                key={si}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSession(sess);
+                                  if (sess.rateDetail) setSelectedRateDetail(sess.rateDetail);
+                                }}
+                                className={`px-3 py-2 rounded-lg text-xs font-medium border text-left transition-all cursor-pointer ${isSel ? 'bg-blue-600 text-white border-blue-600' : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'}`}
+                              >
+                                {sess.name || sess.code}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {allLanguages.length > 0 && (
+                      <div>
+                        <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-2">Select Language</div>
+                        <div className="flex flex-wrap gap-2">
+                          {allLanguages.map((lang, li) => {
+                            const key = lang.code || lang.description;
+                            const isSel = (selectedLanguage?.code || selectedLanguage?.description) === key;
+                            return (
+                              <button
+                                key={li}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedLanguage(lang);
+                                  if (lang.rateDetail) setSelectedRateDetail(lang.rateDetail);
+                                }}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-all cursor-pointer ${isSel ? 'bg-blue-600 text-white border-blue-600' : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'}`}
+                              >
+                                {lang.description || lang.code}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Mandatory Questions (Test 4 Certification) */}
+              {selectedModality?.questions && selectedModality.questions.length > 0 && (
+                <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3.5 space-y-2.5">
+                  <div className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">Required Activity Questions</div>
+                  {selectedModality.questions.map((q, qi) => (
+                    <div key={q.code || qi}>
+                      <label className="block text-xs font-semibold text-gray-800 mb-1">
+                        {q.text} {q.required !== false && <span className="text-red-500">*</span>}
+                      </label>
+                      <input
+                        type="text"
+                        value={questionAnswers[q.code] || ''}
+                        onChange={(e) => setQuestionAnswers((prev) => ({ ...prev, [q.code]: e.target.value }))}
+                        placeholder="Enter your answer..."
+                        className="w-full px-3 py-2 text-xs bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Contract Remarks & Rate Comments */}
+              {selectedModality?.comments && selectedModality.comments.length > 0 && (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1">
+                  <div className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">Contract Remarks & Rate Comments</div>
+                  {selectedModality.comments.map((c, ci) => (
+                    <p key={ci} className="text-[11px] text-slate-600 leading-relaxed">
+                      {c.type ? <strong className="text-slate-800">{c.type}: </strong> : ''}{c.text}
+                    </p>
+                  ))}
+                </div>
+              )}
 
               {/* Step 2: Select Time */}
               {selectedActivity.scheduling?.opened && selectedActivity.scheduling.opened.length > 0 && (
@@ -1019,19 +1173,29 @@ const ActivitySearchResults = () => {
                     </span>
                   </div>
                 </div>
-                <button
-                  onClick={() => {
-                    const chosenPricing = selectedModality?.pricing?.find(p => p.paxType === 'ADULT') || selectedModality?.pricing?.[0];
-                    handleAddActivityToCart(selectedActivity, selectedModality, chosenPricing, selectedTime);
-                  }}
-                  disabled={!selectedModality || (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime)}
-                  className={`w-full py-2.5 rounded-lg font-semibold text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors ${!selectedModality || (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime) ? 'bg-gray-200 text-gray-400' : 'bg-blue-600 text-white hover:bg-blue-700'}`}
-                >
-                  <ShoppingCart className="w-4 h-4" />Add to Cart
-                </button>
-                {(!selectedModality || (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime)) && (
-                  <p className="text-[11px] text-amber-500 text-center mt-1.5">Select {!selectedModality ? 'a package' : 'a time'} to continue</p>
-                )}
+                {(() => {
+                  const missingQuestions = (selectedModality?.questions || []).some((q) => q.required !== false && !(questionAnswers[q.code] || '').trim());
+                  const isDisabled = !selectedModality || (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime) || missingQuestions;
+                  return (
+                    <>
+                      <button
+                        onClick={() => {
+                          const chosenPricing = selectedModality?.pricing?.find(p => p.paxType === 'ADULT') || selectedModality?.pricing?.[0];
+                          handleAddActivityToCart(selectedActivity, selectedModality, chosenPricing, selectedTime);
+                        }}
+                        disabled={isDisabled}
+                        className={`w-full py-2.5 rounded-lg font-semibold text-[13px] inline-flex items-center justify-center gap-1.5 transition-colors ${isDisabled ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-blue-600 text-white hover:bg-blue-700 cursor-pointer'}`}
+                      >
+                        <ShoppingCart className="w-4 h-4" />Add to Cart
+                      </button>
+                      {isDisabled && (
+                        <p className="text-[11px] text-amber-600 text-center mt-1.5">
+                          {!selectedModality ? 'Select a package to continue' : missingQuestions ? 'Please answer all required questions above' : 'Select a time to continue'}
+                        </p>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Duration info */}

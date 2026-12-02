@@ -177,87 +177,151 @@ class ActivitiesService {
   }
 
   async searchActivities(params) {
-    const { latitude, longitude, from, to, paxes = [{ age: 30 }], language = 'en', pagination } = params;
-    
-    // Get 3-letter destination code from coordinates
-    const destinationCode = await this.getDestinationCodeFromCoords(latitude, longitude);
-    
+    const { latitude, longitude, destinationCode: explicitCode, destination, from, to, paxes = [{ age: 30 }], language = 'en', pagination, keywords } = params;
+
+    let destinationCode = explicitCode;
+    if (!destinationCode && destination && /^[A-Z]{3}$/i.test(String(destination).trim())) {
+      destinationCode = String(destination).trim().toUpperCase();
+    }
+    if (!destinationCode && destination) {
+      destinationCode = this.cityToCode(destination);
+    }
+    if (!destinationCode && latitude != null && longitude != null) {
+      destinationCode = await this.getDestinationCodeFromCoords(latitude, longitude);
+    }
+
+    const searchFilterItems = [{ type: 'destination', value: destinationCode || 'LON' }];
+    if (keywords) {
+      searchFilterItems.push({ type: 'keywords', value: String(keywords).trim() });
+    }
+
     const payload = {
-      filters: [
-        {
-          searchFilterItems: [
-            {
-              type: 'destination',
-              value: destinationCode
-            }
-          ]
-        }
-      ],
+      filters: [{ searchFilterItems }],
       from,
       to,
-      paxes,
+      paxes: paxes.map((p) => ({ age: Number(p.age) || 30 })),
       language,
       pagination: pagination || { itemsPerPage: 20, page: 1 }
     };
 
-    console.log(`Searching activities at ${latitude}, ${longitude} (code: ${destinationCode})`);
+    console.log(`Searching activities for destination=${destinationCode} (${from} -> ${to})`);
     return await this.makeRequest('/activities', 'POST', payload, { timeoutMs: 15000, retries: 3 });
   }
 
-  async getActivityDetails(activityCode, from, to, language = 'en') {
-    return await this.makeRequest(
-      `/activities/${encodeURIComponent(activityCode)}/details?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&language=${encodeURIComponent(language)}`,
-      'GET',
-      null,
-      { timeoutMs: 15000, retries: 3 }
-    );
+  async getActivityDetails(activityCode, from, to, language = 'en', paxes = [{ age: 30 }]) {
+    const payload = {
+      code: activityCode,
+      from,
+      to,
+      language,
+      paxes: paxes.map((p) => ({ age: Number(p.age) || 30 }))
+    };
+    try {
+      return await this.makeRequest('/activities/details/full', 'POST', payload, { timeoutMs: 20000, retries: 2 });
+    } catch (err) {
+      return await this.makeRequest(
+        `/activities/${encodeURIComponent(activityCode)}/details?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&language=${encodeURIComponent(language)}`,
+        'GET',
+        null,
+        { timeoutMs: 15000, retries: 2 }
+      );
+    }
   }
 
   async checkAvailability(params) {
-    const { activityCode, modalityCode, from, to, paxes = [{ age: 30 }] } = params;
-    
+    const { activityCode, modalityCode, from, to, paxes = [{ age: 30 }], language = 'en' } = params;
     const activity = {
       code: activityCode,
       from,
       to,
-      paxes
+      paxes: paxes.map((p) => ({ age: Number(p.age) || 30 }))
     };
-
     if (modalityCode) {
       activity.modalities = [{ code: modalityCode }];
     }
-
-    const payload = { activities: [activity] };
-    return await this.makeRequest('/activities/availability', 'POST', payload, { timeoutMs: 15000, retries: 3 });
+    return await this.makeRequest('/activities/availability', 'POST', { activities: [activity], language }, { timeoutMs: 15000, retries: 3 });
   }
 
-  async createBooking(bookingData) {
-    const { activityCode, modalityCode, from, to, paxes, holder, clientReference } = bookingData;
-    const payload = {
-      activities: [
-        {
-          code: activityCode,
-          modalityCode,
+  _buildBookingPayload({ language = 'en', clientReference, holder, activities, rateKey, from, to, paxes, answers }) {
+    const activityItems = Array.isArray(activities) && activities.length > 0
+      ? activities
+      : [{
+          rateKey,
           from,
           to,
-          paxes
-        }
-      ],
-      holder: {
-        name: holder.name,
-        surname: holder.surname,
-        email: holder.email,
-        phone: holder.phone
-      },
-      clientReference: clientReference || `ACT_${Date.now()}`
-    };
+          paxes: (paxes || [{ age: 30 }]).map((p) => ({
+            age: Number(p.age) || 30,
+            ...(p.name ? { name: p.name } : {}),
+            ...(p.surname ? { surname: p.surname } : {})
+          })),
+          ...(Array.isArray(answers) && answers.length > 0 ? { answers } : {})
+        }];
 
-    // Never retry non-idempotent POST /bookings
-    return await this.makeRequest('/bookings', 'POST', payload, { timeoutMs: 30000, retries: 1, retryOnError: false });
+    return {
+      language,
+      clientReference: clientReference || `ACT_${Date.now()}`,
+      holder: {
+        name: holder?.name || 'Guest',
+        surname: holder?.surname || 'User',
+        ...(holder?.email ? { email: holder.email } : {}),
+        ...(holder?.telephones?.length ? { telephones: holder.telephones } : holder?.phone ? { telephones: [holder.phone] } : {}),
+        ...(holder?.address ? { address: holder.address } : {}),
+        ...(holder?.zipCode ? { zipCode: holder.zipCode } : {}),
+        ...(holder?.country ? { country: holder.country } : {})
+      },
+      activities: activityItems
+    };
   }
 
-  async getBooking(bookingReference) {
-    return await this.makeRequest(`/bookings/${encodeURIComponent(bookingReference)}`, 'GET', null, { timeoutMs: 15000, retries: 2 });
+  // 1-step confirmation: PUT /bookings
+  async confirmBooking(bookingData) {
+    const payload = this._buildBookingPayload(bookingData);
+    return await this.makeRequest('/bookings', 'PUT', payload, { timeoutMs: 30000, retries: 1, retryOnError: false });
+  }
+
+  // 2-step confirmation (Step 1): PUT /bookings/preconfirm
+  async preConfirmBooking(bookingData) {
+    const payload = this._buildBookingPayload(bookingData);
+    return await this.makeRequest('/bookings/preconfirm', 'PUT', payload, { timeoutMs: 30000, retries: 1, retryOnError: false });
+  }
+
+  // 2-step confirmation (Step 2): PUT /bookings/reconfirm
+  async reConfirmBooking({ language = 'en', reference, clientReference, holder, activities }) {
+    const payload = {
+      language,
+      reference,
+      ...(clientReference ? { clientReference } : {}),
+      ...(holder ? { holder } : {}),
+      ...(activities ? { activities } : {})
+    };
+    return await this.makeRequest('/bookings/reconfirm', 'PUT', payload, { timeoutMs: 30000, retries: 1, retryOnError: false });
+  }
+
+  // Legacy alias
+  async createBooking(bookingData) {
+    return this.confirmBooking(bookingData);
+  }
+
+  async getBooking(bookingReference, language = 'en') {
+    return await this.makeRequest(`/bookings/${encodeURIComponent(language)}/${encodeURIComponent(bookingReference)}`, 'GET', null, { timeoutMs: 15000, retries: 2 });
+  }
+
+  async getBookingList({ from, to, start = 1, end = 20, language = 'en' }) {
+    return await this.makeRequest(
+      `/bookings?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&start=${start}&end=${end}&language=${encodeURIComponent(language)}`,
+      'GET',
+      null,
+      { timeoutMs: 15000, retries: 2 }
+    );
+  }
+
+  async cancelBooking(bookingReference, language = 'en') {
+    return await this.makeRequest(
+      `/bookings/${encodeURIComponent(language)}/${encodeURIComponent(bookingReference)}?cancellationFlag=true`,
+      'DELETE',
+      null,
+      { timeoutMs: 20000, retries: 1, retryOnError: false }
+    );
   }
 }
 

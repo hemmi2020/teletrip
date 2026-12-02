@@ -10,7 +10,7 @@ const { authUser } = require('../middlewares/auth.middleware');
 // Search activities with validation
 router.post('/search', async (req, res) => {
   try {
-    const { destination, country, from, to, paxes = [{ age: 30 }], language = 'en', pagination } = req.body;
+    const { destination, destinationCode, country, from, to, paxes = [{ age: 30 }], language = 'en', pagination, keywords } = req.body;
 
     // Validation
     if (!destination || !from || !to) {
@@ -86,10 +86,15 @@ router.post('/search', async (req, res) => {
     }
     
     if (!lat || !lon) {
-      throw new Error(`Unable to find coordinates for ${destination}`);
+      // Allow 3-letter IATA/HBX destination code or known city without geocoding
+      lat = '0';
+      lon = '0';
     }
 
     const result = await activitiesService.searchActivities({
+      destination,
+      destinationCode,
+      keywords,
       latitude: parseFloat(lat),
       longitude: parseFloat(lon),
       from,
@@ -221,7 +226,15 @@ router.post('/search', async (req, res) => {
 router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
   try {
     const { activityCode } = req.params;
-    const { from, to, language = 'en' } = req.query;
+    const { from, to, language = 'en', paxes } = req.query;
+    let parsedPaxes = [{ age: 30 }];
+    if (paxes) {
+      try {
+        parsedPaxes = typeof paxes === 'string' ? JSON.parse(paxes) : paxes;
+      } catch {
+        parsedPaxes = [{ age: 30 }];
+      }
+    }
 
     if (!from || !to) {
       return res.status(400).json({ success: false, error: 'Missing: from, to' });
@@ -229,7 +242,7 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
 
     let detailError = null;
     const [result, contentData] = await Promise.all([
-      activitiesService.getActivityDetails(activityCode, from, to, language).catch((err) => {
+      activitiesService.getActivityDetails(activityCode, from, to, language, parsedPaxes).catch((err) => {
         detailError = err;
         return null;
       }),
@@ -312,35 +325,63 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
         excluded: (g.excluded || []).map(f => f.description)
       })).filter(g => g.included.length > 0 || g.excluded.length > 0),
       
-      // Modalities with rates
+      currency: activity.currency || result?.currency || 'EUR',
+      // Modalities with full rates, sessions, languages, questions & cancellation policies
       modalities: (activity.modalities || []).length > 0 ? (activity.modalities || []).map(m => {
-        // Get pricing from amountsFrom or rates
         let pricing = [];
         if (m.amountsFrom && Array.isArray(m.amountsFrom)) {
           pricing = m.amountsFrom.map(a => ({
             amount: a.amount,
-            currency: a.currency || 'EUR',
-            paxType: a.paxType
+            currency: a.currency || activity.currency || 'EUR',
+            paxType: a.paxType,
+            mandatoryApplyAmount: a.mandatoryApplyAmount,
+            boxOfficeAmount: a.boxOfficeAmount
           }));
         } else if (m.rates && Array.isArray(m.rates)) {
           pricing = m.rates.map(r => ({
-            rateKey: r.rateKey,
-            amount: r.totalAmount?.amount,
-            currency: r.totalAmount?.currency || 'EUR'
+            rateKey: r.rateKey || r.rateDetails?.[0]?.rateKey,
+            amount: r.totalAmount?.amount || r.rateDetails?.[0]?.totalAmount?.amount,
+            currency: r.totalAmount?.currency || r.rateDetails?.[0]?.totalAmount?.currency || activity.currency || 'EUR'
           }));
         }
+
+        // Flatten rateDetails across rates so Frontend can pick session + language + exact rateKey
+        const rateDetails = (m.rates || []).flatMap(r =>
+          (r.rateDetails || []).map(rd => ({
+            rateKey: rd.rateKey || r.rateKey,
+            rateCode: r.rateCode,
+            rateClass: r.rateClass,
+            name: r.name,
+            operationDates: rd.operationDates || [],
+            sessions: rd.sessions || [],
+            languages: rd.languages || [],
+            totalAmount: rd.totalAmount || r.totalAmount || null,
+            paxAmounts: rd.paxAmounts || [],
+            cancellationPolicies: rd.cancellationPolicies || r.cancellationPolicies || []
+          }))
+        );
 
         return {
           code: m.code,
           name: m.name,
           duration: m.duration?.value ? `${m.duration.value} ${m.duration.metric}` : null,
-          pricing
+          pricing,
+          rates: m.rates || [],
+          rateDetails,
+          questions: m.questions || [],
+          comments: m.comments || [],
+          cancellationPolicies: m.cancellationPolicies || m.rates?.[0]?.rateDetails?.[0]?.cancellationPolicies || [],
+          supplierInformation: m.supplierInformation || null
         };
       }) : content.modalities ? [{
         code: 'default',
         name: 'Standard Option',
         duration: null,
-        pricing: [{ amount: null, currency: 'EUR' }]
+        pricing: [{ amount: null, currency: 'EUR' }],
+        rateDetails: [],
+        questions: [],
+        comments: [],
+        cancellationPolicies: []
       }] : [],
       
       duration: content.scheduling?.duration?.hours ? `${content.scheduling.duration.hours} hours` : null,
@@ -446,10 +487,10 @@ router.post('/availability', async (req, res) => {
 // Create booking (requires verified payment for non-admin users, persists Booking in MongoDB)
 router.post('/booking', authUser, async (req, res) => {
   try {
-    const { activityCode, modalityCode, from, to, paxes, holder, clientReference, paymentId, bookingId } = req.body;
+    const { activityCode, modalityCode, rateKey, from, to, paxes, holder, answers, activities, language = 'en', clientReference, paymentId, bookingId } = req.body;
 
-    if (!activityCode || !modalityCode || !from || !to || !holder || !holder.name || !holder.surname || !holder.email || !holder.phone) {
-      return res.status(400).json({ success: false, error: 'Missing required activity booking or holder fields' });
+    if ((!rateKey && (!activityCode || !modalityCode)) || !from || !to || !holder || !holder.name || !holder.surname) {
+      return res.status(400).json({ success: false, error: 'Missing required activity booking (rateKey or activityCode+modalityCode), dates, or holder fields' });
     }
     if (!Array.isArray(paxes) || paxes.length === 0) {
       return res.status(400).json({ success: false, error: 'paxes must be a non-empty array' });
@@ -509,9 +550,13 @@ router.post('/booking', authUser, async (req, res) => {
     const sanitizedPayload = {
       activityCode,
       modalityCode,
+      rateKey,
       from,
       to,
       paxes,
+      answers,
+      activities,
+      language,
       holder: {
         name: holder.name,
         surname: holder.surname,
@@ -521,25 +566,34 @@ router.post('/booking', authUser, async (req, res) => {
       clientReference: clientReference || `ACT_${Date.now()}`
     };
 
-    const data = await activitiesService.createBooking(sanitizedPayload);
+    const data = await activitiesService.confirmBooking(sanitizedPayload);
     const hbxRef = data?.booking?.reference || data?.reference || sanitizedPayload.clientReference;
     const confirmedAt = new Date();
+    const firstAct = data?.booking?.activities?.[0] || {};
+    const vouchers = firstAct.vouchers || data?.booking?.vouchers || [];
 
     const activitySubdoc = {
       holder: sanitizedPayload.holder,
       activities: [{
-        code: activityCode,
-        modality: modalityCode,
-        modalityCode,
+        code: activityCode || firstAct.code,
+        name: firstAct.name || '',
+        modality: firstAct.modality?.name || modalityCode,
+        modalityCode: modalityCode || firstAct.modality?.code,
+        rateKey,
         from,
         to,
         date: new Date(from),
-        paxes
+        paxes,
+        vouchers,
+        supplier: firstAct.supplier || null,
+        comments: firstAct.comments || [],
+        questions: firstAct.questions || []
       }],
       clientReference: sanitizedPayload.clientReference,
       confirmationNumber: hbxRef,
-      voucher: data?.booking?.voucher || data?.voucher || null,
-      cancellationPolicies: data?.booking?.activities?.[0]?.cancellationPolicies || []
+      voucher: data?.booking?.voucher || data?.voucher || vouchers?.[0]?.url || null,
+      vouchers,
+      cancellationPolicies: firstAct.cancellationPolicies || []
     };
 
     let savedBooking;
@@ -643,10 +697,90 @@ router.get('/booking/:bookingReference', authUser, async (req, res) => {
       }
     }
 
-    const data = await activitiesService.getBooking(bookingReference);
+    const data = await activitiesService.getBooking(bookingReference, req.query.language || 'en');
     res.json({ success: true, data });
   } catch (error) {
     const status = error.statusCode || error.status || (error.name === 'AbortError' ? 504 : 500);
+    res.status(status).json({ success: false, error: error.message });
+  }
+});
+
+// Pre-confirm activity booking (2-step flow step 1)
+router.post('/booking/preconfirm', authUser, async (req, res) => {
+  try {
+    const data = await activitiesService.preConfirmBooking(req.body);
+    res.json({ success: true, data });
+  } catch (error) {
+    const status = error.statusCode || error.status || 500;
+    res.status(status).json({ success: false, error: error.message });
+  }
+});
+
+// Re-confirm activity booking (2-step flow step 2)
+router.post('/booking/reconfirm', authUser, async (req, res) => {
+  try {
+    const data = await activitiesService.reConfirmBooking(req.body);
+    res.json({ success: true, data });
+  } catch (error) {
+    const status = error.statusCode || error.status || 500;
+    res.status(status).json({ success: false, error: error.message });
+  }
+});
+
+// Cancel activity booking (DELETE /api/activities/booking/:bookingReference)
+router.delete('/booking/:bookingReference', authUser, async (req, res) => {
+  try {
+    const { bookingReference } = req.params;
+    const language = req.query.language || 'en';
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+
+    const localBooking = await bookingModel.findOne({
+      $or: [
+        { bookingReference },
+        { 'activityBooking.confirmationNumber': bookingReference },
+        { 'internal.supplierReference': bookingReference }
+      ],
+      bookingType: 'activity'
+    });
+
+    if (!isAdmin) {
+      if (!localBooking) {
+        return res.status(404).json({ success: false, error: 'Activity booking not found' });
+      }
+      if (!localBooking.user || String(localBooking.user) !== String(req.user?._id)) {
+        return res.status(403).json({ success: false, error: 'Access denied' });
+      }
+    }
+
+    const data = await activitiesService.cancelBooking(bookingReference, language);
+
+    if (localBooking) {
+      localBooking.status = 'cancelled';
+      await localBooking.save();
+    }
+
+    res.json({ success: true, data });
+  } catch (error) {
+    const status = error.statusCode || error.status || 500;
+    res.status(status).json({ success: false, error: error.message });
+  }
+});
+
+// List activity bookings (Admin only)
+router.get('/bookings/list', authUser, async (req, res) => {
+  try {
+    const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
+    if (!isAdmin) {
+      return res.status(403).json({ success: false, error: 'Admin access required' });
+    }
+    const { from, to, start = 1, end = 20, language = 'en' } = req.query;
+    if (!from || !to) {
+      return res.status(400).json({ success: false, error: 'Missing required query params: from, to' });
+    }
+    const data = await activitiesService.getBookingList({ from, to, start, end, language });
+    res.json({ success: true, data });
+  } catch (error) {
+    const status = error.statusCode || error.status || 500;
     res.status(status).json({ success: false, error: error.message });
   }
 });
