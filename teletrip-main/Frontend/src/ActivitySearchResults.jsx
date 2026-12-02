@@ -93,9 +93,13 @@ const ActivitySearchResults = () => {
       try {
         setLoading(true);
         setActivities([]);
+        const siteToken = localStorage.getItem('telitrip_site_access_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (siteToken) headers['x-site-access-token'] = siteToken;
         const response = await fetch(`${API_BASE_URL}/activities/search`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          headers,
           body: JSON.stringify({
             destination,
             country,
@@ -145,7 +149,13 @@ const ActivitySearchResults = () => {
     const fetchDetail = async () => {
       setLoadingDetail(true);
       try {
-        const res = await fetch(`${API_BASE_URL}/activities/detail/${selectedActivity.code}?from=${from}&to=${to}&language=en&paxes=${encodeURIComponent(JSON.stringify(paxesArray))}`);
+        const siteToken = localStorage.getItem('telitrip_site_access_token');
+        const headers = {};
+        if (siteToken) headers['x-site-access-token'] = siteToken;
+        const res = await fetch(`${API_BASE_URL}/activities/detail/${selectedActivity.code}?from=${from}&to=${to}&language=en&paxes=${encodeURIComponent(JSON.stringify(paxesArray))}`, {
+          credentials: 'include',
+          headers
+        });
         if (res.ok) {
           const data = await res.json();
           if (data.success) setActivityDetail(data.data);
