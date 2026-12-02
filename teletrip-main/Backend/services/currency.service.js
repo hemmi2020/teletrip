@@ -287,7 +287,7 @@ async function updateSettings(updates, adminId) {
   if (updates.dummyDiscountPercentage !== undefined) {
     settings.dummyDiscountPercentage = Math.max(0, Math.min(90, parseFloat(updates.dummyDiscountPercentage) || 0));
   }
-  if (updates.dummyDiscountScope && ['all', 'city', 'hotel'].includes(updates.dummyDiscountScope)) {
+  if (updates.dummyDiscountScope && ['all', 'city', 'hotel', 'custom'].includes(updates.dummyDiscountScope)) {
     settings.dummyDiscountScope = updates.dummyDiscountScope;
   }
   if (Array.isArray(updates.dummyDiscountCities)) {

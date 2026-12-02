@@ -101,19 +101,29 @@ export const CurrencyProvider = ({ children }) => {
     if (isNaN(num) || num <= 0 || !dummyDiscountPercentage || dummyDiscountPercentage <= 0 || dummyDiscountPercentage >= 100) {
       return null;
     }
-    if (hotel && dummyDiscountScope === 'city') {
-      const targets = (dummyDiscountCities || []).map((c) => c.toLowerCase().trim()).filter(Boolean);
-      if (targets.length === 0) return null;
-      const hay = [hotel.destinationName, hotel.city, hotel.zone, hotel.zoneName, hotel.destinationCode]
+    if (hotel && dummyDiscountScope !== 'all') {
+      const cityTargets = (dummyDiscountCities || []).map((c) => c.toLowerCase().trim()).filter(Boolean);
+      const hotelTargets = (dummyDiscountHotels || []).map((h) => h.toLowerCase().trim()).filter(Boolean);
+      const checkCity = dummyDiscountScope === 'city' || dummyDiscountScope === 'custom';
+      const checkHotel = dummyDiscountScope === 'hotel' || dummyDiscountScope === 'custom';
+
+      const cityHay = [
+        hotel.destinationName,
+        hotel.destination,
+        hotel.city,
+        hotel.zone,
+        hotel.zoneName,
+        hotel.destinationCode,
+        hotel.address,
+        hotel.location
+      ].filter(Boolean).map((v) => String(v).toLowerCase().trim());
+      const hotelHay = [hotel.code, hotel.id, hotel.name]
         .filter(Boolean).map((v) => String(v).toLowerCase().trim());
-      if (!hay.some((v) => targets.some((t) => v === t || v.includes(t)))) return null;
-    }
-    if (hotel && dummyDiscountScope === 'hotel') {
-      const targets = (dummyDiscountHotels || []).map((h) => h.toLowerCase().trim()).filter(Boolean);
-      if (targets.length === 0) return null;
-      const hay = [hotel.code, hotel.id, hotel.name]
-        .filter(Boolean).map((v) => String(v).toLowerCase().trim());
-      if (!hay.some((v) => targets.some((t) => v === t || v.includes(t)))) return null;
+
+      const cityMatch = checkCity && cityTargets.length > 0 && cityHay.some((v) => cityTargets.some((t) => v === t || v.includes(t)));
+      const hotelMatch = checkHotel && hotelTargets.length > 0 && hotelHay.some((v) => hotelTargets.some((t) => v === t || v.includes(t)));
+
+      if (!cityMatch && !hotelMatch) return null;
     }
     return Math.round((num / (1 - dummyDiscountPercentage / 100)) * 100) / 100;
   };

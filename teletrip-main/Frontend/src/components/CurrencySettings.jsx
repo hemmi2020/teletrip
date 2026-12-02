@@ -46,18 +46,15 @@ const CurrencySettings = ({ showToast }) => {
   }, []);
 
   useEffect(() => {
-    if (dummyDiscountScope !== 'city' || cityQuery.trim().length < 2) {
+    if ((dummyDiscountScope !== 'city' && dummyDiscountScope !== 'custom') || cityQuery.trim().length < 2) {
       setCityResults([]);
       return;
     }
     const timer = setTimeout(async () => {
       try {
         const res = await axios.get(`${getApiUrl()}/locations/search?q=${encodeURIComponent(cityQuery.trim())}`);
-        if (res.data?.success && Array.isArray(res.data.data)) {
-          setCityResults(res.data.data.slice(0, 8));
-        } else if (Array.isArray(res.data)) {
-          setCityResults(res.data.slice(0, 8));
-        }
+        const raw = res.data?.success && Array.isArray(res.data.data) ? res.data.data : (Array.isArray(res.data) ? res.data : []);
+        setCityResults(raw.filter((loc) => loc.type !== 'hotel' && !loc.hotelCode).slice(0, 8));
       } catch {
         setCityResults([]);
       }
@@ -66,7 +63,7 @@ const CurrencySettings = ({ showToast }) => {
   }, [cityQuery, dummyDiscountScope]);
 
   useEffect(() => {
-    if (dummyDiscountScope !== 'hotel' || hotelQuery.trim().length < 2) {
+    if ((dummyDiscountScope !== 'hotel' && dummyDiscountScope !== 'custom') || hotelQuery.trim().length < 2) {
       setHotelResults([]);
       return;
     }
@@ -391,15 +388,14 @@ const CurrencySettings = ({ showToast }) => {
                 <div className="flex flex-wrap gap-2">
                   {[
                     { id: 'all', label: 'All Hotels (Sitewide)' },
-                    { id: 'city', label: 'City-wise' },
-                    { id: 'hotel', label: 'Hotel-wise' }
+                    { id: 'custom', label: 'Specific Cities & Hotels' }
                   ].map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => setDummyDiscountScope(opt.id)}
                       className={`px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer ${
-                        dummyDiscountScope === opt.id
+                        (opt.id === 'all' ? dummyDiscountScope === 'all' : dummyDiscountScope !== 'all')
                           ? 'bg-amber-600 text-white border-amber-600'
                           : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
                       }`}
@@ -409,7 +405,7 @@ const CurrencySettings = ({ showToast }) => {
                   ))}
                 </div>
 
-                {dummyDiscountScope === 'city' && (
+                {(dummyDiscountScope === 'city' || dummyDiscountScope === 'custom') && (
                   <div className="space-y-2">
                     <label className="block text-[11px] font-semibold text-gray-600">
                       Search & Select Target Cities
@@ -469,7 +465,7 @@ const CurrencySettings = ({ showToast }) => {
                   </div>
                 )}
 
-                {dummyDiscountScope === 'hotel' && (
+                {(dummyDiscountScope === 'hotel' || dummyDiscountScope === 'custom') && (
                   <div className="space-y-2">
                     <label className="block text-[11px] font-semibold text-gray-600">
                       Search & Select Target Hotels

@@ -17,7 +17,7 @@ const currencySettingsSchema = new mongoose.Schema({
   },
   dummyDiscountScope: {
     type: String,
-    enum: ['all', 'city', 'hotel'],
+    enum: ['all', 'city', 'hotel', 'custom'],
     default: 'all'
   },
   dummyDiscountCities: {
