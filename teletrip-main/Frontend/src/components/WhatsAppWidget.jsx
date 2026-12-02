@@ -29,19 +29,24 @@ const WhatsAppWidget = () => {
     return () => { mounted = false; };
   }, []);
 
-  // Hide on admin routes or if disabled / no phone configured
+  // Hide on admin routes or if disabled / no phone or chatUrl configured
   if (location.pathname.startsWith('/admin')) return null;
-  if (!settings || !settings.enabled || !settings.phoneNumber) return null;
+  if (!settings || !settings.enabled || (!settings.phoneNumber && !settings.chatUrl)) return null;
 
-  const cleanPhone = settings.phoneNumber.replace(/[^0-9]/g, '');
-  if (!cleanPhone) return null;
+  const cleanPhone = (settings.phoneNumber || '').replace(/[^0-9]/g, '');
+  if (!cleanPhone && !settings.chatUrl) return null;
 
   const isLeft = settings.position === 'bottom-left';
   const posClass = isLeft ? 'left-5 bottom-5' : 'right-5 bottom-5';
 
   const handleOpenWhatsApp = () => {
     const text = encodeURIComponent(customMsg || settings.defaultMessage || 'Hello!');
-    window.open(`https://wa.me/${cleanPhone}?text=${text}`, '_blank', 'noopener,noreferrer');
+    if (settings.chatUrl) {
+      const sep = settings.chatUrl.includes('?') ? '&' : '?';
+      window.open(`${settings.chatUrl}${sep}text=${text}`, '_blank', 'noopener,noreferrer');
+    } else {
+      window.open(`https://wa.me/${cleanPhone}?text=${text}`, '_blank', 'noopener,noreferrer');
+    }
   };
 
   return (

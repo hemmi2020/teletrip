@@ -1006,6 +1006,17 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
                       {/* Details row */}
                       <div className="px-3 pb-2 flex items-center gap-1.5 flex-wrap">
                         <span className="text-[10px] px-2 py-0.5 bg-blue-50 text-blue-600 rounded-full font-medium">{isActivity ? 'Experience' : isTransfer ? 'Transfer' : 'Hotel'}</span>
+                        {!isActivity && !isTransfer && item.stars && (
+                          <span className="text-[10px] px-2 py-0.5 bg-amber-50 text-amber-700 rounded-full font-semibold">★ {item.stars}-Star</span>
+                        )}
+                        {!isActivity && !isTransfer && (item.boardName || item.boardCode) && (
+                          <span className="text-[10px] px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-full font-medium">{item.boardName || item.boardCode}</span>
+                        )}
+                        {!isActivity && !isTransfer && item.rateClass && (
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${item.rateClass === 'NRF' ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'}`}>
+                            {item.rateClass === 'NRF' ? 'Non-Refundable' : 'Refundable'}
+                          </span>
+                        )}
                         {isTransfer && item.tripType === 'round_trip' && <span className="text-[10px] px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full">Round Trip</span>}
                         {isTransfer && item.transferType && <span className="text-[10px] px-2 py-0.5 bg-gray-50 text-gray-500 rounded-full">{item.transferType}</span>}
                         {isActivity && item.modalityName && <span className="text-[10px] px-2 py-0.5 bg-purple-50 text-purple-600 rounded-full">{item.modalityName}</span>}

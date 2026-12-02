@@ -411,7 +411,8 @@ export const HotelDetailModal = ({
   // Dynamic Map Coordinates & URLs
   const hotelLat = hotel.latitude || hotel.coordinates?.latitude || hotel.coordinates?.lat || hotelContentData?.coordinates?.latitude;
   const hotelLon = hotel.longitude || hotel.coordinates?.longitude || hotel.coordinates?.lng || hotelContentData?.coordinates?.longitude;
-  const hotelAddressFull = (typeof hotel.address === 'string' ? hotel.address : hotelContentData?.address?.content)
+  const rawContentAddr = typeof hotelContentData?.address === 'string' ? hotelContentData.address : hotelContentData?.address?.content;
+  const hotelAddressFull = rawContentAddr || (typeof hotel.address === 'string' && hotel.address.trim() ? hotel.address : '')
     || [hotel.zone, hotel.destinationName || hotel.city, hotel.countryName].filter(Boolean).join(', ')
     || hotel.name;
   const hasValidCoords = hotelLat && hotelLon && !isNaN(Number(hotelLat)) && Number(hotelLat) !== 0 && !isNaN(Number(hotelLon)) && Number(hotelLon) !== 0;
@@ -1447,6 +1448,23 @@ export const HotelDetailModal = ({
         </div>
 
         {/* ── STICKY BOTTOM DOCK (Add to Cart hidden/prompting until room selected) ── */}
+        {isMultiRoom && Object.keys(roomSelections || {}).length > 0 && multiRoomTotal > 0 && (
+          <div className="flex-shrink-0 px-4 sm:px-6 py-2.5 bg-slate-50 border-t border-gray-200 text-xs space-y-1.5">
+            <div className="font-bold text-gray-800">Price details</div>
+            <div className="flex justify-between text-gray-600">
+              <span>{Object.keys(roomSelections).length} x Selected Room(s) (x{nights} {nights === 1 ? 'night' : 'nights'})</span>
+              <span className="font-semibold text-gray-900">
+                PKR {Math.round(dummyDiscountPercentage > 0 && getCrossoutPrice(multiRoomTotal) ? getCrossoutPrice(multiRoomTotal) : multiRoomTotal).toLocaleString()}
+              </span>
+            </div>
+            {dummyDiscountPercentage > 0 && getCrossoutPrice(multiRoomTotal) && (
+              <div className="flex justify-between text-lime-700 font-medium">
+                <span>Special discount (-{dummyDiscountPercentage}%)</span>
+                <span>-PKR {Math.round(getCrossoutPrice(multiRoomTotal) - multiRoomTotal).toLocaleString()}</span>
+              </div>
+            )}
+          </div>
+        )}
         <div className="flex-shrink-0 p-3 px-4 sm:p-4 sm:px-6 bg-white border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
           {isMultiRoom ? (
             <>

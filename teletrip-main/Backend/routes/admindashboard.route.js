@@ -662,11 +662,12 @@ router.get('/settings/whatsapp', ...requireAdmin, async (req, res) => {
 
 router.put('/settings/whatsapp', ...requireAdmin, async (req, res) => {
   try {
-    const { enabled, phoneNumber, defaultMessage, businessName, greetingText, position } = req.body;
+    const { enabled, phoneNumber, chatUrl, defaultMessage, businessName, greetingText, position } = req.body;
     const cleanPhone = String(phoneNumber || '').replace(/[^0-9+]/g, '');
     const value = {
       enabled: Boolean(enabled),
       phoneNumber: cleanPhone,
+      chatUrl: String(chatUrl || '').trim().slice(0, 300),
       defaultMessage: String(defaultMessage || 'Hello! I would like to inquire about a booking on Telitrip.').slice(0, 500),
       businessName: String(businessName || 'Telitrip Support').slice(0, 80),
       greetingText: String(greetingText || 'Chat with us on WhatsApp').slice(0, 120),

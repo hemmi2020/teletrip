@@ -171,7 +171,7 @@ const HotelSearchResults = () => {
   });
   const navigate = useNavigate();
   const { addToCart } = useCart();
-  const { formatPKR, convert, applyCommission } = useCurrency();
+  const { formatPKR, convert, applyCommission, dummyDiscountPercentage = 0, getCrossoutPrice } = useCurrency();
   const [selectedHotel, setSelectedHotel] = useState(null);
   const [notification, setNotification] = useState({ show: false, message: '', type: 'success' });
   const [galleryOpen, setGalleryOpen] = useState(false);
@@ -2467,6 +2467,12 @@ const HotelSearchResults = () => {
                             <span className="text-[9px] uppercase font-bold text-gray-400 block tracking-wider">
                               Total Stay
                             </span>
+                            {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice) && (
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                                <span className="text-[11px] text-gray-400 line-through">PKR {Math.round(getCrossoutPrice(totalPrice)).toLocaleString()}</span>
+                              </div>
+                            )}
                             <div className="text-sm sm:text-xl font-black text-slate-900 leading-tight">
                               PKR {totalPrice.toLocaleString()}
                             </div>
@@ -2748,6 +2754,12 @@ const HotelSearchResults = () => {
                               <span className="text-red-600 line-through text-xs font-semibold">
                                 PKR {genuineOriginalPrice.toLocaleString()}
                               </span>
+                            )}
+                            {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice) && (
+                              <div className="flex items-center justify-end gap-1.5 w-full mb-0.5">
+                                <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                                <span className="text-xs text-gray-400 line-through">PKR {Math.round(getCrossoutPrice(totalPrice)).toLocaleString()}</span>
+                              </div>
                             )}
                             <span className="text-xl sm:text-2xl font-black text-slate-900 leading-tight">
                               PKR {totalPrice.toLocaleString()}

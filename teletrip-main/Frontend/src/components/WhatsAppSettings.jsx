@@ -6,6 +6,7 @@ import { getApiUrl } from '../utils/apiConfig';
 const WhatsAppSettings = ({ showToast }) => {
   const [enabled, setEnabled] = useState(false);
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [chatUrl, setChatUrl] = useState('');
   const [businessName, setBusinessName] = useState('Telitrip Support');
   const [greetingText, setGreetingText] = useState('Chat with us on WhatsApp');
   const [defaultMessage, setDefaultMessage] = useState('Hello! I would like to inquire about a booking on Telitrip.');
@@ -26,6 +27,7 @@ const WhatsAppSettings = ({ showToast }) => {
           const d = res.data.data;
           setEnabled(Boolean(d.enabled));
           setPhoneNumber(d.phoneNumber || '');
+          setChatUrl(d.chatUrl || '');
           setBusinessName(d.businessName || 'Telitrip Support');
           setGreetingText(d.greetingText || 'Chat with us on WhatsApp');
           setDefaultMessage(d.defaultMessage || '');
@@ -42,8 +44,8 @@ const WhatsAppSettings = ({ showToast }) => {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (enabled && !phoneNumber.trim()) {
-      setStatus({ type: 'error', text: 'Please enter a valid WhatsApp phone number with country code.' });
+    if (enabled && !phoneNumber.trim() && !chatUrl.trim()) {
+      setStatus({ type: 'error', text: 'Please enter a WhatsApp phone number or a wa.me chat URL.' });
       return;
     }
     setSaving(true);
@@ -52,7 +54,7 @@ const WhatsAppSettings = ({ showToast }) => {
       const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
       const res = await axios.put(
         `${getApiUrl()}/admin/settings/whatsapp`,
-        { enabled, phoneNumber, businessName, greetingText, defaultMessage, position },
+        { enabled, phoneNumber, chatUrl, businessName, greetingText, defaultMessage, position },
         { headers: { Authorization: `Bearer ${token}` } }
       );
       if (res.data?.success) {
@@ -103,6 +105,16 @@ const WhatsAppSettings = ({ showToast }) => {
             value={phoneNumber}
             onChange={(e) => setPhoneNumber(e.target.value)}
             placeholder="e.g. +923001234567"
+            className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#25D366]"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-bold text-gray-700 mb-1">WhatsApp Chat URL (wa.me, optional)</label>
+          <input
+            type="url"
+            value={chatUrl}
+            onChange={(e) => setChatUrl(e.target.value)}
+            placeholder="e.g. https://wa.me/923001234567"
             className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#25D366]"
           />
         </div>
