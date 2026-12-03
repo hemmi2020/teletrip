@@ -1627,9 +1627,20 @@ const handlePaymentSubmit = () => {
             <span className="text-[10px] text-gray-400">All local taxes & fees included</span>
           </div>
           <div className="text-right">
-            <div className="text-xl sm:text-2xl font-black text-blue-600 leading-tight">
-              PKR {roundedTotal.toLocaleString()}
-            </div>
+            {appliedPromo && appliedPromo.discountAmount > 0 ? (
+              <>
+                <div className="text-xs text-red-500 line-through font-bold">
+                  PKR {roundedTotal.toLocaleString()}
+                </div>
+                <div className="text-xl sm:text-2xl font-black text-blue-600 leading-tight">
+                  PKR {Math.max(0, Math.round(roundedTotal - appliedPromo.discountAmount)).toLocaleString()}
+                </div>
+              </>
+            ) : (
+              <div className="text-xl sm:text-2xl font-black text-blue-600 leading-tight">
+                PKR {roundedTotal.toLocaleString()}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1684,12 +1695,17 @@ const handlePaymentSubmit = () => {
             The following city tax / resort fee is not included in the pre-payment and must be paid directly to the hotel upon check-in:
           </p>
           <ul className="space-y-1">
-            {excludedTaxes.map((tax, tIdx) => (
-              <li key={tIdx} className="text-xs text-orange-950 font-medium flex justify-between">
-                <span>{tax.subType || tax.type || 'City Tax / Tourist Fee'}:</span>
-                <span>{tax.currency || 'EUR'} {parseFloat(tax.amount || 0).toFixed(2)}</span>
-              </li>
-            ))}
+            {excludedTaxes.map((tax, tIdx) => {
+              const rawAmt = parseFloat(tax.amount || 0);
+              const cur = (tax.currency || 'AED').toUpperCase();
+              const taxPkr = cur === 'PKR' ? rawAmt : (convert ? (convert(rawAmt, cur) || rawAmt) : rawAmt);
+              return (
+                <li key={tIdx} className="text-xs text-orange-950 font-medium flex justify-between">
+                  <span>{tax.subType || tax.type || 'City Tax / Tourist Fee'}:</span>
+                  <span>PKR {Math.round(taxPkr).toLocaleString()}</span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

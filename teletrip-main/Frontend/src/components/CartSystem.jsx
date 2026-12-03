@@ -498,39 +498,49 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
     }
   }, [setUser, onClose, Navigate, returnUrl]);
 
-  // Load Google GSI script and render button
+  const googleCallbackRef = useRef(handleGoogleCredential);
+  googleCallbackRef.current = handleGoogleCredential;
+
+  // Load Google GSI script and render button once per modal open (no flickering)
   useEffect(() => {
     if (!isOpen) return;
-    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '710473926699-mh4slo1rpccvvgo2boi04qqqbdso18ub.apps.googleusercontent.com';
     if (!clientId) return;
 
     const renderBtn = () => {
-      if (window.google?.accounts?.id && googleBtnRef.current) {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
+      if (!window.__telitripGsiInit) {
         window.google.accounts.id.initialize({
           client_id: clientId,
-          callback: handleGoogleCredential,
+          callback: (resp) => googleCallbackRef.current?.(resp),
         });
+        window.__telitripGsiInit = true;
+      }
+      if (googleBtnRef.current.childElementCount === 0) {
         window.google.accounts.id.renderButton(googleBtnRef.current, {
           theme: 'outline',
           size: 'large',
-          width: googleBtnRef.current.offsetWidth || 360,
+          width: googleBtnRef.current.offsetWidth || 340,
           text: 'continue_with',
         });
       }
     };
 
     if (window.google?.accounts?.id) {
-      // Script already loaded
-      setTimeout(renderBtn, 50);
+      renderBtn();
     } else {
-      const script = document.createElement('script');
-      script.src = 'https://accounts.google.com/gsi/client';
-      script.async = true;
-      script.defer = true;
-      script.onload = () => setTimeout(renderBtn, 50);
-      document.head.appendChild(script);
+      let script = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+      if (!script) {
+        script = document.createElement('script');
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.defer = true;
+        document.head.appendChild(script);
+      }
+      script.addEventListener('load', renderBtn);
+      return () => script.removeEventListener('load', renderBtn);
     }
-  }, [isOpen, handleGoogleCredential]);
+  }, [isOpen]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -980,95 +990,103 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
                   const totalPrice = (!isNaN(parsedTotal) && parsedTotal > 0) ? parsedTotal : 0;
 
                   return (
-                    <div key={index} className="bg-white border border-gray-100 rounded-xl overflow-hidden hover:border-gray-200 transition-all">
-                      {/* Thumbnail + Info */}
-                      <div className="flex flex-col sm:flex-row gap-3 p-3">
-                        {item.thumbnail && (
-                          <img src={item.thumbnail} alt="" className="w-full h-32 sm:w-16 sm:h-16 rounded-lg object-cover flex-shrink-0" onError={(e) => e.target.style.display='none'} />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <div className="flex justify-between items-start gap-2">
-                            <h3 className="text-[13px] font-semibold text-gray-900 line-clamp-1">{isActivity ? item.name : isTransfer ? item.vehicle || item.name : item.hotelName}</h3>
-                            <button onClick={(e) => { e.stopPropagation(); handleRemoveItem(item); }} className="p-3 hover:bg-red-50 rounded transition-colors flex-shrink-0"><Trash2 className="w-3.5 h-3.5 text-gray-400 hover:text-red-500" /></button>
-                          </div>
-                          {isActivity && item.modalityName && <p className="text-[11px] text-purple-600 font-medium">{item.modalityName}{item.selectedTime ? ` · ${item.selectedTime}` : ''}</p>}
-                          {isTransfer && <p className="text-[11px] text-blue-600 font-medium">{item.from} → {item.to}</p>}
-                          {!isActivity && !isTransfer && item.roomName && <p className="text-[11px] text-gray-500 truncate">{item.roomName}</p>}
-                          {!isActivity && !isTransfer && (item.adults || item.children) && (
-                            <p className="text-[11px] text-gray-500">{item.adults || 0} Adult{(item.adults || 0) !== 1 ? 's' : ''}{item.children > 0 ? `, ${item.children} Child${item.children !== 1 ? 'ren' : ''}` : ''}</p>
+                    <div key={index} className="bento-card bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs hover:shadow-md transition-all text-left">
+                      {/* Header + Thumbnail + Core Details (matches Hotel Search Results / View Rooms) */}
+                      <div className="flex gap-3 p-3.5">
+                        <div className="w-20 h-20 rounded-xl bg-gradient-to-br from-slate-100 to-slate-200 relative overflow-hidden shrink-0 flex items-center justify-center">
+                          <MapPin className="w-5 h-5 text-slate-400" />
+                          {item.thumbnail && (
+                            <img src={item.thumbnail} alt="" className="absolute inset-0 w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
                           )}
-                          {isTransfer && item.adults && <p className="text-[11px] text-gray-500">{item.adults} Traveller{item.adults !== 1 ? 's' : ''}</p>}
-                          {isActivity && item.guests && <p className="text-[11px] text-gray-500">{item.guests} Traveller{item.guests !== 1 ? 's' : ''}</p>}
-                          {item.location && <p className="text-[11px] text-gray-400 truncate flex items-center gap-0.5"><MapPin className="w-3 h-3" />{item.location}</p>}
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="inline-block text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 mb-1">
+                                {isActivity ? 'Activities' : isTransfer ? 'Transfer' : 'Hotel'}
+                              </span>
+                              <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
+                                {isActivity ? item.name : isTransfer ? item.vehicle || item.name : item.hotelName}
+                              </h3>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); handleRemoveItem(item); }}
+                              className="p-1.5 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0 cursor-pointer"
+                              aria-label="Remove item"
+                            >
+                              <Trash2 className="w-4 h-4 text-gray-400 hover:text-red-500" />
+                            </button>
+                          </div>
+
+                          {item.location && (
+                            <p className="text-[11px] text-gray-500 flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-gray-400 shrink-0" />
+                              <span className="break-words">{item.location}</span>
+                            </p>
+                          )}
+                          {isActivity && item.modalityName && (
+                            <p className="text-xs font-semibold text-blue-700">{item.modalityName}{item.selectedTime ? ` · ${item.selectedTime}` : ''}</p>
+                          )}
+                          {isTransfer && (
+                            <p className="text-xs font-semibold text-blue-700">{item.from} → {item.to}</p>
+                          )}
+                          {!isActivity && !isTransfer && item.roomName && (
+                            <p className="text-xs font-semibold text-slate-700">{item.roomName}</p>
+                          )}
                         </div>
                       </div>
 
-                      {/* Details row */}
-                      <div className="px-3 pb-2 flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[10px] px-2 py-0.5 bg-blue-50 text-blue-600 rounded-full font-medium">{isActivity ? 'Experience' : isTransfer ? 'Transfer' : 'Hotel'}</span>
-                        {!isActivity && !isTransfer && item.stars && (
-                          <span className="text-[10px] px-2 py-0.5 bg-amber-50 text-amber-700 rounded-full font-semibold">★ {item.stars}-Star</span>
-                        )}
-                        {!isActivity && !isTransfer && (item.boardName || item.boardCode) && (
-                          <span className="text-[10px] px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-full font-medium">{item.boardName || item.boardCode}</span>
-                        )}
-                        {!isActivity && !isTransfer && item.rateClass && (
-                          <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${item.rateClass === 'NRF' ? 'bg-red-50 text-red-600' : 'bg-emerald-50 text-emerald-700'}`}>
-                            {item.rateClass === 'NRF' ? 'Non-Refundable' : 'Refundable'}
-                          </span>
-                        )}
-                        {isTransfer && item.tripType === 'round_trip' && <span className="text-[10px] px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full">Round Trip</span>}
-                        {isTransfer && item.transferType && <span className="text-[10px] px-2 py-0.5 bg-gray-50 text-gray-500 rounded-full">{item.transferType}</span>}
-                        {isActivity && item.modalityName && <span className="text-[10px] px-2 py-0.5 bg-purple-50 text-purple-600 rounded-full">{item.modalityName}</span>}
-                        {isActivity && item.selectedTime && <span className="text-[10px] px-2 py-0.5 bg-amber-50 text-amber-600 rounded-full">{item.selectedTime}</span>}
-                        {isActivity && item.duration && <span className="text-[10px] px-2 py-0.5 bg-gray-50 text-gray-500 rounded-full">{item.duration}</span>}
-                        {!isActivity && !isTransfer && <span className="text-[10px] px-2 py-0.5 bg-gray-50 text-gray-500 rounded-full">{nights}N</span>}
-                        {!isActivity && !isTransfer && item.boardName && <span className="text-[10px] px-2 py-0.5 bg-gray-50 text-gray-500 rounded-full">{item.boardName}</span>}
-                        {item.rateClass === 'NRF' ? (
-                          <span className="text-[10px] px-2 py-0.5 bg-red-50 text-red-500 rounded-full font-medium">
-                            Non-refundable
-                          </span>
-                        ) : (() => {
-                          const isFree = item.rateClass !== 'NRF' && (
-                            item.hasFreeCancellation ||
-                            item.cancellationDeadline ||
-                            (item.cancellationPolicies?.length > 0 && new Date() < new Date(item.cancellationPolicies[0]?.from))
-                          );
-
-                          if (isFree) {
-                            const policyDate = item.cancellationDeadline || item.cancellationPolicies?.[0]?.from || item.cancellationPolicy?.from;
-                            if (policyDate) {
-                              try {
-                                const d = new Date(policyDate);
-                                if (!isNaN(d.getTime())) {
-                                  const dateStr = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-                                  const timeStr = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-                                  return (
-                                    <span className="text-[10px] px-2 py-0.5 bg-emerald-50 text-emerald-700 font-bold rounded-full">
-                                      Free cancellation before {dateStr} at {timeStr}
-                                    </span>
-                                  );
-                                }
-                              } catch { /* ignore invalid date */ }
-                            }
-                            return (
-                              <span className="text-[10px] px-2 py-0.5 bg-green-50 text-green-600 rounded-full font-medium">
-                                Free cancellation
-                              </span>
-                            );
-                          }
-                          return null;
-                        })()}
-                      </div>
-
-                      {/* Dates + Price */}
-                      <div className="px-3 pb-3 flex items-center justify-between">
-                        <span className="text-[11px] text-gray-400">{formatShortDate(item.checkIn)} → {formatShortDate(item.checkOut)}</span>
-                        <div className="text-right">
-                          <span className="text-[14px] font-bold text-gray-900">PKR {Math.round(totalPrice).toLocaleString()}</span>
-                          {!isActivity && !isTransfer && nights > 0 && (
-                            <span className="text-[10px] text-gray-400 block">PKR {Math.round(totalPrice / nights).toLocaleString()}/night</span>
+                      {/* Badges & Cancellation Terms (non-truncated) */}
+                      <div className="px-3.5 pb-3 space-y-2 border-t border-slate-100 pt-2.5 bg-slate-50/50">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {!isActivity && !isTransfer && item.stars && (
+                            <span className="text-[10px] px-2 py-0.5 bg-amber-50 text-amber-700 rounded-md font-semibold">★ {item.stars}-Star</span>
                           )}
+                          {!isActivity && !isTransfer && (item.boardName || item.boardCode) && (
+                            <span className="text-[10px] px-2 py-0.5 bg-gray-100 text-gray-700 rounded-md font-semibold">{item.boardName || item.boardCode}</span>
+                          )}
+                          {!isActivity && !isTransfer && (
+                            <span className="text-[10px] px-2 py-0.5 bg-blue-50 text-blue-700 rounded-md font-semibold">{nights} Night{nights !== 1 ? 's' : ''}</span>
+                          )}
+                          {!isActivity && !isTransfer && (item.adults || item.children) && (
+                            <span className="text-[10px] px-2 py-0.5 bg-gray-100 text-gray-600 rounded-md font-medium">
+                              {item.adults || 0} Adult{(item.adults || 0) !== 1 ? 's' : ''}{item.children > 0 ? `, ${item.children} Child${item.children !== 1 ? 'ren' : ''}` : ''}
+                            </span>
+                          )}
+                          {isTransfer && item.tripType === 'round_trip' && <span className="text-[10px] px-2 py-0.5 bg-blue-100 text-blue-700 rounded-md font-semibold">Round Trip</span>}
+                          {isTransfer && item.transferType && <span className="text-[10px] px-2 py-0.5 bg-gray-100 text-gray-600 rounded-md font-medium">{item.transferType}</span>}
+                          {isTransfer && item.adults && <span className="text-[10px] px-2 py-0.5 bg-gray-100 text-gray-600 rounded-md font-medium">{item.adults} Traveller{item.adults !== 1 ? 's' : ''}</span>}
+                          {isActivity && item.guests && <span className="text-[10px] px-2 py-0.5 bg-gray-100 text-gray-600 rounded-md font-medium">{item.guests} Traveller{item.guests !== 1 ? 's' : ''}</span>}
+                          {isActivity && item.duration && <span className="text-[10px] px-2 py-0.5 bg-gray-100 text-gray-600 rounded-md font-medium">{item.duration}</span>}
+
+                          {item.rateClass === 'NRF' ? (
+                            <span className="text-[10px] px-2 py-0.5 bg-red-50 text-red-700 border border-red-200 rounded-full font-semibold">
+                              Non-Refundable
+                            </span>
+                          ) : (
+                            <span className="text-[10px] px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full font-semibold">
+                              Free Cancellation
+                            </span>
+                          )}
+                        </div>
+
+                        {item.cancellationPolicy && item.rateClass !== 'NRF' && (
+                          <p className="text-[11px] text-gray-600 whitespace-normal break-words leading-relaxed">
+                            {item.cancellationPolicy}
+                          </p>
+                        )}
+
+                        <div className="flex items-end justify-between pt-1 border-t border-slate-200/60">
+                          <span className="text-[11px] font-medium text-gray-500">
+                            {formatShortDate(item.checkIn)}{item.checkOut ? ` → ${formatShortDate(item.checkOut)}` : ''}
+                          </span>
+                          <div className="text-right">
+                            <span className="text-base font-black text-slate-900">PKR {Math.round(totalPrice).toLocaleString()}</span>
+                            {!isActivity && !isTransfer && nights > 0 && (
+                              <span className="text-[10px] text-gray-400 block">PKR {Math.round(totalPrice / nights).toLocaleString()} / night</span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     </div>

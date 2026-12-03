@@ -28,7 +28,7 @@ const Header = () => {
   }, []);
 
   const isHomePage = location.pathname === '/' || location.pathname === '/home';
-  const showSearchIcon = isHomePage ? searchReachedHeader : scrolled;
+  const showSearchIcon = isHomePage ? false : scrolled;
 
   // Listen for open search modal event
   useEffect(() => {
@@ -137,9 +137,23 @@ const Header = () => {
           className="header-pill-bounce pointer-events-auto w-full max-w-5xl flex items-center justify-between gap-3 py-2"
           style={{ ...pillStyle, paddingLeft: '20px', paddingRight: '12px' }}
         >
-          {/* Logo — with left padding, full color */}
-          <NavLink to="/home" className="flex-shrink-0 flex items-center pl-1">
-            <img src={logo} alt="Telitrip" className="h-10 sm:h-12 w-auto object-contain" />
+          {/* Logo — gradient theme mark */}
+          <NavLink to="/home" className="flex-shrink-0 flex items-center gap-2 pl-1 group">
+            <svg viewBox="0 0 36 36" className="h-8 sm:h-9 w-8 sm:w-9 shrink-0" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <linearGradient id="telitripLogoGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#2563eb" />
+                  <stop offset="100%" stopColor="#042770" />
+                </linearGradient>
+              </defs>
+              <rect width="36" height="36" rx="10" fill="url(#telitripLogoGrad)" />
+              <path d="M18 7L8 16h3.5v11h13V16H28L18 7zm0 5.2l4.5 4.3V24h-9v-7.5L18 12.2z" fill="#ffffff" />
+            </svg>
+            <span className="text-lg sm:text-xl font-black tracking-tight leading-none">
+              <span className="text-slate-900">Teli</span>
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#2563eb] to-[#042770]">trip</span>
+              <span className="text-slate-500 font-bold text-sm sm:text-base">.com</span>
+            </span>
           </NavLink>
 
           {/* Desktop Right */}

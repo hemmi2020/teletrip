@@ -1775,9 +1775,9 @@ const HotelSearchResults = () => {
                   {expandedSections.board && (
                     <div className="space-y-1.5">
                       {dynamicBoards.map(board => (
-                        <label key={board} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
+                        <label key={board} className="w-full flex flex-row items-start justify-start gap-3 py-1 cursor-pointer group">
                           <input type="checkbox" checked={selectedBoards.includes(board)} onChange={() => setSelectedBoards(prev => prev.includes(board) ? prev.filter(b => b !== board) : [...prev, board])} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{board}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{board}</span>
                           <span className="text-[11px] text-gray-400">{filterCounts.boards[board] || 0}</span>
                         </label>
                       ))}
@@ -1801,7 +1801,7 @@ const HotelSearchResults = () => {
                       {dynamicCategories.map(cat => (
                         <label key={cat} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input type="checkbox" checked={selectedCategories.includes(cat)} onChange={() => setSelectedCategories(prev => prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat])} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{cat}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{cat}</span>
                           <span className="text-[11px] text-gray-400">{filterCounts.categories[cat] || 0}</span>
                         </label>
                       ))}
@@ -1829,7 +1829,7 @@ const HotelSearchResults = () => {
                     ].map(opt => (
                       <label key={opt.value} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input type="radio" name="reviewRating" value={opt.value} checked={selectedReviewRatings.includes(opt.value)} onChange={() => setSelectedReviewRatings([opt.value])} className="h-3.5 w-3.5 border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
-                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{opt.label}</span>
+                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{opt.label}</span>
                         <span className="text-[11px] text-gray-400">{countReview(opt.value)}</span>
                       </label>
                     ))}
@@ -1935,7 +1935,7 @@ const HotelSearchResults = () => {
                             onChange={() => setSelectedZones(prev => prev.includes(zone) ? prev.filter(z => z !== zone) : [...prev, zone])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{zone}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{zone}</span>
                           <span className="text-[11px] text-gray-400">{filterCounts.zones[zone] || 0}</span>
                         </label>
                       ))}
@@ -1967,7 +1967,7 @@ const HotelSearchResults = () => {
                     {accommodationTypes.map(type => (
                       <label key={type.id} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input type="checkbox" checked={selectedAccommodationTypes.includes(type.id)} onChange={() => handleAccommodationTypeChange(type.id)} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
-                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{type.name}</span>
+                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{type.name}</span>
                         <span className="text-[11px] text-gray-400">{filterCounts.accommodationTypes[type.id] || 0}</span>
                       </label>
                     ))}
@@ -1995,7 +1995,7 @@ const HotelSearchResults = () => {
                           className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                         />
                         <amenity.icon className="w-3.5 h-3.5 text-gray-400 group-hover:text-gray-600" />
-                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{amenity.name}</span>
+                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{amenity.name}</span>
                         <span className="text-[11px] text-gray-400">{filterCounts.amenities[amenity.id] || 0}</span>
                       </label>
                     ))}
@@ -2023,7 +2023,7 @@ const HotelSearchResults = () => {
                             onChange={() => setSelectedPromos(prev => prev.includes(promo) ? prev.filter(p => p !== promo) : [...prev, promo])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{promo}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{promo}</span>
                           <span className="text-[11px] text-gray-400">{filterCounts.promos[promo] || 0}</span>
                         </label>
                       ))}
@@ -2052,7 +2052,7 @@ const HotelSearchResults = () => {
                     ].map(opt => (
                       <label key={opt.value} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input type="radio" name="cancellation" value={opt.value} checked={selectedCancellation === opt.value} onChange={(e) => setSelectedCancellation(e.target.value)} className="h-3.5 w-3.5 border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
-                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{opt.label}</span>
+                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{opt.label}</span>
                         <span className="text-[11px] text-gray-400">{opt.count}</span>
                       </label>
                     ))}
@@ -2080,7 +2080,7 @@ const HotelSearchResults = () => {
                             onChange={() => setSelectedEstablishment(prev => prev.includes(est) ? prev.filter(e => e !== est) : [...prev, est])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{establishmentLabels[est] || est}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{establishmentLabels[est] || est}</span>
                           <span className="text-[11px] text-gray-400">{filterCounts.establishment[est] || 0}</span>
                         </label>
                       ))}
@@ -2118,7 +2118,7 @@ const HotelSearchResults = () => {
                             onChange={() => setSelectedDiscounts(prev => prev.includes(disc) ? prev.filter(d => d !== disc) : [...prev, disc])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{disc}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{disc}</span>
                           <span className="text-[11px] text-gray-400">{filterCounts.discounts[disc] || 0}</span>
                         </label>
                       ))}
@@ -2147,7 +2147,7 @@ const HotelSearchResults = () => {
                             onChange={() => setSelectedChains(prev => prev.includes(chain) ? prev.filter(c => c !== chain) : [...prev, chain])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{chain}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{chain}</span>
                           <span className="text-[11px] text-gray-400">{filterCounts.chains[chain] || 0}</span>
                         </label>
                       ))}
@@ -2183,7 +2183,7 @@ const HotelSearchResults = () => {
                     ].map(opt => (
                       <label key={opt.value} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input type="radio" name="packaging" value={opt.value} checked={selectedPackaging === opt.value} onChange={(e) => setSelectedPackaging(e.target.value)} className="h-3.5 w-3.5 border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
-                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{opt.label}</span>
+                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{opt.label}</span>
                         <span className="text-[11px] text-gray-400">{opt.count}</span>
                       </label>
                     ))}
@@ -2470,7 +2470,7 @@ const HotelSearchResults = () => {
                             {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam }) && (
                               <div className="flex items-center gap-1.5 mt-0.5">
                                 <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                                <span className="text-[11px] text-gray-400 line-through">PKR {Math.round(getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam })).toLocaleString()}</span>
+                                <span className="text-[11px] text-red-500 line-through">PKR {Math.round(getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam })).toLocaleString()}</span>
                               </div>
                             )}
                             <div className="text-sm sm:text-xl font-black text-slate-900 leading-tight">
@@ -2677,7 +2677,7 @@ const HotelSearchResults = () => {
                         {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam }) && (
                           <div className="flex items-center gap-1.5 justify-end mb-0.5">
                             <span className="text-[9px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                            <span className="text-xs text-gray-400 line-through">
+                            <span className="text-xs text-red-500 line-through">
                               PKR {Math.round(getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam })).toLocaleString()}
                             </span>
                           </div>
@@ -2775,7 +2775,7 @@ const HotelSearchResults = () => {
                             {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam }) && (
                               <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                                 <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                                <span className="text-xs text-gray-400 line-through whitespace-nowrap">PKR {Math.round(getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam })).toLocaleString()}</span>
+                                <span className="text-xs text-red-500 line-through whitespace-nowrap">PKR {Math.round(getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam })).toLocaleString()}</span>
                               </div>
                             )}
                             <span className="text-xl sm:text-2xl font-black text-slate-900 leading-tight whitespace-nowrap group-hover/price:text-blue-600 transition-colors">

@@ -468,14 +468,14 @@ const ActivitySearchResults = () => {
                   {expandedSections.categories && (
                     <div className="mt-3 space-y-2.5">
                       {(showMoreFilters.categories ? dynamicCategories : dynamicCategories.slice(0, 5)).map(cat => (
-                        <label key={cat} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
+                        <label key={cat} className="w-full flex flex-row items-start justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedCategories.includes(cat)}
                             onChange={() => setSelectedCategories(prev => prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{cat}</span><span className="text-[11px] text-gray-400">{countCat(cat)}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{cat}</span><span className="text-[11px] text-gray-400">{countCat(cat)}</span>
                         </label>
                       ))}
                       {dynamicCategories.length > 5 && (
@@ -497,14 +497,14 @@ const ActivitySearchResults = () => {
                   {expandedSections.daytime && (
                     <div className="flex flex-col space-y-1.5 mt-2">
                       {daytimeOptions.map(time => (
-                        <label key={time} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
+                        <label key={time} className="w-full flex flex-row items-start justify-start gap-3 py-1 cursor-pointer group">
                         <input
                           type="checkbox"
                           checked={selectedDaytimes.includes(time)}
                           onChange={() => setSelectedDaytimes(prev => prev.includes(time) ? prev.filter(t => t !== time) : [...prev, time])}
                           className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                         />
-                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{time}</span><span className="text-[11px] text-gray-400">{countDaytime(time)}</span>
+                        <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{time}</span><span className="text-[11px] text-gray-400">{countDaytime(time)}</span>
                       </label>
                     ))}
                   </div>
@@ -521,14 +521,14 @@ const ActivitySearchResults = () => {
                   {expandedSections.recommended && (
                     <div className="space-y-1.5">
                       {dynamicRecommended.map(rec => (
-                        <label key={rec} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
+                        <label key={rec} className="w-full flex flex-row items-start justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedRecommended.includes(rec)}
                             onChange={() => setSelectedRecommended(prev => prev.includes(rec) ? prev.filter(r => r !== rec) : [...prev, rec])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{rec}</span><span className="text-[11px] text-gray-400">{countRec(rec)}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{rec}</span><span className="text-[11px] text-gray-400">{countRec(rec)}</span>
                         </label>
                       ))}
                     </div>
@@ -546,14 +546,14 @@ const ActivitySearchResults = () => {
                   {expandedSections.supplier && (
                     <div className="space-y-1.5">
                       {(showMoreFilters.supplier ? dynamicSuppliers : dynamicSuppliers.slice(0, 5)).map(sup => (
-                        <label key={sup} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
+                        <label key={sup} className="w-full flex flex-row items-start justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedSuppliers.includes(sup)}
                             onChange={() => setSelectedSuppliers(prev => prev.includes(sup) ? prev.filter(s => s !== sup) : [...prev, sup])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{sup}</span><span className="text-[11px] text-gray-400">{countSupplier(sup)}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{sup}</span><span className="text-[11px] text-gray-400">{countSupplier(sup)}</span>
                         </label>
                       ))}
                       {dynamicSuppliers.length > 5 && (
@@ -576,14 +576,14 @@ const ActivitySearchResults = () => {
                   {expandedSections.voucherValidity && (
                     <div className="space-y-1.5">
                       {dynamicVoucherTypes.map(vt => (
-                        <label key={vt} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
+                        <label key={vt} className="w-full flex flex-row items-start justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedVoucherTypes.includes(vt)}
                             onChange={() => setSelectedVoucherTypes(prev => prev.includes(vt) ? prev.filter(v => v !== vt) : [...prev, vt])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{vt}</span><span className="text-[11px] text-gray-400">{countVoucher(vt)}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{vt}</span><span className="text-[11px] text-gray-400">{countVoucher(vt)}</span>
                         </label>
                       ))}
                     </div>
@@ -601,14 +601,14 @@ const ActivitySearchResults = () => {
                   {expandedSections.services && (
                     <div className="space-y-1.5">
                       {dynamicServices.map(svc => (
-                        <label key={svc} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
+                        <label key={svc} className="w-full flex flex-row items-start justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedServices.includes(svc)}
                             onChange={() => setSelectedServices(prev => prev.includes(svc) ? prev.filter(s => s !== svc) : [...prev, svc])}
                             className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
                           />
-                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{svc}</span><span className="text-[11px] text-gray-400">{countService(svc)}</span>
+                          <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left whitespace-normal break-words leading-snug">{svc}</span><span className="text-[11px] text-gray-400">{countService(svc)}</span>
                         </label>
                       ))}
                     </div>
@@ -767,7 +767,7 @@ const ActivitySearchResults = () => {
                             {crossout && (
                               <div className="flex items-center gap-1 mt-0.5">
                                 <span className="text-[9px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                                <span className="text-[10px] text-gray-400 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
+                                <span className="text-[10px] text-red-500 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
                               </div>
                             )}
                             {unitPkr > 0 ? (
@@ -867,7 +867,7 @@ const ActivitySearchResults = () => {
                         {crossout && (
                           <div className="flex items-center justify-end gap-1.5 whitespace-nowrap mt-0.5">
                             <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                            <span className="text-xs text-gray-400 line-through whitespace-nowrap">PKR {Math.round(crossout).toLocaleString()}</span>
+                            <span className="text-xs text-red-500 line-through whitespace-nowrap">PKR {Math.round(crossout).toLocaleString()}</span>
                           </div>
                         )}
                         {unitPkr > 0 ? (
@@ -1430,7 +1430,7 @@ const ActivitySearchResults = () => {
                       {crossout && (
                         <>
                           <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                          <span className="text-xs text-gray-400 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
+                          <span className="text-xs text-red-500 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
                         </>
                       )}
                       <span className="text-lg sm:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-[#2563eb] to-[#042770]">

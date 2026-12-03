@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Hotel, Car, Compass, MapPin, Shield, Globe, CreditCard, Star } from 'lucide-react';
-import logo from '../images/Telitrip-Logo.png';
+
+const loadingTitles = {
+  hotels: 'Searching Best Hotels',
+  activities: 'Finding Amazing Activities',
+  transfers: 'Finding Reliable Transfers',
+};
 
 const serviceSteps = {
   hotels: [
@@ -41,7 +46,9 @@ const SearchLoadingScreen = ({ type = 'hotels' }) => {
 
   return (
     <div className="flex flex-col items-center justify-center min-h-screen px-6 text-center bg-gray-50">
-      <img src={logo} alt="Telitrip" className="h-10 mb-10 opacity-70" />
+      <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 mb-8 tracking-tight">
+        {loadingTitles[type] || loadingTitles.hotels}
+      </h2>
 
       {/* Animated icon ring */}
       <div className="relative w-28 h-28 mb-8">

@@ -27,9 +27,9 @@ const LazyDateRange = lazy(() =>
 const API_BASE = getApiBaseUrl();
 
 const TABS = [
-  { id: 'stays', label: 'Stays', icon: Building2 },
+  { id: 'stays', label: 'Hotel', icon: Building2 },
+  { id: 'experiences', label: 'Activities', icon: Compass },
   { id: 'transfers', label: 'Transfers', icon: Car },
-  { id: 'experiences', label: 'Experiences', icon: Compass },
 ];
 
 export default function HotelSearchForm({
@@ -918,7 +918,7 @@ export default function HotelSearchForm({
                                         <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                                         <div className="truncate">
                                           <div className="font-extrabold text-xs text-slate-900 truncate">
-                                            {hotel.name}
+                                            {hotel.name}{(hotel.zoneName || hotel.destinationName || hotel.city) ? `, ${hotel.zoneName || hotel.destinationName || hotel.city}` : ''}
                                           </div>
                                           <div className="text-[10px] text-slate-400 truncate">
                                             {hotel.zoneName || hotel.destinationName || hotel.city || ''}

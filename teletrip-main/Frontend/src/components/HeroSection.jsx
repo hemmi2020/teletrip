@@ -46,9 +46,16 @@ const LazyDateRange = lazy(() =>
 const API_BASE = getApiBaseUrl();
 
 // Curated Category Data: Dynamic Taglines & High-Resolution Sliding Visuals
+const HERO_PROMOS = [
+  { badge: "BEST RATES", text: "250,000+ Verified Hotels & Resorts Worldwide" },
+  { badge: "INSTANT", text: "Live Hotelbeds Inventory & Instant Vouchers" },
+  { badge: "DEALS", text: "Save on Bundles: Hotels + Activities + Transfers" },
+  { badge: "24/7 CARE", text: "Dedicated WhatsApp Concierge & Flexible Cancellation" },
+];
+
 const TAB_DATA = {
   stays: {
-    label: "Stays",
+    label: "Hotel",
     icon: "hotel",
     animation: "pulse",
     headlinePrimary: "Hotels, resorts,",
@@ -94,7 +101,7 @@ const TAB_DATA = {
     ]
   },
   experiences: {
-    label: "Experiences",
+    label: "Activities",
     icon: "experiences",
     animation: "bounce",
     headlinePrimary: "Tours, safaris,",
@@ -125,9 +132,13 @@ export default function HeroSection() {
   const [activeTab, setActiveTab] = useState("stays");
   const [currentSlide, setCurrentSlide] = useState(0);
   const [slideDirection, setSlideDirection] = useState(1);
-  const [reachedHeader, setReachedHeader] = useState(false);
-  const [collapseProgress, setCollapseProgress] = useState(0);
+  const [promoIndex, setPromoIndex] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    const t = setInterval(() => setPromoIndex((i) => (i + 1) % HERO_PROMOS.length), 3800);
+    return () => clearInterval(t);
+  }, []);
   const [cmsHero, setCmsHero] = useState(null);
   const [videoError, setVideoError] = useState(false);
 
@@ -496,40 +507,6 @@ export default function HeroSection() {
   const pickupRef = useRef(null);
   const dropoffRef = useRef(null);
 
-  // Monitor scroll: Collapse search inputs toward the blue button as it approaches header pill
-  useEffect(() => {
-    const handleScroll = () => {
-      if (!searchBarRef.current) return;
-      const rect = searchBarRef.current.getBoundingClientRect();
-      const isReached = rect.top <= 65;
-      setReachedHeader(isReached);
-
-      if (rect.top > 140) {
-        setCollapseProgress(0);
-      } else if (rect.top <= 65) {
-        setCollapseProgress(1);
-      } else {
-        setCollapseProgress((140 - rect.top) / (140 - 65));
-      }
-
-      window.dispatchEvent(
-        new CustomEvent("heroSearchReachedHeader", { detail: { reached: isReached } })
-      );
-    };
-
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    window.addEventListener("resize", handleScroll, { passive: true });
-    handleScroll();
-
-    return () => {
-      window.removeEventListener("scroll", handleScroll);
-      window.removeEventListener("resize", handleScroll);
-      window.dispatchEvent(
-        new CustomEvent("heroSearchReachedHeader", { detail: { reached: false } })
-      );
-    };
-  }, []);
-
   // Auto-advance sliding pictures every 5.5s
   useEffect(() => {
     setCurrentSlide(0);
@@ -879,14 +856,14 @@ export default function HeroSection() {
 
   const tabs = [
     { id: "stays", ...mergedTabData.stays },
-    { id: "transfers", ...mergedTabData.transfers },
-    { id: "experiences", ...mergedTabData.experiences }
+    { id: "experiences", ...mergedTabData.experiences },
+    { id: "transfers", ...mergedTabData.transfers }
   ];
 
   const currentImage = currentTab.images[currentSlide] || currentTab.images[0];
 
   return (
-    <section className="relative w-full min-h-0 sm:min-h-[100dvh] overflow-visible bg-white flex flex-col justify-center items-center pt-32 min-[400px]:pt-36 sm:pt-28 lg:pt-32 pb-8 sm:pb-14 select-none">
+    <section className="relative w-full min-h-[100dvh] overflow-visible bg-white flex flex-col justify-between pt-28 min-[400px]:pt-32 sm:pt-28 lg:pt-32 pb-20 sm:pb-12 select-none">
 
       {/* ════ BACKGROUND SLIDING IMAGES OR VIDEO (Full-Width Balanced Visual Background) ════ */}
       <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
@@ -935,10 +912,27 @@ export default function HeroSection() {
       </div>
 
       {/* ════ MAIN CONTAINER ════ */}
-      <div className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full flex flex-col justify-center py-2 sm:py-3">
+      <div className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full flex-1 flex flex-col justify-between gap-8 sm:gap-12 py-2 sm:py-4">
 
-        {/* ── TOP SECTION: Dynamic Headline & Subtitle (Left-aligned) ── */}
+        {/* ── TOP SECTION: Sliding USPs/Deals Pill + Dynamic Headline & Subtitle (Left-aligned) ── */}
         <div className="max-w-5xl mx-auto w-full text-left mb-6 sm:mb-8 lg:mb-10">
+          <div className="mb-3 inline-flex items-center gap-2 bg-white/85 backdrop-blur-md border border-slate-200/80 shadow-xs rounded-full px-3 py-1.5 max-w-full overflow-hidden">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={promoIndex}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.28 }}
+                className="flex items-center gap-2 text-[11px] sm:text-xs font-semibold text-slate-700 truncate"
+              >
+                <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#2563eb] to-[#042770] text-white text-[9px] font-black tracking-wider shrink-0">
+                  {HERO_PROMOS[promoIndex].badge}
+                </span>
+                <span className="truncate">{HERO_PROMOS[promoIndex].text}</span>
+              </motion.div>
+            </AnimatePresence>
+          </div>
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
@@ -963,10 +957,10 @@ export default function HeroSection() {
           </AnimatePresence>
         </div>
 
-        {/* ════ 3 TABS & FLOATING CAPSULE SEARCH BAR (Centrally aligned) ════ */}
+        {/* ════ 3 TABS & FLOATING CAPSULE SEARCH BAR (Bottom area, leaving middle open for video) ════ */}
         <div
           ref={searchBarRef}
-          className="max-w-5xl mx-auto relative z-50 w-full search-form-section mb-6 sm:mb-2 pb-2 sm:pb-0"
+          className="max-w-5xl mx-auto relative z-50 w-full search-form-section mt-auto mb-2 pb-1 sm:pb-0"
         >
           {/* Transfer Error Alert */}
           {activeTab === "transfers" && transferError && (
@@ -983,14 +977,7 @@ export default function HeroSection() {
           )}
 
           {/* ── 3 Category Tabs (Frosted Pill Bar for crisp visibility + taller mobile touch targets) ── */}
-          <div
-            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3.5 sm:mb-4.5 transition-all duration-200"
-            style={{
-              opacity: Math.max(0, 1 - collapseProgress * 1.5),
-              transform: `translateY(${-collapseProgress * 8}px)`,
-              pointerEvents: collapseProgress > 0.4 ? "none" : "auto"
-            }}
-          >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3.5 sm:mb-4.5">
             <div className="inline-flex items-center gap-1 sm:gap-1.5 bg-white/90 backdrop-blur-md p-1.5 rounded-2xl sm:rounded-full shadow-md border border-white/80 w-full sm:w-auto">
               {tabs.map((tab) => {
                 const isActive = activeTab === tab.id;
@@ -1044,31 +1031,15 @@ export default function HeroSection() {
             )}
           </div>
 
-          {/* ── Floating Capsule Search Bar (Collapses as it approaches header) ── */}
-          <div
-            className="rounded-3xl sm:rounded-full p-1.5 sm:p-2 transition-all duration-200 relative z-50 bg-white"
-            style={{
-              backgroundColor: `rgba(255, 255, 255, ${Math.max(0, 1 - collapseProgress)})`,
-              boxShadow:
-                collapseProgress > 0.8
-                  ? "none"
-                  : `0 12px 45px rgba(0,0,0, ${0.09 * (1 - collapseProgress)})`,
-              borderColor: `rgba(241, 245, 249, ${Math.max(0, 1 - collapseProgress)})`,
-              borderWidth: 1
-            }}
-          >
+          {/* ── Floating Capsule Search Bar ── */}
+          <div className="rounded-3xl sm:rounded-full p-1.5 sm:p-2 transition-all duration-200 relative z-50 bg-white border border-slate-100 shadow-[0_12px_45px_rgba(0,0,0,0.09)]">
             <form
               onSubmit={handleSearchSubmit}
               className="flex flex-col sm:flex-row sm:items-center w-full gap-2 sm:gap-0 justify-between"
             >
-              {/* Input Fields (Slide right and collapse toward the blue search button) */}
+              {/* Input Fields */}
               <div
                 className={`flex flex-col sm:flex-row sm:items-center flex-1 transition-all duration-200 relative ${isAnyLocationDropdownOpen ? 'z-50' : 'z-20'}`}
-                style={{
-                  opacity: Math.max(0, 1 - collapseProgress * 1.3),
-                  transform: `translateX(${collapseProgress * 24}px)`,
-                  pointerEvents: collapseProgress > 0.4 ? "none" : "auto"
-                }}
               >
                 {/* ═══════════════════════════════════════════════════════════
                     TAB 1: STAYS INPUT VIEW
@@ -1141,27 +1112,51 @@ export default function HeroSection() {
                         </button>
                       )}
 
-                      {/* Dropdown with Grouped Autocomplete Results */}
+                      {/* Dropdown with Grouped Autocomplete Results (Full-screen Expedia-style on mobile) */}
                       {showLocationDropdown && (
                         <div
-                          className="absolute top-full left-0 mt-2 sm:mt-3 w-full sm:w-96 max-w-[calc(100vw-3rem)] sm:max-w-none bg-white rounded-2xl shadow-[0_25px_60px_rgba(0,0,0,0.25)] border border-slate-200 z-[200] overflow-hidden divide-y divide-slate-100"
+                          className="fixed inset-0 z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
                           style={{ scrollbarWidth: "thin" }}
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="p-2.5 bg-slate-50/90 text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between">
-                            <span>Top Destinations & Hotels</span>
+                          <div className="p-3 sm:p-2.5 bg-slate-50/90 text-[11px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between shrink-0">
+                            <span>Where are you going?</span>
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setShowLocationDropdown(false);
                               }}
-                              className="hover:text-slate-700"
+                              className="p-1.5 sm:p-0.5 rounded-full bg-slate-200/70 sm:bg-transparent hover:text-slate-700 cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                             </button>
                           </div>
 
-                          <div className="max-h-64 overflow-y-auto">
+                          {/* Mobile Full-Screen Search Input */}
+                          <div className="sm:hidden p-3 bg-white border-b border-slate-100 shrink-0">
+                            <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-slate-100 border border-slate-200">
+                              <Search className="w-4 h-4 text-blue-600 shrink-0" />
+                              <input
+                                type="text"
+                                autoFocus
+                                value={searchQuery}
+                                onChange={(e) => {
+                                  isSelectingRef.current = false;
+                                  setSearchQuery(e.target.value);
+                                  setSelectedLocation(null);
+                                  setSelectedHotelCode(null);
+                                }}
+                                placeholder="Search city or hotel name..."
+                                className="w-full text-sm font-bold text-slate-900 bg-transparent focus:outline-none border-none p-0"
+                              />
+                              {searchQuery && (
+                                <button type="button" onClick={() => setSearchQuery("")} className="text-slate-400 p-0.5"><X className="w-4 h-4" /></button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex-1 sm:max-h-64 overflow-y-auto">
                             {isLoadingLocations && filteredLocations.length === 0 && hotelSuggestions.length === 0 ? (
                               <div className="p-4 text-center text-slate-400 text-xs flex items-center justify-center gap-2">
                                 <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
@@ -1237,7 +1232,7 @@ export default function HeroSection() {
                                             <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                                             <div className="truncate">
                                               <div className="font-extrabold text-xs text-slate-900 truncate">
-                                                {hotel.name}
+                                                {hotel.name}{(hotel.zoneName || hotel.destinationName || hotel.city) ? `, ${hotel.zoneName || hotel.destinationName || hotel.city}` : ""}
                                               </div>
                                               <div className="text-[10px] text-slate-400 truncate">
                                                 {hotel.zoneName || hotel.destinationName || hotel.city || ""}
@@ -1343,10 +1338,11 @@ export default function HeroSection() {
 
                       {showPickupDropdown && (filteredPickupLocations.length > 0 || groupedPickup.length > 0 || isLoadingPickup) && (
                         <div
-                          className="absolute top-full left-0 mt-2 sm:mt-3 w-full sm:w-96 max-w-[calc(100vw-3rem)] sm:max-w-none bg-white rounded-2xl shadow-[0_25px_60px_rgba(0,0,0,0.25)] border border-slate-200 z-[200] overflow-hidden divide-y divide-slate-100"
+                          className="fixed inset-0 z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
                           style={{ scrollbarWidth: "thin" }}
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="p-2.5 bg-slate-50/90 text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between">
+                          <div className="p-3 sm:p-2.5 bg-slate-50/90 text-[11px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between shrink-0">
                             <span>Pickup Points</span>
                             <button
                               type="button"
@@ -1354,10 +1350,26 @@ export default function HeroSection() {
                                 e.stopPropagation();
                                 setShowPickupDropdown(false);
                               }}
-                              className="hover:text-slate-700"
+                              className="p-1.5 sm:p-0.5 rounded-full bg-slate-200/70 sm:bg-transparent hover:text-slate-700 cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                             </button>
+                          </div>
+                          <div className="sm:hidden p-3 bg-white border-b border-slate-100 shrink-0">
+                            <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-slate-100 border border-slate-200">
+                              <Search className="w-4 h-4 text-blue-600 shrink-0" />
+                              <input
+                                type="text"
+                                autoFocus
+                                value={pickupQuery}
+                                onChange={(e) => {
+                                  setPickupQuery(e.target.value);
+                                  setSelectedPickup(null);
+                                }}
+                                placeholder="Search airport, hotel, port..."
+                                className="w-full text-sm font-bold text-slate-900 bg-transparent focus:outline-none border-none p-0"
+                              />
+                            </div>
                           </div>
 
                           <div className="max-h-60 overflow-y-auto">
@@ -1422,10 +1434,11 @@ export default function HeroSection() {
 
                       {showDropoffDropdown && (filteredDropoffLocations.length > 0 || groupedDropoff.length > 0 || isLoadingDropoff) && (
                         <div
-                          className="absolute top-full left-0 sm:-left-20 mt-2 sm:mt-3 w-full sm:w-96 max-w-[calc(100vw-3rem)] sm:max-w-none bg-white rounded-2xl shadow-[0_25px_60px_rgba(0,0,0,0.25)] border border-slate-200 z-[200] overflow-hidden divide-y divide-slate-100"
+                          className="fixed inset-0 z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:-left-20 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
                           style={{ scrollbarWidth: "thin" }}
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="p-2.5 bg-slate-50/90 text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between">
+                          <div className="p-3 sm:p-2.5 bg-slate-50/90 text-[11px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between shrink-0">
                             <span>Dropoff Points</span>
                             <button
                               type="button"
@@ -1433,10 +1446,26 @@ export default function HeroSection() {
                                 e.stopPropagation();
                                 setShowDropoffDropdown(false);
                               }}
-                              className="hover:text-slate-700"
+                              className="p-1.5 sm:p-0.5 rounded-full bg-slate-200/70 sm:bg-transparent hover:text-slate-700 cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                             </button>
+                          </div>
+                          <div className="sm:hidden p-3 bg-white border-b border-slate-100 shrink-0">
+                            <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-slate-100 border border-slate-200">
+                              <Search className="w-4 h-4 text-blue-600 shrink-0" />
+                              <input
+                                type="text"
+                                autoFocus
+                                value={dropoffQuery}
+                                onChange={(e) => {
+                                  setDropoffQuery(e.target.value);
+                                  setSelectedDropoff(null);
+                                }}
+                                placeholder="Search hotel, airport, city..."
+                                className="w-full text-sm font-bold text-slate-900 bg-transparent focus:outline-none border-none p-0"
+                              />
+                            </div>
                           </div>
 
                           <div className="max-h-60 overflow-y-auto">
@@ -1545,23 +1574,40 @@ export default function HeroSection() {
 
                       {showExperienceDropdown && (
                         <div
-                          className="absolute top-full left-0 mt-2 sm:mt-3 w-full sm:w-96 max-w-[calc(100vw-3rem)] sm:max-w-none bg-white rounded-2xl shadow-[0_25px_60px_rgba(0,0,0,0.25)] border border-slate-200 z-[200] overflow-hidden divide-y divide-slate-100"
+                          className="fixed inset-0 z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
                           style={{ scrollbarWidth: "thin" }}
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="p-2.5 bg-slate-50/90 text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between">
-                            <span>Popular Destinations</span>
+                          <div className="p-3 sm:p-2.5 bg-slate-50/90 text-[11px] sm:text-[10px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between shrink-0">
+                            <span>Activities Destinations</span>
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setShowExperienceDropdown(false);
                               }}
-                              className="hover:text-slate-700"
+                              className="p-1.5 sm:p-0.5 rounded-full bg-slate-200/70 sm:bg-transparent hover:text-slate-700 cursor-pointer"
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                             </button>
                           </div>
-                          <div className="max-h-60 overflow-y-auto">
+                          <div className="sm:hidden p-3 bg-white border-b border-slate-100 shrink-0">
+                            <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-slate-100 border border-slate-200">
+                              <Search className="w-4 h-4 text-blue-600 shrink-0" />
+                              <input
+                                type="text"
+                                autoFocus
+                                value={experienceQuery}
+                                onChange={(e) => {
+                                  setExperienceQuery(e.target.value);
+                                  setSelectedExperienceLocation(null);
+                                }}
+                                placeholder="Search city or activity..."
+                                className="w-full text-sm font-bold text-slate-900 bg-transparent focus:outline-none border-none p-0"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex-1 sm:max-h-60 overflow-y-auto">
                             {filteredExperiences.map((dest, i) => (
                               <div
                                 key={`exp-${i}`}
@@ -1690,7 +1736,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border border-gray-200 rounded-3xl shadow-2xl overflow-hidden p-4 sm:p-6 w-[calc(100vw-24px)] sm:w-[680px] md:w-[720px] max-w-[720px] mx-auto"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl overflow-y-auto p-4 sm:p-6 w-full h-[100dvh] sm:h-auto sm:max-h-[90vh] sm:w-[680px] md:w-[720px] max-w-[720px] mx-auto flex flex-col justify-between"
             >
               <div className="flex items-center justify-between pb-3 mb-2 border-b border-gray-100">
                 <div>
@@ -1764,7 +1810,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border border-gray-200 rounded-3xl shadow-2xl p-5 max-h-[85vh] overflow-y-auto w-full"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl p-5 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] overflow-y-auto flex flex-col justify-between"
               style={{ maxWidth: 430, margin: 16 }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -1937,7 +1983,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border border-gray-200 rounded-3xl shadow-2xl overflow-x-hidden overflow-y-auto max-h-[92vh] p-3 sm:p-6 w-[calc(100vw-20px)] sm:w-auto max-w-sm sm:max-w-2xl lg:max-w-3xl mx-auto"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl overflow-x-hidden overflow-y-auto w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] p-4 sm:p-6 sm:w-auto sm:max-w-2xl lg:max-w-3xl mx-auto flex flex-col justify-between"
             >
               <div className="flex items-center justify-between pb-3 mb-2 border-b border-gray-100">
                 <h3 className="text-sm font-extrabold text-slate-900">
@@ -2012,7 +2058,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border border-gray-200 rounded-3xl shadow-2xl p-5 w-full"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl p-5 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] overflow-y-auto flex flex-col justify-between"
               style={{ maxWidth: 380, margin: 16 }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -2134,7 +2180,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border border-gray-200 rounded-3xl shadow-2xl overflow-hidden p-4 sm:p-6 w-[calc(100vw-24px)] sm:w-[680px] md:w-[720px] max-w-[720px] mx-auto"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl overflow-y-auto p-4 sm:p-6 w-full h-[100dvh] sm:h-auto sm:max-h-[90vh] sm:w-[680px] md:w-[720px] max-w-[720px] mx-auto flex flex-col justify-between"
             >
               <div className="flex items-center justify-between pb-3 mb-2 border-b border-gray-100">
                 <h3 className="text-sm font-extrabold text-slate-900">Select Activity Dates</h3>
@@ -2198,7 +2244,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border border-gray-200 rounded-3xl shadow-2xl p-5 w-full"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl p-5 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] overflow-y-auto flex flex-col justify-between"
               style={{ maxWidth: 380, margin: 16 }}
               onClick={(e) => e.stopPropagation()}
             >

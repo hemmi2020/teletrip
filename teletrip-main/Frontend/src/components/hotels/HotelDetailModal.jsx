@@ -431,16 +431,29 @@ export const HotelDetailModal = ({
     : [{ adults: parseInt(searchParams?.get("adults") || "2"), children: 0 }];
   const isMultiRoom = roomConfigs.length > 1;
 
+  const isRateMatch = (selRate, rate) => {
+    if (!selRate || !rate) return false;
+    if (selRate.rateKey && rate.rateKey) return selRate.rateKey === rate.rateKey;
+    if (selRate.id && rate.id) return selRate.id === rate.id;
+    return selRate === rate;
+  };
+
   const handleSelectRateForRoom = (room, rate) => {
     if (isMultiRoom) {
       setRoomSelections(prev => {
+        const current = prev?.[activeRoomTab];
+        if (current && isRateMatch(current.rate, rate)) {
+          const next = { ...prev };
+          delete next[activeRoomTab];
+          return next;
+        }
         const next = { ...prev, [activeRoomTab]: { room, rate } };
         const nextUnselected = roomConfigs.findIndex((_, i) => i > activeRoomTab && !next[i]);
         if (nextUnselected !== -1) setActiveRoomTab(nextUnselected);
         return next;
       });
     } else {
-      setSelectedSingleRate({ room, rate });
+      setSelectedSingleRate(prev => (prev && isRateMatch(prev.rate, rate) ? null : { room, rate }));
     }
   };
 
@@ -562,7 +575,7 @@ export const HotelDetailModal = ({
               {dummyDiscountPercentage > 0 && getCrossoutPrice(startingPrice, hotel) && (
                 <div className="flex items-center sm:justify-end gap-1.5 mt-0.5">
                   <span className="text-[10px] font-bold bg-lime-500 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                  <span className="text-xs text-white/70 line-through">PKR {Math.round(getCrossoutPrice(startingPrice, hotel)).toLocaleString()}</span>
+                  <span className="text-xs text-red-300 line-through">PKR {Math.round(getCrossoutPrice(startingPrice, hotel)).toLocaleString()}</span>
                 </div>
               )}
               <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">
@@ -866,7 +879,7 @@ export const HotelDetailModal = ({
                                 {dummyDiscountPercentage > 0 && getCrossoutPrice(roomLowestTotal, hotel) && (
                                   <div className="flex items-center justify-end gap-1 whitespace-nowrap">
                                     <span className="text-[9px] font-bold bg-lime-600 text-white px-1.5 py-0.2 rounded-full">-{dummyDiscountPercentage}%</span>
-                                    <span className="text-[10px] text-gray-400 line-through">PKR {Math.round(getCrossoutPrice(roomLowestTotal, hotel)).toLocaleString()}</span>
+                                    <span className="text-[10px] text-red-500 line-through">PKR {Math.round(getCrossoutPrice(roomLowestTotal, hotel)).toLocaleString()}</span>
                                   </div>
                                 )}
                                 <div className="text-xs sm:text-sm font-black text-blue-600 leading-tight whitespace-nowrap">
@@ -968,9 +981,9 @@ export const HotelDetailModal = ({
 
                                     {/* Cancellation date details */}
                                     {rate.cancellationPolicies && rate.cancellationPolicies.length > 0 && (
-                                      <div className="text-[11px] text-gray-500 flex items-center gap-1">
-                                        <Clock className="w-3 h-3 text-gray-400 flex-shrink-0" />
-                                        <span className="truncate max-w-[280px] sm:max-w-md">
+                                      <div className="text-[11px] text-gray-600 flex items-start gap-1.5">
+                                        <Clock className="w-3 h-3 text-gray-400 flex-shrink-0 mt-0.5" />
+                                        <span className="whitespace-normal break-words leading-relaxed">
                                           {formatCancellationPolicy
                                             ? formatCancellationPolicy(rate.cancellationPolicies)
                                             : (rate.cancellationPolicies[0]?.text || "Standard cancellation rules apply")}
@@ -1024,7 +1037,7 @@ export const HotelDetailModal = ({
                                       {dummyDiscountPercentage > 0 && getCrossoutPrice(totalEur, hotel) && (
                                         <div className="flex items-center md:justify-end gap-1.5 whitespace-nowrap">
                                           <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                                          <span className="text-xs text-gray-400 line-through whitespace-nowrap">PKR {Math.round(getCrossoutPrice(totalEur, hotel)).toLocaleString()}</span>
+                                          <span className="text-xs text-red-500 line-through whitespace-nowrap">PKR {Math.round(getCrossoutPrice(totalEur, hotel)).toLocaleString()}</span>
                                         </div>
                                       )}
                                       <div className="text-lg sm:text-2xl font-black text-blue-600 group-hover/rateprice:text-blue-700 leading-tight whitespace-nowrap">
@@ -1042,7 +1055,7 @@ export const HotelDetailModal = ({
                                         handleSelectRateForRoom(room, rate);
                                       }}
                                       className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 ${
-                                        (isMultiRoom ? isSelectedForTab : (selectedSingleRate?.rate?.rateKey === rate.rateKey || selectedSingleRate?.rate?.id === rate.id))
+                                        (isMultiRoom ? isSelectedForTab : isRateMatch(selectedSingleRate?.rate, rate))
                                           ? 'bg-emerald-600 text-white shadow-md'
                                           : 'bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white'
                                       }`}
@@ -1054,7 +1067,7 @@ export const HotelDetailModal = ({
                                           `Select for Room ${activeRoomTab + 1}`
                                         )
                                       ) : (
-                                        (selectedSingleRate?.rate?.rateKey === rate.rateKey || selectedSingleRate?.rate?.id === rate.id) ? (
+                                        isRateMatch(selectedSingleRate?.rate, rate) ? (
                                           <><CheckCircle className="w-3.5 h-3.5" /> Selected</>
                                         ) : (
                                           `Select Room`
@@ -1490,8 +1503,8 @@ export const HotelDetailModal = ({
         </div>
         </div>
 
-        {/* ── STICKY BOTTOM DOCK (Add to Cart hidden/prompting until room selected) ── */}
-        {((isMultiRoom && Object.keys(roomSelections || {}).length > 0 && multiRoomTotal > 0) || (!isMultiRoom && (selectedSingleRate?.rate || startingPrice > 0))) && (() => {
+        {/* ── STICKY BOTTOM DOCK (Hidden until user selects a room) ── */}
+        {((isMultiRoom && Object.keys(roomSelections || {}).length > 0 && multiRoomTotal > 0) || (!isMultiRoom && Boolean(selectedSingleRate?.rate))) && (() => {
           const singleTotal = selectedSingleRate?.rate ? getRatePkr(selectedSingleRate.rate) : startingPrice;
           const summaryTotal = isMultiRoom ? multiRoomTotal : singleTotal;
           const summaryCrossout = dummyDiscountPercentage > 0 ? getCrossoutPrice(summaryTotal, hotel) : null;
@@ -1529,7 +1542,7 @@ export const HotelDetailModal = ({
                       <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">
                         -{dummyDiscountPercentage}%
                       </span>
-                      <span className="text-xs text-gray-400 line-through">
+                      <span className="text-xs text-red-500 line-through">
                         PKR {Math.round(getCrossoutPrice(multiRoomTotal, hotel)).toLocaleString()}
                       </span>
                     </>
@@ -1605,7 +1618,7 @@ export const HotelDetailModal = ({
                       <span className="text-[10px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">
                         -{dummyDiscountPercentage}%
                       </span>
-                      <span className="text-xs text-gray-400 line-through">
+                      <span className="text-xs text-red-500 line-through">
                         PKR {Math.round(getCrossoutPrice(getRatePkr(selectedSingleRate.rate), hotel)).toLocaleString()}
                       </span>
                     </>

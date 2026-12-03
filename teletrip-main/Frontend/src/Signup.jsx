@@ -1,4 +1,4 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { UserDataContext } from './components/CartSystem';
 import axios from 'axios';
@@ -11,9 +11,57 @@ const Signup = () => {
   const [lastName, setLastName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const googleBtnRef = useRef(null);
 
   const navigate = useNavigate();
   const { setUser } = useContext(UserDataContext);
+
+  useEffect(() => {
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '710473926699-mh4slo1rpccvvgo2boi04qqqbdso18ub.apps.googleusercontent.com';
+    const onCred = async (credentialResponse) => {
+      try {
+        setIsLoading(true);
+        setError('');
+        const base64Url = credentialResponse.credential.split('.')[1];
+        const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+        const payload = JSON.parse(decodeURIComponent(atob(base64).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join('')));
+        const res = await axios.post(`${getApiBaseUrl()}/users/google-auth`, {
+          email: payload.email,
+          fullname: { firstname: payload.given_name || payload.name?.split(' ')[0] || 'User', lastname: payload.family_name || '' },
+          googleId: payload.sub,
+          profilePicture: payload.picture || '',
+        });
+        const data = res.data?.data || res.data;
+        if (data?.token && data?.user) {
+          localStorage.setItem('token', data.token);
+          localStorage.setItem('userData', JSON.stringify(data.user));
+          setUser(data.user);
+          navigate('/home');
+        }
+      } catch (err) {
+        setError(err.response?.data?.message || 'Failed to sign up with Google');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    const renderBtn = () => {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
+      if (!window.__telitripGsiInit) {
+        window.google.accounts.id.initialize({ client_id: clientId, callback: onCred });
+        window.__telitripGsiInit = true;
+      }
+      if (googleBtnRef.current.childElementCount === 0) {
+        window.google.accounts.id.renderButton(googleBtnRef.current, { theme: 'outline', size: 'large', width: googleBtnRef.current.offsetWidth || 320, text: 'continue_with' });
+      }
+    };
+    if (window.google?.accounts?.id) { renderBtn(); }
+    else {
+      let s = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+      if (!s) { s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.defer = true; document.head.appendChild(s); }
+      s.addEventListener('load', renderBtn);
+      return () => s.removeEventListener('load', renderBtn);
+    }
+  }, [navigate, setUser]);
 
   const submitHandler = async (e) => {
     e.preventDefault();
@@ -198,30 +246,8 @@ const Signup = () => {
               </div>
             </div>
 
-            <div className="mt-6 grid grid-cols-2 gap-3">
-              <div>
-                <a
-                  href="#"
-                  className="w-full inline-flex justify-center py-2 px-4 border border-gray-300 rounded-md shadow-sm bg-white text-sm font-medium text-gray-500 hover:bg-gray-50"
-                >
-                  <span className="sr-only">Sign up with Google</span>
-                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M12.545,10.239v3.821h5.445c-0.712,2.315-2.647,3.972-5.445,3.972c-3.332,0-6.033-2.701-6.033-6.032s2.701-6.032,6.033-6.032c1.498,0,2.866,0.549,3.921,1.453l2.814-2.814C17.503,2.988,15.139,2,12.545,2C7.021,2,2.543,6.477,2.543,12s4.478,10,10.002,10c8.396,0,10.249-7.85,9.426-11.748L12.545,10.239z" />
-                  </svg>
-                </a>
-              </div>
-
-              <div>
-                <a
-                  href="#"
-                  className="w-full inline-flex justify-center py-2 px-4 border border-gray-300 rounded-md shadow-sm bg-white text-sm font-medium text-gray-500 hover:bg-gray-50"
-                >
-                  <span className="sr-only">Sign up with Facebook</span>
-                  <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                    <path d="M22,12.1c0-5.7-4.6-10.3-10.3-10.3S1.5,6.4,1.5,12.1c0,5.1,3.7,9.4,8.6,10.2v-7.2h-2.6v-3h2.6V9.9c0-2.5,1.5-3.9,3.8-3.9c1.1,0,2.2,0.2,2.2,0.2v2.5h-1.3c-1.2,0-1.6,0.8-1.6,1.6v1.9h2.8l-0.4,3h-2.3v7.2C18.3,21.5,22,17.2,22,12.1z" />
-                  </svg>
-                </a>
-              </div>
+            <div className="mt-6 flex justify-center">
+              <div ref={googleBtnRef} className="w-full flex justify-center" style={{ minHeight: 44 }} />
             </div>
           </div>
 
