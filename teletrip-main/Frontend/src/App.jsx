@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { CartProvider, UserProvider } from './components/CartSystem';
 import WhatsAppWidget from './components/WhatsAppWidget';
+import AnnouncementBar from './components/AnnouncementBar';
 import { HelmetProvider } from 'react-helmet-async';
 import { CurrencyProvider } from './context/CurrencyContext';
 import { SiteAccessProvider, useSiteAccess } from './context/SiteAccessContext';
@@ -177,6 +178,7 @@ const App = () => {
             <BrowserRouter>
               <UserProvider>
                 <CartProvider>
+                  <AnnouncementBar />
                   <AppContent />
                   <WhatsAppWidget />
                 </CartProvider>

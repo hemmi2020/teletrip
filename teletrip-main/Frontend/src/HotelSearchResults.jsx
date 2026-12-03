@@ -1709,7 +1709,7 @@ const HotelSearchResults = () => {
               </div>
 
               {/* 1. Hotel Name Search */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button
                   onClick={() => toggleSection('hotelName')}
                   className="flex items-center justify-between w-full cursor-pointer"
@@ -1723,13 +1723,13 @@ const HotelSearchResults = () => {
                     value={hotelNameSearch}
                     onChange={(e) => setHotelNameSearch(e.target.value)}
                     placeholder="Search hotel name..."
-                    className="w-full px-3 py-1.5 text-[13px] border border-gray-200 rounded-md bg-gray-50/50 focus:bg-white focus:ring-1 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+                    className="mt-3 w-full px-3 py-2 text-[13px] border border-gray-200 rounded-lg bg-gray-50/50 focus:bg-white focus:ring-1 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
                   />
                 )}
               </div>
 
               {/* Distance From */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <span className="text-[13px] font-semibold text-gray-800">Distance from</span>
                 <div className="mt-2.5 space-y-2.5">
                   <div>
@@ -1764,7 +1764,7 @@ const HotelSearchResults = () => {
 
               {/* Board */}
               {dynamicBoards.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button
                     onClick={() => toggleSection('board')}
                     className="flex items-center justify-between w-full cursor-pointer"
@@ -1775,7 +1775,7 @@ const HotelSearchResults = () => {
                   {expandedSections.board && (
                     <div className="space-y-1.5">
                       {dynamicBoards.map(board => (
-                        <label key={board} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={board} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input type="checkbox" checked={selectedBoards.includes(board)} onChange={() => setSelectedBoards(prev => prev.includes(board) ? prev.filter(b => b !== board) : [...prev, board])} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
                           <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{board}</span>
                           <span className="text-[11px] text-gray-400">{filterCounts.boards[board] || 0}</span>
@@ -1788,7 +1788,7 @@ const HotelSearchResults = () => {
 
               {/* 3. Category (Star Rating) */}
               {dynamicCategories.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button
                     onClick={() => toggleSection('category')}
                     className="flex items-center justify-between w-full cursor-pointer"
@@ -1799,7 +1799,7 @@ const HotelSearchResults = () => {
                   {expandedSections.category && (
                     <div className="space-y-1.5">
                       {dynamicCategories.map(cat => (
-                        <label key={cat} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={cat} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input type="checkbox" checked={selectedCategories.includes(cat)} onChange={() => setSelectedCategories(prev => prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat])} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
                           <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{cat}</span>
                           <span className="text-[11px] text-gray-400">{filterCounts.categories[cat] || 0}</span>
@@ -1811,7 +1811,7 @@ const HotelSearchResults = () => {
               )}
 
               {/* 4. Customer Reviews */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button
                   onClick={() => toggleSection('reviews')}
                   className="flex items-center justify-between w-full cursor-pointer"
@@ -1827,7 +1827,7 @@ const HotelSearchResults = () => {
                       { value: 3.5, label: "Good 3.5+" },
                       { value: 3, label: "Nice 3+" },
                     ].map(opt => (
-                      <label key={opt.value} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                      <label key={opt.value} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input type="radio" name="reviewRating" value={opt.value} checked={selectedReviewRatings.includes(opt.value)} onChange={() => setSelectedReviewRatings([opt.value])} className="h-3.5 w-3.5 border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
                         <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{opt.label}</span>
                         <span className="text-[11px] text-gray-400">{countReview(opt.value)}</span>
@@ -1844,7 +1844,7 @@ const HotelSearchResults = () => {
               </div>
 
               {/* Price Range */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button
                   onClick={() => toggleSection('price')}
                   className="flex items-center justify-between w-full cursor-pointer"
@@ -1917,7 +1917,7 @@ const HotelSearchResults = () => {
 
               {/* 7. Zone */}
               {dynamicZones.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button
                     onClick={() => toggleSection('zone')}
                     className="flex items-center justify-between w-full cursor-pointer"
@@ -1928,7 +1928,7 @@ const HotelSearchResults = () => {
                   {expandedSections.zone && (
                     <div className="space-y-1.5">
                       {(showMoreFilters.zone ? dynamicZones : dynamicZones.slice(0, 5)).map(zone => (
-                        <label key={zone} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={zone} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedZones.includes(zone)}
@@ -1954,7 +1954,7 @@ const HotelSearchResults = () => {
               )}
 
               {/* Accommodation Type */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button
                   onClick={() => toggleSection('accommodationType')}
                   className="flex items-center justify-between w-full cursor-pointer"
@@ -1965,7 +1965,7 @@ const HotelSearchResults = () => {
                 {expandedSections.accommodationType && (
                   <div className="space-y-1.5">
                     {accommodationTypes.map(type => (
-                      <label key={type.id} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                      <label key={type.id} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input type="checkbox" checked={selectedAccommodationTypes.includes(type.id)} onChange={() => handleAccommodationTypeChange(type.id)} className="h-3.5 w-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
                         <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{type.name}</span>
                         <span className="text-[11px] text-gray-400">{filterCounts.accommodationTypes[type.id] || 0}</span>
@@ -1976,7 +1976,7 @@ const HotelSearchResults = () => {
               </div>
 
               {/* Amenities */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button
                   onClick={() => toggleSection('amenities')}
                   className="flex items-center justify-between w-full cursor-pointer"
@@ -1987,7 +1987,7 @@ const HotelSearchResults = () => {
                 {expandedSections.amenities && (
                   <div className="space-y-1.5">
                     {availableAmenities.map(amenity => (
-                      <label key={amenity.id} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                      <label key={amenity.id} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input
                           type="checkbox"
                           checked={selectedAmenities.includes(amenity.id)}
@@ -2005,7 +2005,7 @@ const HotelSearchResults = () => {
 
               {/* Promos */}
               {dynamicPromos.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button
                     onClick={() => toggleSection('promos')}
                     className="flex items-center justify-between w-full cursor-pointer"
@@ -2016,7 +2016,7 @@ const HotelSearchResults = () => {
                   {expandedSections.promos && (
                     <div className="space-y-1.5">
                       {dynamicPromos.map(promo => (
-                        <label key={promo} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={promo} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedPromos.includes(promo)}
@@ -2033,7 +2033,7 @@ const HotelSearchResults = () => {
               )}
 
               {/* Cancellation Fees (expanded) */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button
                   onClick={() => toggleSection('cancellation')}
                   className="flex items-center justify-between w-full cursor-pointer"
@@ -2050,7 +2050,7 @@ const HotelSearchResults = () => {
                       { value: "nonrefundable", label: "Non refundable", count: filterCounts.nonRefundable },
                       { value: "notavailable", label: "Fees not available", count: filterCounts.noCancellationInfo },
                     ].map(opt => (
-                      <label key={opt.value} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                      <label key={opt.value} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input type="radio" name="cancellation" value={opt.value} checked={selectedCancellation === opt.value} onChange={(e) => setSelectedCancellation(e.target.value)} className="h-3.5 w-3.5 border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
                         <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{opt.label}</span>
                         <span className="text-[11px] text-gray-400">{opt.count}</span>
@@ -2062,7 +2062,7 @@ const HotelSearchResults = () => {
 
               {/* Establishment Profile */}
               {dynamicEstablishment.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button
                     onClick={() => toggleSection('establishment')}
                     className="flex items-center justify-between w-full cursor-pointer"
@@ -2073,7 +2073,7 @@ const HotelSearchResults = () => {
                   {expandedSections.establishment && (
                     <div className="space-y-1.5">
                       {(showMoreFilters.establishment ? dynamicEstablishment : dynamicEstablishment.slice(0, 5)).map(est => (
-                        <label key={est} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={est} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedEstablishment.includes(est)}
@@ -2100,7 +2100,7 @@ const HotelSearchResults = () => {
 
               {/* Discounts */}
               {dynamicDiscounts.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button
                     onClick={() => toggleSection('discounts')}
                     className="flex items-center justify-between w-full cursor-pointer"
@@ -2111,7 +2111,7 @@ const HotelSearchResults = () => {
                   {expandedSections.discounts && (
                     <div className="space-y-1.5">
                       {dynamicDiscounts.map(disc => (
-                        <label key={disc} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={disc} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedDiscounts.includes(disc)}
@@ -2129,7 +2129,7 @@ const HotelSearchResults = () => {
 
               {/* Chain */}
               {dynamicChains.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button
                     onClick={() => toggleSection('chain')}
                     className="flex items-center justify-between w-full cursor-pointer"
@@ -2140,7 +2140,7 @@ const HotelSearchResults = () => {
                   {expandedSections.chain && (
                     <div className="space-y-1.5">
                       {(showMoreFilters.chain ? dynamicChains : dynamicChains.slice(0, 5)).map(chain => (
-                        <label key={chain} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={chain} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedChains.includes(chain)}
@@ -2166,7 +2166,7 @@ const HotelSearchResults = () => {
               )}
 
               {/* Product for Packaging */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button
                   onClick={() => toggleSection('packaging')}
                   className="flex items-center justify-between w-full cursor-pointer"
@@ -2181,7 +2181,7 @@ const HotelSearchResults = () => {
                       { value: "without", label: "Without package", count: filterCounts.packagingWithout },
                       { value: "with", label: "With package", count: filterCounts.packagingWith },
                     ].map(opt => (
-                      <label key={opt.value} className="flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                      <label key={opt.value} className="flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input type="radio" name="packaging" value={opt.value} checked={selectedPackaging === opt.value} onChange={(e) => setSelectedPackaging(e.target.value)} className="h-3.5 w-3.5 border-gray-300 text-blue-600 focus:ring-blue-500 focus:ring-offset-0 cursor-pointer" />
                         <span className="text-[13px] text-gray-600 group-hover:text-gray-900 transition-colors flex-1 text-left">{opt.label}</span>
                         <span className="text-[11px] text-gray-400">{opt.count}</span>
@@ -2511,7 +2511,7 @@ const HotelSearchResults = () => {
                             setActiveRoomTab(0);
                             setSelectedHotel(hotel);
                           }}
-                          className="w-full py-1.5 sm:py-2 px-2 sm:px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
+                          className="w-full py-1.5 sm:py-2 px-2 sm:px-3 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] active:scale-95 text-white rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
                         >
                           <Bed className="w-3.5 h-3.5" />
                           <span>View Rooms</span>
@@ -2696,7 +2696,7 @@ const HotelSearchResults = () => {
                             setActiveRoomTab(0);
                             setSelectedHotel(hotel);
                           }}
-                          className="mt-2 w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer"
+                          className="mt-2 w-full py-2 px-3 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <Bed className="w-3.5 h-3.5" />
                           <span>View Rooms</span>
@@ -2793,7 +2793,7 @@ const HotelSearchResults = () => {
                             setActiveRoomTab(0);
                             setSelectedHotel(hotel);
                           }}
-                          className="w-full min-h-[44px] py-2.5 px-4 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-extrabold text-xs sm:text-sm rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                          className="w-full min-h-[44px] py-2.5 px-4 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] active:scale-95 text-white font-extrabold text-xs sm:text-sm rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <Bed className="w-4 h-4" />
                           <span>View Rooms</span>
@@ -2810,7 +2810,7 @@ const HotelSearchResults = () => {
               <div className="text-center py-6 mb-12">
                 <button
                   onClick={() => setVisibleCount(prev => prev + 20)}
-                  className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md transition-all text-sm inline-flex items-center gap-2 cursor-pointer border-0 active:scale-95"
+                  className="px-6 py-2.5 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white font-bold rounded-xl shadow-md transition-all text-sm inline-flex items-center gap-2 cursor-pointer border-0 active:scale-95"
                 >
                   Load More Hotels ({sortedHotels.length - visibleCount} remaining)
                 </button>
@@ -2929,7 +2929,7 @@ const HotelSearchResults = () => {
                     <button
                       type="button"
                       onClick={handleSearchAllCityHotels}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm shrink-0"
+                      className="px-4 py-2 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-sm shrink-0"
                     >
                       Browse All {cityParam} Hotels
                     </button>
@@ -3006,7 +3006,7 @@ const HotelSearchResults = () => {
                   <button
                     type="button"
                     onClick={clearFilters}
-                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer"
+                    className="px-5 py-2.5 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer"
                   >
                     Clear All Filters ({activeFilterCount})
                   </button>
@@ -3031,7 +3031,7 @@ const HotelSearchResults = () => {
         style={{
           position: 'fixed', bottom: 'calc(76px + env(safe-area-inset-bottom, 12px))', right: 16, zIndex: 120,
           alignItems: 'center', gap: 8,
-          backgroundColor: '#2563eb', color: '#fff',
+          background: 'linear-gradient(to right, #2563eb, #042770)', color: '#fff',
           padding: '10px 18px', borderRadius: 99,
           boxShadow: '0 4px 16px rgba(37,99,235,0.4)',
           border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 13,

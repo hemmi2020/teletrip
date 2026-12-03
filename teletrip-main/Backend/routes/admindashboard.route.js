@@ -684,6 +684,129 @@ router.put('/settings/whatsapp', ...requireAdmin, async (req, res) => {
   }
 });
 
+// ========== HERO CMS & MEDIA UPLOAD SETTINGS ==========
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+const heroUploadsDir = path.join(__dirname, '../uploads/hero');
+if (!fs.existsSync(heroUploadsDir)) {
+  fs.mkdirSync(heroUploadsDir, { recursive: true });
+}
+const heroMediaUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, heroUploadsDir),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      const base = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'hero';
+      cb(null, `${base}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
+    }
+  }),
+  limits: { fileSize: 30 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const okImg = file.mimetype.startsWith('image/') && ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext);
+    const okVid = file.mimetype.startsWith('video/') && ['.mp4', '.webm', '.mov'].includes(ext);
+    if (okImg || okVid) return cb(null, true);
+    cb(new Error('Only JPG, PNG, WebP, GIF images or MP4, WebM, MOV videos are allowed.'));
+  }
+});
+
+router.post('/upload-hero-media', ...requireAdmin, (req, res) => {
+  heroMediaUpload.single('media')(req, res, (err) => {
+    if (err) {
+      return res.status(400).json({ success: false, message: err.message || 'Upload failed' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'No media file uploaded' });
+    }
+    const isVideo = req.file.mimetype.startsWith('video/');
+    return res.json({
+      success: true,
+      url: `/uploads/hero/${req.file.filename}`,
+      mediaType: isVideo ? 'video' : 'image'
+    });
+  });
+});
+
+router.get('/settings/hero', ...requireAdmin, async (req, res) => {
+  try {
+    const doc = await SystemSettings.findOne({ key: 'hero_settings' }).lean();
+    res.json({ success: true, data: doc?.value || null });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to load hero settings' });
+  }
+});
+
+router.put('/settings/hero', ...requireAdmin, async (req, res) => {
+  try {
+    const raw = req.body || {};
+    const sanitizeTab = (tab = {}) => ({
+      headlinePrimary: String(tab.headlinePrimary || '').slice(0, 120),
+      headlineSecondary: String(tab.headlineSecondary || '').slice(0, 120),
+      subtitle: String(tab.subtitle || '').slice(0, 320),
+      mediaType: tab.mediaType === 'video' ? 'video' : 'images',
+      videoUrl: String(tab.videoUrl || '').trim().slice(0, 500),
+      images: Array.isArray(tab.images)
+        ? tab.images
+            .filter((img) => img && String(img.url || '').trim())
+            .slice(0, 10)
+            .map((img) => ({
+              url: String(img.url).trim().slice(0, 500),
+              title: String(img.title || '').slice(0, 100)
+            }))
+        : []
+    });
+    const value = {
+      stays: sanitizeTab(raw.stays),
+      transfers: sanitizeTab(raw.transfers),
+      experiences: sanitizeTab(raw.experiences)
+    };
+    const updated = await SystemSettings.findOneAndUpdate(
+      { key: 'hero_settings' },
+      { key: 'hero_settings', value, category: 'general', isActive: true, lastModifiedBy: req.user?._id },
+      { upsert: true, new: true }
+    );
+    res.json({ success: true, data: updated.value, message: 'Hero settings saved' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to save hero settings' });
+  }
+});
+
+// ========== ANNOUNCEMENT BAR SETTINGS ==========
+router.get('/settings/announcement', ...requireAdmin, async (req, res) => {
+  try {
+    const doc = await SystemSettings.findOne({ key: 'announcement_settings' }).lean();
+    res.json({
+      success: true,
+      data: doc?.value || { enabled: false, text: '', linkText: '', linkUrl: '', style: 'gradient' }
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to load announcement settings' });
+  }
+});
+
+router.put('/settings/announcement', ...requireAdmin, async (req, res) => {
+  try {
+    const { enabled, text, linkText, linkUrl, style } = req.body || {};
+    const allowedStyles = ['gradient', 'dark', 'amber', 'emerald'];
+    const value = {
+      enabled: Boolean(enabled),
+      text: String(text || '').trim().slice(0, 240),
+      linkText: String(linkText || '').trim().slice(0, 60),
+      linkUrl: String(linkUrl || '').trim().slice(0, 300),
+      style: allowedStyles.includes(style) ? style : 'gradient'
+    };
+    const updated = await SystemSettings.findOneAndUpdate(
+      { key: 'announcement_settings' },
+      { key: 'announcement_settings', value, category: 'general', isActive: true, lastModifiedBy: req.user?._id },
+      { upsert: true, new: true }
+    );
+    res.json({ success: true, data: updated.value, message: 'Announcement bar saved' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to save announcement settings' });
+  }
+});
+
 // ========== CERTIFICATION LOGS ==========
 const { getLogs, clearLogs } = require('../services/certificationLogger');
 

@@ -41,6 +41,7 @@ const ActivitySearchResults = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState(null);
+  const [modalHeaderCompact, setModalHeaderCompact] = useState(false);
   const [modalTab, setModalTab] = useState('packages');
   const [sortOption, setSortOption] = useState('default');
   const [viewMode, setViewMode] = useState('list');
@@ -445,7 +446,7 @@ const ActivitySearchResults = () => {
               </div>
 
               {/* 1. Search by Activity Name */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button onClick={() => toggleSection('name')} className="flex items-center justify-between w-full cursor-pointer">
                   <span className="text-[13px] font-semibold text-gray-800">Activity Name</span>
                   {expandedSections.name ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
@@ -460,15 +461,15 @@ const ActivitySearchResults = () => {
 
               {/* 2. Categories */}
               {dynamicCategories.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button onClick={() => toggleSection('categories')} className="flex items-center justify-between w-full cursor-pointer">
                     <span className="text-[13px] font-semibold text-gray-800">Categories</span>
                     {expandedSections.categories ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
                   </button>
                   {expandedSections.categories && (
-                    <div className="space-y-1.5">
+                    <div className="mt-3 space-y-2.5">
                       {(showMoreFilters.categories ? dynamicCategories : dynamicCategories.slice(0, 5)).map(cat => (
-                        <label key={cat} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={cat} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedCategories.includes(cat)}
@@ -489,7 +490,7 @@ const ActivitySearchResults = () => {
               )}
 
               {/* 3. Daytime */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button onClick={() => toggleSection('daytime')} className="flex items-center justify-between w-full cursor-pointer">
                   <span className="text-[13px] font-semibold text-gray-800">Daytime</span>
                   {expandedSections.daytime ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
@@ -497,7 +498,7 @@ const ActivitySearchResults = () => {
                   {expandedSections.daytime && (
                     <div className="flex flex-col space-y-1.5 mt-2">
                       {daytimeOptions.map(time => (
-                        <label key={time} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={time} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                         <input
                           type="checkbox"
                           checked={selectedDaytimes.includes(time)}
@@ -513,7 +514,7 @@ const ActivitySearchResults = () => {
 
               {/* 4. Recommended Activity For */}
               {dynamicRecommended.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button onClick={() => toggleSection('recommended')} className="flex items-center justify-between w-full cursor-pointer">
                     <span className="text-[13px] font-semibold text-gray-800">Recommended For</span>
                     {expandedSections.recommended ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
@@ -521,7 +522,7 @@ const ActivitySearchResults = () => {
                   {expandedSections.recommended && (
                     <div className="space-y-1.5">
                       {dynamicRecommended.map(rec => (
-                        <label key={rec} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={rec} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedRecommended.includes(rec)}
@@ -538,7 +539,7 @@ const ActivitySearchResults = () => {
 
               {/* 5. Supplier */}
               {dynamicSuppliers.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button onClick={() => toggleSection('supplier')} className="flex items-center justify-between w-full cursor-pointer">
                     <span className="text-[13px] font-semibold text-gray-800">Supplier</span>
                     {expandedSections.supplier ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
@@ -546,7 +547,7 @@ const ActivitySearchResults = () => {
                   {expandedSections.supplier && (
                     <div className="space-y-1.5">
                       {(showMoreFilters.supplier ? dynamicSuppliers : dynamicSuppliers.slice(0, 5)).map(sup => (
-                        <label key={sup} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={sup} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedSuppliers.includes(sup)}
@@ -568,7 +569,7 @@ const ActivitySearchResults = () => {
 
               {/* 6. Voucher Validity */}
               {dynamicVoucherTypes.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button onClick={() => toggleSection('voucherValidity')} className="flex items-center justify-between w-full cursor-pointer">
                     <span className="text-[13px] font-semibold text-gray-800">Voucher Validity</span>
                     {expandedSections.voucherValidity ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
@@ -576,7 +577,7 @@ const ActivitySearchResults = () => {
                   {expandedSections.voucherValidity && (
                     <div className="space-y-1.5">
                       {dynamicVoucherTypes.map(vt => (
-                        <label key={vt} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={vt} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedVoucherTypes.includes(vt)}
@@ -593,7 +594,7 @@ const ActivitySearchResults = () => {
 
               {/* 7. Services */}
               {dynamicServices.length > 0 && (
-                <div className="py-3 border-b border-gray-50">
+                <div className="py-4 border-b border-gray-100">
                   <button onClick={() => toggleSection('services')} className="flex items-center justify-between w-full cursor-pointer">
                     <span className="text-[13px] font-semibold text-gray-800">Services</span>
                     {expandedSections.services ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
@@ -601,7 +602,7 @@ const ActivitySearchResults = () => {
                   {expandedSections.services && (
                     <div className="space-y-1.5">
                       {dynamicServices.map(svc => (
-                        <label key={svc} className="w-full flex flex-row items-center justify-start gap-2.5 py-0.5 cursor-pointer group">
+                        <label key={svc} className="w-full flex flex-row items-center justify-start gap-3 py-1 cursor-pointer group">
                           <input
                             type="checkbox"
                             checked={selectedServices.includes(svc)}
@@ -617,7 +618,7 @@ const ActivitySearchResults = () => {
               )}
 
               {/* 8. Price Min & Max */}
-              <div className="py-3 border-b border-gray-50">
+              <div className="py-4 border-b border-gray-100">
                 <button onClick={() => toggleSection('price')} className="flex items-center justify-between w-full cursor-pointer">
                   <span className="text-[13px] font-semibold text-gray-800">Price Range (PKR)</span>
                   {expandedSections.price ? <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200 rotate-180" /> : <ChevronDown className="w-3.5 h-3.5 text-gray-400 transition-transform duration-200" />}
@@ -780,7 +781,7 @@ const ActivitySearchResults = () => {
                           <button
                             type="button"
                             onClick={(e) => { e.stopPropagation(); setSelectedActivity(activity); }}
-                            className="w-full py-1.5 sm:py-2 px-2 sm:px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
+                            className="w-full py-1.5 sm:py-2 px-2 sm:px-3 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] active:scale-95 text-white rounded-xl text-[11px] sm:text-xs font-extrabold inline-flex items-center justify-center gap-1 shadow-xs transition-all cursor-pointer"
                           >
                             <Compass className="w-3.5 h-3.5" />
                             <span>View Options</span>
@@ -852,7 +853,7 @@ const ActivitySearchResults = () => {
                         <button
                           type="button"
                           onClick={(e) => { e.stopPropagation(); setSelectedActivity(activity); }}
-                          className="mt-2 w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer"
+                          className="mt-2 w-full py-2 px-3 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-xs flex items-center justify-center gap-1 cursor-pointer"
                         >
                           <Compass className="w-3.5 h-3.5" />
                           <span>View Options</span>
@@ -882,7 +883,7 @@ const ActivitySearchResults = () => {
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setSelectedActivity(activity); }}
-                        className="w-full px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold text-xs shadow-sm transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+                        className="w-full px-4 py-2.5 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white rounded-xl font-bold text-xs shadow-sm transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
                         <Compass className="w-3.5 h-3.5" />View Options
                       </button>
@@ -907,7 +908,7 @@ const ActivitySearchResults = () => {
               style={{
                 position: 'fixed', bottom: 'calc(76px + env(safe-area-inset-bottom, 12px))', right: 16, zIndex: 120,
                 alignItems: 'center', gap: 8,
-                backgroundColor: '#2563eb', color: '#fff',
+                background: 'linear-gradient(to right, #2563eb, #042770)', color: '#fff',
                 padding: '10px 18px', borderRadius: 99,
                 boxShadow: '0 4px 16px rgba(37,99,235,0.4)',
                 border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 13,
@@ -1012,8 +1013,8 @@ const ActivitySearchResults = () => {
         <div className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center" onClick={() => setSelectedActivity(null)}>
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
           <div className="relative bg-white w-full sm:max-w-4xl rounded-t-2xl sm:rounded-2xl max-h-[94vh] sm:max-h-[90vh] overflow-hidden flex flex-col shadow-2xl text-left" onClick={(e) => e.stopPropagation()}>
-            {/* ── Dark Hero Cover Header (matches HotelDetailModal) ── */}
-            <div className="relative flex-shrink-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
+            {/* ── Dark Hero Cover Header (collapses on scroll, matches HotelDetailModal) ── */}
+            <div className={`relative flex-shrink-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden flex flex-col justify-between transition-all duration-200 ${modalHeaderCompact ? 'min-h-0 py-2.5 px-3.5 sm:px-5' : 'min-h-[145px] sm:min-h-[190px] p-3.5 sm:p-5'}`}>
               {selectedActivity.images?.[0] && (
                 <img
                   src={selectedActivity.images[0]}
@@ -1024,19 +1025,25 @@ const ActivitySearchResults = () => {
               )}
               <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/60 to-black/40" />
               <div className="relative z-10 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 flex-wrap">
-                  {selectedActivity.activityFactsheetType && (
-                    <span className="text-[10px] px-2.5 py-0.5 bg-blue-600/90 text-white rounded-full font-bold uppercase tracking-wider">
-                      {selectedActivity.activityFactsheetType}
-                    </span>
-                  )}
-                  {selectedActivity.scheduling?.duration?.value && (
-                    <span className="text-[11px] text-white/90 flex items-center gap-1 bg-black/40 px-2 py-0.5 rounded-full">
-                      <Clock className="w-3 h-3" />{selectedActivity.scheduling.duration.value}h
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
+                {modalHeaderCompact ? (
+                  <div className="min-w-0 flex-1 pr-2">
+                    <h2 className="text-sm sm:text-base font-extrabold text-white truncate drop-shadow">{selectedActivity.name}</h2>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {selectedActivity.activityFactsheetType && (
+                      <span className="text-[10px] px-2.5 py-0.5 bg-blue-600/90 text-white rounded-full font-bold uppercase tracking-wider">
+                        {selectedActivity.activityFactsheetType}
+                      </span>
+                    )}
+                    {selectedActivity.scheduling?.duration?.value && (
+                      <span className="text-[11px] text-white/90 flex items-center gap-1 bg-black/40 px-2 py-0.5 rounded-full">
+                        <Clock className="w-3 h-3" />{selectedActivity.scheduling.duration.value}h
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className="flex items-center gap-2 shrink-0">
                   {selectedActivity.images?.length > 0 && (
                     <button
                       type="button"
@@ -1051,26 +1058,28 @@ const ActivitySearchResults = () => {
                   </button>
                 </div>
               </div>
-              <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-2">
-                <div className="min-w-0 flex-1">
-                  <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow line-clamp-2">{selectedActivity.name}</h2>
-                  {selectedActivity.destination && (
-                    <div className="flex items-center gap-1 text-xs text-white/90 mt-1">
-                      <MapPin className="w-3.5 h-3.5 text-blue-300 shrink-0" />
-                      <span>{selectedActivity.destination}{selectedActivity.country ? `, ${selectedActivity.country}` : ''}</span>
+              {!modalHeaderCompact && (
+                <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-2">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow line-clamp-2">{selectedActivity.name}</h2>
+                    {selectedActivity.destination && (
+                      <div className="flex items-center gap-1 text-xs text-white/90 mt-1">
+                        <MapPin className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+                        <span>{selectedActivity.destination}{selectedActivity.country ? `, ${selectedActivity.country}` : ''}</span>
+                      </div>
+                    )}
+                  </div>
+                  {selectedActivity.pricing?.amount && (
+                    <div className="text-left sm:text-right flex-shrink-0">
+                      <span className="text-[10px] text-white/75 block uppercase tracking-wider font-semibold">from</span>
+                      <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">
+                        {formatPKR(selectedActivity.pricing.amount, selectedActivity.pricing.currency) || `${selectedActivity.pricing.currency} ${parseFloat(selectedActivity.pricing.amount).toFixed(0)}`}
+                      </div>
+                      <div className="text-[10px] text-white/70">per person</div>
                     </div>
                   )}
                 </div>
-                {selectedActivity.pricing?.amount && (
-                  <div className="text-left sm:text-right flex-shrink-0">
-                    <span className="text-[10px] text-white/75 block uppercase tracking-wider font-semibold">from</span>
-                    <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">
-                      {formatPKR(selectedActivity.pricing.amount, selectedActivity.pricing.currency) || `${selectedActivity.pricing.currency} ${parseFloat(selectedActivity.pricing.amount).toFixed(0)}`}
-                    </div>
-                    <div className="text-[10px] text-white/70">per person</div>
-                  </div>
-                )}
-              </div>
+              )}
             </div>
             {/* ── Horizontal Tab Navigation Bar (matches HotelDetailModal) ── */}
             <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 sm:px-6 flex items-center gap-1 sm:gap-2 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
@@ -1095,7 +1104,14 @@ const ActivitySearchResults = () => {
             </div>
 
             {/* Scrollable Tab Content */}
-            <div className="overflow-y-auto flex-1 px-4 sm:px-6 py-4 space-y-4" style={{scrollbarWidth:'thin'}}>
+            <div
+              className="overflow-y-auto flex-1 px-4 sm:px-6 py-4 space-y-4"
+              style={{scrollbarWidth:'thin'}}
+              onScroll={(e) => {
+                const top = e.currentTarget.scrollTop;
+                setModalHeaderCompact((prev) => (prev ? top > 12 : top > 48));
+              }}
+            >
               {modalTab === 'packages' && (
                 <>
             {/* Info tags & context */}
@@ -1420,7 +1436,7 @@ const ActivitySearchResults = () => {
                           <span className="text-xs text-gray-400 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
                         </>
                       )}
-                      <span className="text-lg sm:text-2xl font-black text-blue-600">
+                      <span className="text-lg sm:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-[#2563eb] to-[#042770]">
                         {formatPKR(rawTotal, rawCurrency) || `PKR ${pkrTotal.toLocaleString()}`}
                       </span>
                     </div>
@@ -1432,7 +1448,7 @@ const ActivitySearchResults = () => {
                       handleAddActivityToCart(selectedActivity, selectedModality, chosenPricing, selectedTime);
                     }}
                     disabled={isDisabled}
-                    className={`w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all inline-flex items-center justify-center gap-2 ${isDisabled ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 text-white cursor-pointer'}`}
+                    className={`w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all inline-flex items-center justify-center gap-2 ${isDisabled ? 'bg-gray-200 text-gray-400 cursor-not-allowed' : 'bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white cursor-pointer'}`}
                   >
                     <ShoppingCart className="w-4 h-4" />
                     {!selectedModality ? 'Select Package' : missingQuestions ? 'Answer Required Questions' : 'Add to Cart'}

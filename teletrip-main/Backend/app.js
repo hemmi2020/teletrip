@@ -137,7 +137,7 @@ app.get('/health', (req, res) => {
 // Site Access Gate - Verification endpoint
 app.use('/api/site-access', siteAccessRoutes);
 
-// Public WhatsApp widget settings (no auth required)
+// Public WhatsApp, Hero & Announcement settings (no auth required)
 const SystemSettings = require('./models/systemsetting.model');
 app.get('/api/settings/whatsapp', async (req, res) => {
   try {
@@ -146,6 +146,24 @@ app.get('/api/settings/whatsapp', async (req, res) => {
       success: true,
       data: doc?.value || { enabled: false, phoneNumber: '', defaultMessage: '', businessName: 'Telitrip Support', greetingText: 'Chat with us on WhatsApp', position: 'bottom-right' }
     });
+  } catch (err) {
+    res.json({ success: true, data: { enabled: false } });
+  }
+});
+
+app.get('/api/settings/hero', async (req, res) => {
+  try {
+    const doc = await SystemSettings.findOne({ key: 'hero_settings' }).lean();
+    res.json({ success: true, data: doc?.value || null });
+  } catch (err) {
+    res.json({ success: true, data: null });
+  }
+});
+
+app.get('/api/settings/announcement', async (req, res) => {
+  try {
+    const doc = await SystemSettings.findOne({ key: 'announcement_settings' }).lean();
+    res.json({ success: true, data: doc?.value || { enabled: false } });
   } catch (err) {
     res.json({ success: true, data: { enabled: false } });
   }

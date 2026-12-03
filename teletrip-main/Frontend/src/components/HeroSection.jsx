@@ -128,8 +128,49 @@ export default function HeroSection() {
   const [reachedHeader, setReachedHeader] = useState(false);
   const [collapseProgress, setCollapseProgress] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [cmsHero, setCmsHero] = useState(null);
 
-  const currentTab = TAB_DATA[activeTab];
+  useEffect(() => {
+    let mounted = true;
+    fetch(`${API_BASE}/api/settings/hero`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (mounted && json?.success && json?.data) {
+          setCmsHero(json.data);
+        }
+      })
+      .catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+
+  const resolveMediaUrl = (url) => {
+    if (!url) return "";
+    if (/^https?:\/\//i.test(url) || url.startsWith("data:")) return url;
+    return `${API_BASE}${url.startsWith("/") ? "" : "/"}${url}`;
+  };
+
+  const mergedTabData = React.useMemo(() => {
+    const out = {};
+    ["stays", "transfers", "experiences"].forEach((key) => {
+      const def = TAB_DATA[key];
+      const ov = cmsHero?.[key] || {};
+      const hasCustomImages = Array.isArray(ov.images) && ov.images.some((i) => i?.url);
+      out[key] = {
+        ...def,
+        headlinePrimary: ov.headlinePrimary?.trim() || def.headlinePrimary,
+        headlineSecondary: ov.headlineSecondary?.trim() || def.headlineSecondary,
+        subtitle: ov.subtitle?.trim() || def.subtitle,
+        mediaType: ov.mediaType === "video" && ov.videoUrl?.trim() ? "video" : "images",
+        videoUrl: ov.videoUrl?.trim() ? resolveMediaUrl(ov.videoUrl.trim()) : "",
+        images: hasCustomImages
+          ? ov.images.filter((i) => i?.url).map((i) => ({ url: resolveMediaUrl(i.url), title: i.title || def.label }))
+          : def.images
+      };
+    });
+    return out;
+  }, [cmsHero]);
+
+  const currentTab = mergedTabData[activeTab];
 
   // ═══════════════════════════════════════════════════════════════════════════
   // 1. STAYS SEARCH STATE (Audited from HotelSearchForm.jsx)
@@ -844,9 +885,9 @@ export default function HeroSection() {
   };
 
   const tabs = [
-    { id: "stays", ...TAB_DATA.stays },
-    { id: "transfers", ...TAB_DATA.transfers },
-    { id: "experiences", ...TAB_DATA.experiences }
+    { id: "stays", ...mergedTabData.stays },
+    { id: "transfers", ...mergedTabData.transfers },
+    { id: "experiences", ...mergedTabData.experiences }
   ];
 
   const currentImage = currentTab.images[currentSlide] || currentTab.images[0];
@@ -854,30 +895,42 @@ export default function HeroSection() {
   return (
     <section className="relative w-full min-h-0 sm:min-h-[100dvh] overflow-visible bg-white flex flex-col justify-center items-center pt-32 min-[400px]:pt-36 sm:pt-28 lg:pt-32 pb-8 sm:pb-14 select-none">
 
-      {/* ════ BACKGROUND SLIDING IMAGES (Full-Width Balanced Visual Background) ════ */}
+      {/* ════ BACKGROUND SLIDING IMAGES OR VIDEO (Full-Width Balanced Visual Background) ════ */}
       <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-        <AnimatePresence initial={false} custom={slideDirection}>
-          <motion.div
-            key={`${activeTab}-${currentSlide}`}
-            custom={slideDirection}
-            initial={{ opacity: 0, x: slideDirection > 0 ? "7%" : "-7%", scale: 1.025 }}
-            animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: slideDirection > 0 ? "-7%" : "7%", scale: 0.985 }}
-            transition={{
-              opacity: { duration: 1.1, ease: [0.25, 0.1, 0.25, 1] },
-              x: { duration: 1.35, ease: [0.16, 1, 0.3, 1] },
-              scale: { duration: 1.35, ease: [0.16, 1, 0.3, 1] }
-            }}
-            className="absolute inset-0 w-full h-full"
-          >
-            <img
-              src={currentImage.url}
-              alt={currentImage.title}
-              className="w-full h-full object-cover object-center"
-              loading="eager"
-            />
-          </motion.div>
-        </AnimatePresence>
+        {currentTab.mediaType === "video" && currentTab.videoUrl ? (
+          <video
+            key={`${activeTab}-video-${currentTab.videoUrl}`}
+            src={currentTab.videoUrl}
+            autoPlay
+            muted
+            loop
+            playsInline
+            className="absolute inset-0 w-full h-full object-cover object-center"
+          />
+        ) : (
+          <AnimatePresence initial={false} custom={slideDirection}>
+            <motion.div
+              key={`${activeTab}-${currentSlide}`}
+              custom={slideDirection}
+              initial={{ opacity: 0, x: slideDirection > 0 ? "7%" : "-7%", scale: 1.025 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: slideDirection > 0 ? "-7%" : "7%", scale: 0.985 }}
+              transition={{
+                opacity: { duration: 1.1, ease: [0.25, 0.1, 0.25, 1] },
+                x: { duration: 1.35, ease: [0.16, 1, 0.3, 1] },
+                scale: { duration: 1.35, ease: [0.16, 1, 0.3, 1] }
+              }}
+              className="absolute inset-0 w-full h-full"
+            >
+              <img
+                src={currentImage.url}
+                alt={currentImage.title}
+                className="w-full h-full object-cover object-center"
+                loading="eager"
+              />
+            </motion.div>
+          </AnimatePresence>
+        )}
 
         {/* Balanced full-width scrim & vertical transitions (no left-half fade) */}
         <div className="absolute inset-0 bg-white/45 sm:bg-white/40 pointer-events-none z-10" />
@@ -888,8 +941,8 @@ export default function HeroSection() {
       {/* ════ MAIN CONTAINER ════ */}
       <div className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full flex flex-col justify-center py-2 sm:py-3">
 
-        {/* ── TOP SECTION: Dynamic Headline & Subtitle (Centrally aligned with search bar) ── */}
-        <div className="max-w-3xl mx-auto text-center mb-6 sm:mb-8 lg:mb-10">
+        {/* ── TOP SECTION: Dynamic Headline & Subtitle (Left-aligned) ── */}
+        <div className="max-w-5xl mx-auto w-full text-left mb-6 sm:mb-8 lg:mb-10">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
@@ -907,7 +960,7 @@ export default function HeroSection() {
               </h1>
 
               {/* Dynamic Subtext */}
-              <p className="text-xs sm:text-sm md:text-base text-slate-600 font-medium max-w-xl mx-auto leading-relaxed px-2 sm:px-0">
+              <p className="text-xs sm:text-sm md:text-base text-slate-700 font-medium max-w-xl leading-relaxed">
                 {currentTab.subtitle}
               </p>
             </motion.div>
@@ -933,16 +986,16 @@ export default function HeroSection() {
             </div>
           )}
 
-          {/* ── 3 Category Tabs (Stays, Transfers, Experiences) + Trip Type Toggle ── */}
+          {/* ── 3 Category Tabs (Frosted Pill Bar for crisp visibility + taller mobile touch targets) ── */}
           <div
-            className="flex items-center justify-between mb-3.5 sm:mb-4.5 px-3 sm:px-4 transition-all duration-200"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-3.5 sm:mb-4.5 transition-all duration-200"
             style={{
               opacity: Math.max(0, 1 - collapseProgress * 1.5),
               transform: `translateY(${-collapseProgress * 8}px)`,
               pointerEvents: collapseProgress > 0.4 ? "none" : "auto"
             }}
           >
-            <div className="flex items-center gap-4 min-[360px]:gap-6 sm:gap-8">
+            <div className="inline-flex items-center gap-1 sm:gap-1.5 bg-white/90 backdrop-blur-md p-1.5 rounded-2xl sm:rounded-full shadow-md border border-white/80 w-full sm:w-auto">
               {tabs.map((tab) => {
                 const isActive = activeTab === tab.id;
                 return (
@@ -950,22 +1003,19 @@ export default function HeroSection() {
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex items-center gap-2 pb-2 sm:pb-2.5 text-xs sm:text-sm font-black transition-all cursor-pointer relative ${isActive ? "text-blue-600" : "text-slate-600 hover:text-slate-900"
-                      }`}
+                    className={`flex-1 sm:flex-initial justify-center flex items-center gap-2 min-h-[46px] sm:min-h-0 px-3 sm:px-5 py-2.5 sm:py-2 rounded-xl sm:rounded-full text-[13px] sm:text-sm font-black transition-all cursor-pointer relative ${
+                      isActive
+                        ? "bg-gradient-to-r from-[#2563eb] to-[#042770] text-white shadow-sm"
+                        : "text-slate-700 hover:text-slate-900 hover:bg-slate-100/80"
+                    }`}
                   >
                     <AnimatedIcon
                       name={tab.icon}
                       animation={tab.animation}
-                      size={14}
-                      className={isActive ? "text-blue-600" : "text-slate-400"}
+                      size={16}
+                      className={isActive ? "text-white" : "text-slate-500"}
                     />
                     <span>{tab.label}</span>
-                    {isActive && (
-                      <motion.div
-                        layoutId="activeTabUnderline"
-                        className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-[#2563eb] to-[#042770] rounded-full"
-                      />
-                    )}
                   </button>
                 );
               })}
@@ -1032,9 +1082,9 @@ export default function HeroSection() {
                     {/* Segment 1: Location & Hotel */}
                     <div
                       ref={locationRef}
-                      className={`relative flex-1 px-4 py-1.5 sm:py-1 flex items-center gap-3 cursor-pointer group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors ${showLocationDropdown ? 'z-[60]' : 'z-20'}`}
+                      className={`relative flex-1 px-4 py-2.5 sm:py-1 flex items-center gap-3 cursor-pointer group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors ${showLocationDropdown ? 'z-[60]' : 'z-20'}`}
                     >
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0 transition-colors">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0 transition-colors">
                         {selectedHotelCode ? (
                           <AnimatedIcon name="hotel" animation="pulse" size={16} className="text-emerald-600" />
                         ) : (
@@ -1072,7 +1122,7 @@ export default function HeroSection() {
                           }}
                           onFocus={() => setShowLocationDropdown(true)}
                           placeholder="Where are you going? e.g. Dubai, Atlantis..."
-                          className="w-full text-xs sm:text-sm font-extrabold text-slate-900 bg-transparent focus:outline-none placeholder-slate-400 truncate border-none p-0 m-0"
+                          className="w-full text-sm font-extrabold text-slate-900 bg-transparent focus:outline-none placeholder-slate-400 truncate border-none p-0 m-0"
                         />
                       </div>
 
@@ -1220,9 +1270,9 @@ export default function HeroSection() {
                     {/* Segment 2: Dates */}
                     <div
                       onClick={() => setShowCalendar(true)}
-                      className="relative flex-1 px-4 py-1.5 sm:py-1 flex items-center gap-3 cursor-pointer group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors"
+                      className="relative flex-1 px-4 py-2.5 sm:py-1 flex items-center gap-3 cursor-pointer group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors"
                     >
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0 transition-colors">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0 transition-colors">
                         <AnimatedIcon name="time" animation="pulse" size={16} />
                       </div>
                       <div className="flex-1 min-w-0">
@@ -1234,7 +1284,7 @@ export default function HeroSection() {
                             {calculateNights()}n
                           </span>
                         </div>
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 block leading-tight truncate">
+                        <span className="text-sm font-extrabold text-slate-900 block leading-tight truncate">
                           {format(dateRange[0].startDate, "MMM d")} - {format(dateRange[0].endDate, "MMM d, yyyy")}
                         </span>
                       </div>
@@ -1247,16 +1297,16 @@ export default function HeroSection() {
                     {/* Segment 3: Guests & Multi-Rooms */}
                     <div
                       onClick={() => setShowTravellerDropdown(true)}
-                      className="relative flex-1 px-4 py-1.5 sm:py-1 flex items-center gap-3 cursor-pointer group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors"
+                      className="relative flex-1 px-4 py-2.5 sm:py-1 flex items-center gap-3 cursor-pointer group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors"
                     >
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0 transition-colors">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0 transition-colors">
                         <AnimatedIcon name="users" animation="pulse" size={16} />
                       </div>
                       <div className="flex-1 min-w-0">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block leading-none mb-0.5">
                           Guests & Rooms
                         </span>
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 block leading-tight truncate">
+                        <span className="text-sm font-extrabold text-slate-900 block leading-tight truncate">
                           {getTravellerSummary()}
                         </span>
                       </div>
@@ -1272,9 +1322,9 @@ export default function HeroSection() {
                     {/* Pickup */}
                     <div
                       ref={pickupRef}
-                      className="relative flex-1 px-4 py-1.5 sm:py-1 flex items-center gap-3 group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors"
+                      className="relative flex-1 px-4 py-2.5 sm:py-1 flex items-center gap-3 group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors"
                     >
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0">
                         <AnimatedIcon name="car" animation="glide" size={16} />
                       </div>
                       <div className="flex-1 min-w-0" onClick={() => setShowPickupDropdown(true)}>
@@ -1291,7 +1341,7 @@ export default function HeroSection() {
                           }}
                           onFocus={() => setShowPickupDropdown(true)}
                           placeholder="Airport, station or hotel..."
-                          className="w-full text-xs sm:text-sm font-extrabold text-slate-900 bg-transparent focus:outline-none placeholder-slate-400 truncate border-none p-0 m-0"
+                          className="w-full text-sm font-extrabold text-slate-900 bg-transparent focus:outline-none placeholder-slate-400 truncate border-none p-0 m-0"
                         />
                       </div>
 
@@ -1351,9 +1401,9 @@ export default function HeroSection() {
                     {/* Dropoff */}
                     <div
                       ref={dropoffRef}
-                      className="relative flex-1 px-4 py-1.5 sm:py-1 flex items-center gap-3 group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors"
+                      className="relative flex-1 px-4 py-2.5 sm:py-1 flex items-center gap-3 group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors"
                     >
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0">
                         <Navigation className="w-4 h-4" />
                       </div>
                       <div className="flex-1 min-w-0" onClick={() => setShowDropoffDropdown(true)}>
@@ -1370,7 +1420,7 @@ export default function HeroSection() {
                           }}
                           onFocus={() => setShowDropoffDropdown(true)}
                           placeholder="Hotel, resort or district..."
-                          className="w-full text-xs sm:text-sm font-extrabold text-slate-900 bg-transparent focus:outline-none placeholder-slate-400 truncate border-none p-0 m-0"
+                          className="w-full text-sm font-extrabold text-slate-900 bg-transparent focus:outline-none placeholder-slate-400 truncate border-none p-0 m-0"
                         />
                       </div>
 
@@ -1430,16 +1480,16 @@ export default function HeroSection() {
                     {/* Date */}
                     <div
                       onClick={() => setShowTransferCalendar(true)}
-                      className="relative px-4 py-1.5 sm:py-1 flex items-center gap-3 cursor-pointer group hover:bg-slate-50/80 transition-colors"
+                      className="relative px-4 py-2.5 sm:py-1 flex items-center gap-3 cursor-pointer group hover:bg-slate-50/80 transition-colors"
                     >
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0">
                         <AnimatedIcon name="time" animation="pulse" size={16} />
                       </div>
                       <div>
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block leading-none mb-0.5">
                           {tripType === "round_trip" ? "Dates" : "Travel Date"}
                         </span>
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate block">
+                        <span className="text-sm font-extrabold text-slate-900 truncate block">
                           {tripType === "round_trip"
                             ? `${format(transferDateRange[0].startDate, "MMM d")} - ${format(transferDateRange[0].endDate, "MMM d")}`
                             : format(transferDateRange[0].startDate, "MMM d, yyyy")}
@@ -1452,16 +1502,16 @@ export default function HeroSection() {
                     {/* Passengers */}
                     <div
                       onClick={() => setShowTransferTravellers(true)}
-                      className="relative px-4 py-1.5 sm:py-1 flex items-center gap-3 cursor-pointer group hover:bg-slate-50/80 transition-colors"
+                      className="relative px-4 py-2.5 sm:py-1 flex items-center gap-3 cursor-pointer group hover:bg-slate-50/80 transition-colors"
                     >
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center shrink-0">
                         <AnimatedIcon name="users" animation="pulse" size={16} />
                       </div>
                       <div>
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block leading-none mb-0.5">
                           Passengers
                         </span>
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate block">
+                        <span className="text-sm font-extrabold text-slate-900 truncate block">
                           {transferAdults + transferChildren + transferInfants} Pax
                         </span>
                       </div>
@@ -1475,8 +1525,8 @@ export default function HeroSection() {
                 {activeTab === "experiences" && (
                   <>
                     {/* Destination */}
-                    <div className="relative flex-1 px-4 py-1.5 sm:py-1 flex items-center gap-3 group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors">
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-purple-50 text-slate-400 group-hover:text-purple-600 flex items-center justify-center shrink-0">
+                    <div className="relative flex-1 px-4 py-2.5 sm:py-1 flex items-center gap-3 group rounded-2xl sm:rounded-none hover:bg-slate-50/80 transition-colors">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-purple-50 text-slate-400 group-hover:text-purple-600 flex items-center justify-center shrink-0">
                         <AnimatedIcon name="experiences" animation="bounce" size={16} />
                       </div>
                       <div className="flex-1 min-w-0" onClick={() => setShowExperienceDropdown(true)}>
@@ -1493,7 +1543,7 @@ export default function HeroSection() {
                           }}
                           onFocus={() => setShowExperienceDropdown(true)}
                           placeholder="Where are you going? e.g. Dubai, Paris..."
-                          className="w-full text-xs sm:text-sm font-extrabold text-slate-900 bg-transparent focus:outline-none placeholder-slate-400 truncate border-none p-0 m-0"
+                          className="w-full text-sm font-extrabold text-slate-900 bg-transparent focus:outline-none placeholder-slate-400 truncate border-none p-0 m-0"
                         />
                       </div>
 
@@ -1545,16 +1595,16 @@ export default function HeroSection() {
                     {/* Date */}
                     <div
                       onClick={() => setShowExperienceCalendar(true)}
-                      className="relative px-4 py-1.5 sm:py-1 flex items-center gap-3 cursor-pointer group hover:bg-slate-50/80 transition-colors"
+                      className="relative px-4 py-2.5 sm:py-1 flex items-center gap-3 cursor-pointer group hover:bg-slate-50/80 transition-colors"
                     >
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-purple-50 text-slate-400 group-hover:text-purple-600 flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-purple-50 text-slate-400 group-hover:text-purple-600 flex items-center justify-center shrink-0">
                         <AnimatedIcon name="time" animation="pulse" size={16} />
                       </div>
                       <div>
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block leading-none mb-0.5">
                           Dates
                         </span>
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate block">
+                        <span className="text-sm font-extrabold text-slate-900 truncate block">
                           {format(experienceDateRange[0].startDate, "MMM d")} - {format(experienceDateRange[0].endDate, "MMM d")}
                         </span>
                       </div>
@@ -1566,16 +1616,16 @@ export default function HeroSection() {
                     {/* Travellers */}
                     <div
                       onClick={() => setShowExperienceTravellers(true)}
-                      className="relative px-4 py-1.5 sm:py-1 flex items-center gap-3 cursor-pointer group hover:bg-slate-50/80 transition-colors"
+                      className="relative px-4 py-2.5 sm:py-1 flex items-center gap-3 cursor-pointer group hover:bg-slate-50/80 transition-colors"
                     >
-                      <div className="w-8 h-8 rounded-full bg-slate-50 group-hover:bg-purple-50 text-slate-400 group-hover:text-purple-600 flex items-center justify-center shrink-0">
+                      <div className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-50 group-hover:bg-purple-50 text-slate-400 group-hover:text-purple-600 flex items-center justify-center shrink-0">
                         <AnimatedIcon name="users" animation="pulse" size={16} />
                       </div>
                       <div>
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block leading-none mb-0.5">
                           Travellers
                         </span>
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 truncate block">
+                        <span className="text-sm font-extrabold text-slate-900 truncate block">
                           {experienceAdults + experienceChildren} Pax
                         </span>
                       </div>

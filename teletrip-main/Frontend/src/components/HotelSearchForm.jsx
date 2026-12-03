@@ -1319,7 +1319,7 @@ export default function HotelSearchForm({
               type="submit"
               disabled={isSubmitting}
               aria-label="Search"
-              className="w-full sm:w-12 h-11 sm:h-12 rounded-xl sm:rounded-full bg-blue-600 hover:bg-blue-700 active:scale-98 text-white flex items-center justify-center gap-2 shadow-md hover:shadow-lg cursor-pointer transition-all"
+              className="w-full sm:w-12 h-11 sm:h-12 rounded-xl sm:rounded-full bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] active:scale-98 text-white flex items-center justify-center gap-2 shadow-md hover:shadow-lg cursor-pointer transition-all"
             >
               {isSubmitting ? (
                 <Loader2 className="w-5 h-5 text-white animate-spin" />
@@ -1405,7 +1405,7 @@ export default function HotelSearchForm({
                 <button
                   type="button"
                   onClick={() => setShowCalendar(false)}
-                  className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold cursor-pointer"
+                  className="px-6 py-2 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white rounded-full text-xs font-bold cursor-pointer"
                 >
                   Apply Dates
                 </button>
@@ -1578,7 +1578,7 @@ export default function HotelSearchForm({
                 <button
                   type="button"
                   onClick={() => setShowTravellerDropdown(false)}
-                  className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold cursor-pointer"
+                  className="px-6 py-2 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white rounded-full text-xs font-bold cursor-pointer"
                 >
                   Apply
                 </button>
@@ -1668,7 +1668,7 @@ export default function HotelSearchForm({
                 <button
                   type="button"
                   onClick={() => setShowTransferCalendar(false)}
-                  className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold cursor-pointer"
+                  className="px-6 py-2 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white rounded-full text-xs font-bold cursor-pointer"
                 >
                   Apply Date & Time
                 </button>
@@ -1795,7 +1795,7 @@ export default function HotelSearchForm({
                 <button
                   type="button"
                   onClick={() => setShowTransferTravellers(false)}
-                  className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold cursor-pointer"
+                  className="px-6 py-2 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white rounded-full text-xs font-bold cursor-pointer"
                 >
                   Apply
                 </button>
@@ -1854,7 +1854,7 @@ export default function HotelSearchForm({
                 <button
                   type="button"
                   onClick={() => setShowExperienceCalendar(false)}
-                  className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold cursor-pointer"
+                  className="px-6 py-2 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white rounded-full text-xs font-bold cursor-pointer"
                 >
                   Apply Dates
                 </button>
@@ -1955,7 +1955,7 @@ export default function HotelSearchForm({
                 <button
                   type="button"
                   onClick={() => setShowExperienceTravellers(false)}
-                  className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-xs font-bold cursor-pointer"
+                  className="px-6 py-2 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white rounded-full text-xs font-bold cursor-pointer"
                 >
                   Apply
                 </button>
@@ -1975,7 +1975,7 @@ export default function HotelSearchForm({
           </SheetHeader>
           <div className="py-4 space-y-4">
             {/* Tab Switcher */}
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            <div className="flex items-center gap-1 bg-slate-100 p-1.5 rounded-2xl">
               {TABS.map(tab => {
                 const isActive = activeTab === tab.id;
                 const Icon = tab.icon;
@@ -1984,11 +1984,11 @@ export default function HotelSearchForm({
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`flex-1 py-2 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      isActive ? 'bg-white text-blue-600 shadow-2xs font-extrabold' : 'text-slate-600 hover:text-slate-900'
+                    className={`flex-1 min-h-[46px] py-2.5 px-2 text-[13px] font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      isActive ? 'bg-gradient-to-r from-[#2563eb] to-[#042770] text-white shadow-sm font-extrabold' : 'text-slate-700 hover:text-slate-900'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
+                    <Icon className="w-4 h-4" />
                     <span>{tab.label}</span>
                   </button>
                 );
@@ -2068,7 +2068,7 @@ export default function HotelSearchForm({
                 handleSearchSubmit(e);
               }}
               disabled={isSubmitting}
-              className="w-full py-3.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white rounded-2xl font-extrabold text-xs uppercase tracking-wider shadow-md flex items-center justify-center gap-2 cursor-pointer transition-all"
+              className="w-full py-3.5 bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] active:scale-[0.99] text-white rounded-2xl font-extrabold text-xs uppercase tracking-wider shadow-md flex items-center justify-center gap-2 cursor-pointer transition-all"
             >
               {isSubmitting ? (
                 <Loader2 className="w-4 h-4 animate-spin text-white" />

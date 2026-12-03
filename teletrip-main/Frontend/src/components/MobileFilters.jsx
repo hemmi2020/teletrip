@@ -72,12 +72,12 @@ const S = {
     fontSize: 15, fontWeight: 600, color: '#1f2937', margin: 0,
   },
   sectionBody: {
-    padding: '4px 20px 16px',
+    padding: '8px 20px 18px',
   },
   // Checkbox / radio row
   optionRow: {
     display: 'flex', flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'space-between', padding: '9px 0',
+    justifyContent: 'space-between', padding: '11px 0',
     borderBottomWidth: 1, borderBottomStyle: 'solid', borderBottomColor: '#f9fafb',
     cursor: 'pointer', background: 'none', borderTopWidth: 0,
     borderLeftWidth: 0, borderRightWidth: 0,

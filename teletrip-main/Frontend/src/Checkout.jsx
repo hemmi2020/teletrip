@@ -1498,7 +1498,7 @@ const handlePaymentSubmit = () => {
         }
         className={`w-full min-h-[50px] py-3.5 px-4 rounded-xl font-extrabold text-xs sm:text-sm flex items-center justify-center space-x-2 shadow-md hover:shadow-lg transition-all cursor-pointer ${
           paymentMethod === 'hblpay'
-            ? 'bg-blue-600 hover:bg-blue-700 text-white'
+            ? 'bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white'
             : 'bg-emerald-600 hover:bg-emerald-700 text-white'
         } disabled:opacity-50 disabled:cursor-not-allowed`}
       >
@@ -1921,7 +1921,7 @@ const handlePaymentSubmit = () => {
             </p>
             <button
               onClick={() => navigate('/home')}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-4 rounded-xl transition-all cursor-pointer shadow-md"
+              className="w-full bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white font-bold py-3 px-4 rounded-xl transition-all cursor-pointer shadow-md"
             >
               Search Stays Again
             </button>

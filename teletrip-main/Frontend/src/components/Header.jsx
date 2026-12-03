@@ -107,8 +107,8 @@ const Header = () => {
 
   // Header position: starts lower (pt-6), becomes sticky at top when scrolled
   const headerClass = scrolled
-    ? 'fixed top-0 left-0 right-0 z-[100] flex justify-center px-3 sm:px-6 pt-3 sm:pt-4 pointer-events-none'
-    : 'fixed top-0 left-0 right-0 z-[100] flex justify-center px-3 sm:px-6 pt-6 sm:pt-8 pointer-events-none';
+    ? 'fixed left-0 right-0 z-[100] flex justify-center px-3 sm:px-6 pt-3 sm:pt-4 pointer-events-none'
+    : 'fixed left-0 right-0 z-[100] flex justify-center px-3 sm:px-6 pt-6 sm:pt-8 pointer-events-none';
 
   return (
     <>
@@ -131,7 +131,7 @@ const Header = () => {
           animation: headerPillBounceIn 800ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
         }
       `}</style>
-      <header className={headerClass} style={{ transition: 'padding 0.3s ease' }}>
+      <header className={headerClass} style={{ transition: 'padding 0.3s ease, top 0.2s ease', top: 'var(--announcement-h, 0px)' }}>
         <div
           data-testid="header-pill"
           className="header-pill-bounce pointer-events-auto w-full max-w-5xl flex items-center justify-between gap-3 py-2"

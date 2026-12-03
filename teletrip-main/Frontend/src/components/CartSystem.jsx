@@ -725,7 +725,7 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
                 </div>
               </div>
               <button type="submit" disabled={isLoading}
-                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors disabled:opacity-50" style={{minHeight:'unset'}}>
+                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] transition-colors disabled:opacity-50" style={{minHeight:'unset'}}>
                 {isLoading ? 'Signing in...' : 'Sign In'}
               </button>
             </form>
@@ -772,7 +772,7 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
                 </div>
               </div>
               <button type="submit" disabled={isLoading}
-                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 transition-colors disabled:opacity-50" style={{minHeight:'unset'}}>
+                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] transition-colors disabled:opacity-50" style={{minHeight:'unset'}}>
                 {isLoading ? 'Creating account...' : 'Create Account'}
               </button>
             </form>

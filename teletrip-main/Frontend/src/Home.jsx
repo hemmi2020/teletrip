@@ -550,11 +550,11 @@ const Home = () => {
             <div className="max-w-4xl mx-auto text-center relative">
               <motion.div initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ duration: 0.5 }}>
                 <h2 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4" style={{ letterSpacing: '-0.04em', lineHeight: 1.08 }}>
-                  Ready to explore<br /><span className="text-blue-600">the world?</span>
+                  Ready to explore<br /><span className="text-transparent bg-clip-text bg-gradient-to-r from-[#2563eb] via-[#1d4ed8] to-[#042770]">the world?</span>
                 </h2>
                 <p className="text-gray-500 text-base sm:text-lg mb-6 sm:mb-8 max-w-lg mx-auto">Join millions of travellers who book smarter with Telitrip.</p>
                 <div className="flex items-center justify-center gap-3">
-                  <button onClick={scrollToSearchForm} className="px-8 py-3.5 rounded-full text-[13px] font-bold tracking-widest uppercase text-white bg-blue-600 hover:bg-blue-700 transition-all cursor-pointer shadow-md hover:shadow-lg" style={{ letterSpacing: '0.08em', minHeight: 'unset' }}>
+                  <button onClick={scrollToSearchForm} className="px-8 py-3.5 rounded-full text-[13px] font-bold tracking-widest uppercase text-white bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] transition-all cursor-pointer shadow-md hover:shadow-lg" style={{ letterSpacing: '0.08em', minHeight: 'unset' }}>
                     Start Searching
                   </button>
                   <Link to="/contact" className="px-8 py-3.5 rounded-full text-[13px] font-bold tracking-widest uppercase text-gray-700 bg-white border border-gray-300 hover:border-gray-400 hover:text-gray-900 transition-all cursor-pointer shadow-xs hover:shadow-sm" style={{ letterSpacing: '0.08em', minHeight: 'unset' }}>

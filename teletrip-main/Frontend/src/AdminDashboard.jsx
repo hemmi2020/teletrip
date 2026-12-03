@@ -49,6 +49,7 @@ import PaymentReconciliation from './components/PaymentReconciliation';
 import FinancialForecasting from './components/FinancialForecasting';
 import CurrencySettings from './components/CurrencySettings';
 import WhatsAppSettings from './components/WhatsAppSettings';
+import HeroAnnouncementSettings from './components/HeroAnnouncementSettings';
 import EmailSettings from './components/EmailSettings';
 import HotelApprovalWorkflow from './components/HotelApprovalWorkflow';
 import RoomInventoryManager from './components/RoomInventoryManager';
@@ -1171,6 +1172,7 @@ const AdminDashboard = () => {
           <EmailSettings showToast={showToast} />
           <CurrencySettings showToast={showToast} />
           <WhatsAppSettings showToast={showToast} />
+          <HeroAnnouncementSettings showToast={showToast} />
         </div>
       );
     }

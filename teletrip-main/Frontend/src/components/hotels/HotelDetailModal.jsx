@@ -223,6 +223,8 @@ export const HotelDetailModal = ({
   }, [isOpen]);
   const [activeTab, setActiveTab] = useState('rooms'); // Hook 1
   const [rateFilter, setRateFilter] = useState('all'); // Hook 2
+  const [headerCompact, setHeaderCompact] = useState(false);
+  useEffect(() => { setHeaderCompact(false); }, [hotel?.id, isOpen]);
   const [selectedCategory, setSelectedCategory] = useState('all'); // Hook 3
   const [expandedRooms, setExpandedRooms] = useState(() => { // Hook 4
     const initial = {};
@@ -471,8 +473,8 @@ export const HotelDetailModal = ({
         className="relative bg-white w-full sm:max-w-4xl sm:rounded-2xl rounded-t-2xl max-h-[94vh] sm:max-h-[90vh] overflow-hidden flex flex-col shadow-2xl text-left"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ── HEADER WITH HOTEL PICTURE BACKGROUND ── */}
-        <div className="relative flex-shrink-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
+        {/* ── HEADER WITH HOTEL PICTURE BACKGROUND (collapses on scroll) ── */}
+        <div className={`relative flex-shrink-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden flex flex-col justify-between transition-all duration-200 ${headerCompact ? 'min-h-0 py-2.5 px-3.5 sm:px-5' : 'min-h-[145px] sm:min-h-[190px] p-3.5 sm:p-5'}`}>
           {/* Subtle frame pattern when image is missing */}
           <div className="absolute inset-0 flex items-center justify-center opacity-10 pointer-events-none">
             <ImageIcon className="w-20 h-20 text-white" />
@@ -489,30 +491,36 @@ export const HotelDetailModal = ({
           {/* Deep dark gradient overlay for crystal clear contrast */}
           <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/60 to-black/40 backdrop-blur-[0.5px]" />
 
-          {/* Top Bar inside Header: Category/Stars + View Photos button + Close button */}
+          {/* Top Bar inside Header: Compact Title (on scroll) OR Badges + View Photos + Close */}
           <div className="relative z-10 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
-              {hotel.category && (
-                <span className="px-2 py-0.5 bg-white/20 backdrop-blur-md text-white rounded-full text-[10px] sm:text-[11px] font-bold uppercase tracking-wider border-0 shadow-sm">
-                  {hotel.category}
-                </span>
-              )}
-              <div className="flex items-center gap-0.5">
-                {[...Array(hotel.stars || 5)].map((_, i) => (
-                  <Star key={i} className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 fill-current drop-shadow" />
-                ))}
+            {headerCompact ? (
+              <div className="min-w-0 flex-1 pr-2">
+                <h2 className="text-sm sm:text-base font-extrabold text-white truncate drop-shadow">{hotel.name}</h2>
               </div>
-              {(hotel.stars >= 5 || hotel.isLuxuryCollection || hotel.establishmentProfiles?.includes('119')) && (
-                <span className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-gradient-to-r from-amber-500/30 via-yellow-400/40 to-amber-500/30 text-amber-200 border-0 shadow-md backdrop-blur-sm">
-                  <AnimatedIcon name="crown" animation="pulse" size={12} className="text-amber-300" /> Luxury Collection
-                </span>
-              )}
-              {hotel.rating && (
-                <span className="text-[10px] sm:text-[11px] font-bold bg-amber-500/90 text-white px-1.5 sm:px-2 py-0.5 rounded-full shadow-sm inline-flex items-center gap-1">
-                  <AnimatedIcon name="star" animation="pulse" size={10} className="text-white fill-white" /> {hotel.rating}
-                </span>
-              )}
-            </div>
+            ) : (
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
+                {hotel.category && (
+                  <span className="px-2 py-0.5 bg-white/20 backdrop-blur-md text-white rounded-full text-[10px] sm:text-[11px] font-bold uppercase tracking-wider border-0 shadow-sm">
+                    {hotel.category}
+                  </span>
+                )}
+                <div className="flex items-center gap-0.5">
+                  {[...Array(hotel.stars || 5)].map((_, i) => (
+                    <Star key={i} className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 fill-current drop-shadow" />
+                  ))}
+                </div>
+                {(hotel.stars >= 5 || hotel.isLuxuryCollection || hotel.establishmentProfiles?.includes('119')) && (
+                  <span className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-bold bg-gradient-to-r from-amber-500/30 via-yellow-400/40 to-amber-500/30 text-amber-200 border-0 shadow-md backdrop-blur-sm">
+                    <AnimatedIcon name="crown" animation="pulse" size={12} className="text-amber-300" /> Luxury Collection
+                  </span>
+                )}
+                {hotel.rating && (
+                  <span className="text-[10px] sm:text-[11px] font-bold bg-amber-500/90 text-white px-1.5 sm:px-2 py-0.5 rounded-full shadow-sm inline-flex items-center gap-1">
+                    <AnimatedIcon name="star" animation="pulse" size={10} className="text-white fill-white" /> {hotel.rating}
+                  </span>
+                )}
+              </div>
+            )}
 
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               {/* "View Photos" Button in Header */}
@@ -541,37 +549,40 @@ export const HotelDetailModal = ({
             </div>
           </div>
 
-          {/* Bottom Bar inside Header: Hotel Name, Address & Price */}
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-1.5 sm:gap-3 pt-1 sm:pt-2">
-            <div className="min-w-0 flex-1 pr-2">
-              <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow line-clamp-1">
-                {hotel.name}
-              </h2>
-              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-white/90 mt-0.5">
-                <MapPin className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-blue-300 flex-shrink-0" />
-                <span className="truncate max-w-[240px] sm:max-w-lg">{hotelAddressFull || hotel.address || hotel.zone}</span>
-                {hotel.zone && <span className="text-white/60 hidden sm:inline">· {hotel.zone}</span>}
-              </div>
-            </div>
-
-            {/* Starting Price Header Badge */}
-            <div className="text-left sm:text-right flex-shrink-0 self-start sm:self-auto">
-              <span className="text-[9px] sm:text-[10px] text-white/75 block uppercase tracking-wider font-semibold">from</span>
-              {dummyDiscountPercentage > 0 && getCrossoutPrice(startingPrice, hotel) && (
-                <div className="flex items-center sm:justify-end gap-1.5 mt-0.5">
-                  <span className="text-[10px] font-bold bg-lime-500 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                  <span className="text-xs text-white/70 line-through">PKR {Math.round(getCrossoutPrice(startingPrice, hotel)).toLocaleString()}</span>
+          {/* Bottom Bar inside Header: Hotel Name, Address & Price (hidden when compact) */}
+          {!headerCompact && (
+            <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-1.5 sm:gap-3 pt-1 sm:pt-2">
+              <div className="min-w-0 flex-1 pr-2">
+                <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow line-clamp-1">
+                  {hotel.name}
+                </h2>
+                <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-white/90 mt-0.5">
+                  <MapPin className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-blue-300 flex-shrink-0" />
+                  <span className="truncate max-w-[240px] sm:max-w-lg">{hotelAddressFull || hotel.address || hotel.zone}</span>
+                  {hotel.zone && <span className="text-white/60 hidden sm:inline">· {hotel.zone}</span>}
                 </div>
-              )}
-              <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">
-                PKR {startingPrice.toLocaleString()}
               </div>
-              <div className="text-[9px] sm:text-[10px] text-white/70">{nights} {nights === 1 ? 'night' : 'nights'}</div>
+
+              {/* Starting Price Header Badge */}
+              <div className="text-left sm:text-right flex-shrink-0 self-start sm:self-auto">
+                <span className="text-[9px] sm:text-[10px] text-white/75 block uppercase tracking-wider font-semibold">from</span>
+                {dummyDiscountPercentage > 0 && getCrossoutPrice(startingPrice, hotel) && (
+                  <div className="flex items-center sm:justify-end gap-1.5 mt-0.5">
+                    <span className="text-[10px] font-bold bg-lime-500 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                    <span className="text-xs text-white/70 line-through">PKR {Math.round(getCrossoutPrice(startingPrice, hotel)).toLocaleString()}</span>
+                  </div>
+                )}
+                <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">
+                  PKR {startingPrice.toLocaleString()}
+                </div>
+                <div className="text-[9px] sm:text-[10px] text-white/70">{nights} {nights === 1 ? 'night' : 'nights'}</div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* ── DYNAMIC HOTEL LOCATION & MAP ACTION BAR (Directly below cover header) ── */}
+        {/* ── DYNAMIC HOTEL LOCATION & MAP ACTION BAR (collapses on scroll) ── */}
+        {!headerCompact && (
         <div className="flex-shrink-0 bg-slate-50 border-b border-gray-200/80 px-3.5 sm:px-6 py-2.5 flex items-center justify-between gap-3 shadow-xs">
           <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
             <div className="w-6 h-6 rounded-lg bg-blue-100 flex items-center justify-center shrink-0 text-blue-600 shadow-xs">
@@ -599,6 +610,7 @@ export const HotelDetailModal = ({
             </button>
           </div>
         </div>
+        )}
 
         {/* ── SEGMENTED NAVIGATION TABS ── */}
         <div className="flex-shrink-0 px-3 sm:px-6 border-b border-gray-200 bg-white flex items-center gap-1 sm:gap-2 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
@@ -625,7 +637,14 @@ export const HotelDetailModal = ({
         </div>
 
         {/* ── SCROLLABLE TAB BODY ── */}
-        <div className="overflow-y-auto flex-1 p-3 sm:p-6" style={{ scrollbarWidth: 'thin' }}>
+        <div
+          className="overflow-y-auto flex-1 p-3 sm:p-6"
+          style={{ scrollbarWidth: 'thin' }}
+          onScroll={(e) => {
+            const top = e.currentTarget.scrollTop;
+            setHeaderCompact((prev) => (prev ? top > 12 : top > 48));
+          }}
+        >
 
           {/* ────── TAB 1: ROOMS & RATES ────── */}
           {activeTab === 'rooms' && (
@@ -1032,7 +1051,7 @@ export const HotelDetailModal = ({
                                       className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 ${
                                         (isMultiRoom ? isSelectedForTab : (selectedSingleRate?.rate?.rateKey === rate.rateKey || selectedSingleRate?.rate?.id === rate.id))
                                           ? 'bg-emerald-600 text-white shadow-md'
-                                          : 'bg-blue-600 hover:bg-blue-700 text-white'
+                                          : 'bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white'
                                       }`}
                                     >
                                       {isMultiRoom ? (
@@ -1521,7 +1540,7 @@ export const HotelDetailModal = ({
                       </span>
                     </>
                   )}
-                  <span className="text-lg sm:text-2xl font-black text-blue-600">
+                  <span className="text-lg sm:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-[#2563eb] to-[#042770]">
                     PKR {multiRoomTotal.toLocaleString()}
                   </span>
                 </div>
@@ -1546,7 +1565,7 @@ export const HotelDetailModal = ({
                   disabled={!allRoomsSelected}
                   className={`px-5 sm:px-6 py-2 sm:py-2.5 rounded-xl text-xs font-bold shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer flex-1 sm:flex-initial ${
                     allRoomsSelected
-                      ? 'bg-blue-600 hover:bg-blue-700 text-white'
+                      ? 'bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white'
                       : 'bg-gray-200 text-gray-400 cursor-not-allowed'
                   }`}
                 >
@@ -1574,7 +1593,7 @@ export const HotelDetailModal = ({
               <button
                 type="button"
                 onClick={handleBrowseRooms}
-                className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md transition-all cursor-pointer shrink-0"
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white text-xs font-bold shadow-md transition-all cursor-pointer shrink-0"
               >
                 Browse Rooms
               </button>
@@ -1597,7 +1616,7 @@ export const HotelDetailModal = ({
                       </span>
                     </>
                   )}
-                  <span className="text-lg sm:text-2xl font-black text-blue-600">
+                  <span className="text-lg sm:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-[#2563eb] to-[#042770]">
                     PKR {getRatePkr(selectedSingleRate.rate).toLocaleString()}
                   </span>
                 </div>
@@ -1619,7 +1638,7 @@ export const HotelDetailModal = ({
                       onAddToCart(hotel, selectedSingleRate.room, selectedSingleRate.rate);
                     }
                   }}
-                  className="px-5 sm:px-6 py-2 sm:py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer flex-1 sm:flex-initial"
+                  className="px-5 sm:px-6 py-2 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer flex-1 sm:flex-initial"
                 >
                   <ShoppingCart className="w-4 h-4" />
                   Add to Cart
