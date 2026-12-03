@@ -746,6 +746,7 @@ router.put('/settings/hero', ...requireAdmin, async (req, res) => {
       subtitle: String(tab.subtitle || '').slice(0, 320),
       mediaType: tab.mediaType === 'video' ? 'video' : 'images',
       videoUrl: String(tab.videoUrl || '').trim().slice(0, 500),
+      mobileVideoUrl: String(tab.mobileVideoUrl || '').trim().slice(0, 500),
       images: Array.isArray(tab.images)
         ? tab.images
             .filter((img) => img && String(img.url || '').trim())

@@ -159,8 +159,9 @@ export default function HeroSection() {
         headlinePrimary: ov.headlinePrimary?.trim() || def.headlinePrimary,
         headlineSecondary: ov.headlineSecondary?.trim() || def.headlineSecondary,
         subtitle: ov.subtitle?.trim() || def.subtitle,
-        mediaType: ov.mediaType === "video" && ov.videoUrl?.trim() ? "video" : "images",
+        mediaType: ov.mediaType === "video" && (ov.videoUrl?.trim() || ov.mobileVideoUrl?.trim()) ? "video" : "images",
         videoUrl: ov.videoUrl?.trim() ? resolveMediaUrl(ov.videoUrl.trim()) : "",
+        mobileVideoUrl: ov.mobileVideoUrl?.trim() ? resolveMediaUrl(ov.mobileVideoUrl.trim()) : "",
         images: hasCustomImages
           ? ov.images.filter((i) => i?.url).map((i) => ({ url: resolveMediaUrl(i.url), title: i.title || def.label }))
           : def.images
@@ -855,19 +856,35 @@ export default function HeroSection() {
 
       {/* ════ BACKGROUND SLIDING IMAGES OR VIDEO (Full-Width Balanced Visual Background) ════ */}
       <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-        {currentTab.mediaType === "video" && currentTab.videoUrl && !videoError ? (
-          <video
-            key={`${activeTab}-video-${currentTab.videoUrl}`}
-            src={currentTab.videoUrl}
-            poster={currentImage?.url}
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="auto"
-            onError={() => setVideoError(true)}
-            className="absolute inset-0 w-full h-full object-cover object-center"
-          />
+        {currentTab.mediaType === "video" && (currentTab.videoUrl || currentTab.mobileVideoUrl) && !videoError ? (
+          <>
+            <video
+              key={`${activeTab}-video-desktop-${currentTab.videoUrl || currentTab.mobileVideoUrl}`}
+              src={currentTab.videoUrl || currentTab.mobileVideoUrl}
+              poster={currentImage?.url}
+              autoPlay
+              muted
+              loop
+              playsInline
+              preload="auto"
+              onError={() => setVideoError(true)}
+              className={`${currentTab.mobileVideoUrl ? "hidden sm:block" : "block"} absolute inset-0 w-full h-full object-cover object-center`}
+            />
+            {currentTab.mobileVideoUrl && (
+              <video
+                key={`${activeTab}-video-mobile-${currentTab.mobileVideoUrl}`}
+                src={currentTab.mobileVideoUrl}
+                poster={currentImage?.url}
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="auto"
+                onError={() => setVideoError(true)}
+                className="sm:hidden absolute inset-0 w-full h-full object-cover object-center"
+              />
+            )}
+          </>
         ) : (
           <AnimatePresence initial={false} custom={slideDirection}>
             <motion.div

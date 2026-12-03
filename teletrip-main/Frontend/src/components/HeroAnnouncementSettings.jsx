@@ -10,6 +10,7 @@ const DEFAULT_TABS = {
     subtitle: 'Compare 250,000+ handpicked hotels & 5-star resorts with guaranteed best rates.',
     mediaType: 'images',
     videoUrl: '',
+    mobileVideoUrl: '',
     images: [],
   },
   transfers: {
@@ -18,6 +19,7 @@ const DEFAULT_TABS = {
     subtitle: 'Reliable private airport transfers, premium vans & executive chauffeurs waiting when you land.',
     mediaType: 'images',
     videoUrl: '',
+    mobileVideoUrl: '',
     images: [],
   },
   experiences: {
@@ -26,6 +28,7 @@ const DEFAULT_TABS = {
     subtitle: 'Exclusive desert safaris, private yacht cruises, and bucket-list adventures curated for you.',
     mediaType: 'images',
     videoUrl: '',
+    mobileVideoUrl: '',
     images: [],
   },
 };
@@ -116,6 +119,9 @@ const HeroAnnouncementSettings = ({ showToast }) => {
         if (target === 'video') {
           updateTabField('mediaType', 'video');
           updateTabField('videoUrl', res.data.url);
+        } else if (target === 'mobileVideo') {
+          updateTabField('mediaType', 'video');
+          updateTabField('mobileVideoUrl', res.data.url);
         } else {
           const curImgs = hero[activeHeroTab].images || [];
           updateTabField('mediaType', 'images');
@@ -296,31 +302,60 @@ const HeroAnnouncementSettings = ({ showToast }) => {
           </div>
 
           {tabState.mediaType === 'video' ? (
-            <div className="space-y-2 bg-gray-50 p-4 rounded-xl border border-gray-200">
-              <label className="block text-xs font-semibold text-gray-700">Video URL or Upload (MP4 / WebM / MOV, max 30MB)</label>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={tabState.videoUrl}
-                  onChange={(e) => updateTabField('videoUrl', e.target.value)}
-                  placeholder="/uploads/hero/... or https://..."
-                  className="flex-1 px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none"
-                />
-                <label className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-100 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Upload Video</span>
-                  <input type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => handleMediaUpload(e.target.files?.[0], 'video')} />
-                </label>
+            <div className="space-y-4 bg-gray-50 p-4 rounded-xl border border-gray-200">
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-gray-700">Desktop Video (Landscape — MP4 / WebM / MOV, max 30MB)</label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={tabState.videoUrl}
+                    onChange={(e) => updateTabField('videoUrl', e.target.value)}
+                    placeholder="/uploads/hero/... or https://..."
+                    className="flex-1 px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none"
+                  />
+                  <label className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-100 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Upload Desktop Video</span>
+                    <input type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => handleMediaUpload(e.target.files?.[0], 'video')} />
+                  </label>
+                </div>
+                {tabState.videoUrl && (
+                  <video
+                    src={previewSrc(tabState.videoUrl)}
+                    controls
+                    muted
+                    playsInline
+                    className="w-full max-h-40 rounded-lg bg-black object-cover mt-2"
+                  />
+                )}
               </div>
-              {tabState.videoUrl && (
-                <video
-                  src={previewSrc(tabState.videoUrl)}
-                  controls
-                  muted
-                  playsInline
-                  className="w-full max-h-40 rounded-lg bg-black object-cover mt-2"
-                />
-              )}
+
+              <div className="space-y-2 pt-3 border-t border-gray-200">
+                <label className="block text-xs font-semibold text-gray-700">Mobile Video (Portrait / Optional — falls back to Desktop Video if empty)</label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={tabState.mobileVideoUrl || ''}
+                    onChange={(e) => updateTabField('mobileVideoUrl', e.target.value)}
+                    placeholder="/uploads/hero/... or https://..."
+                    className="flex-1 px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none"
+                  />
+                  <label className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-100 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Upload Mobile Video</span>
+                    <input type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => handleMediaUpload(e.target.files?.[0], 'mobileVideo')} />
+                  </label>
+                </div>
+                {tabState.mobileVideoUrl && (
+                  <video
+                    src={previewSrc(tabState.mobileVideoUrl)}
+                    controls
+                    muted
+                    playsInline
+                    className="w-40 max-h-56 rounded-lg bg-black object-cover mt-2"
+                  />
+                )}
+              </div>
             </div>
           ) : (
             <div className="space-y-2 bg-gray-50 p-4 rounded-xl border border-gray-200">
