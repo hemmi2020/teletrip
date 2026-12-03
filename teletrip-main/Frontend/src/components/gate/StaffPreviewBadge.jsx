@@ -12,7 +12,7 @@ export default function StaffPreviewBadge() {
   }
 
   return (
-    <div className="fixed bottom-4 left-4 z-50 font-sans">
+    <div className="fixed bottom-[calc(76px+env(safe-area-inset-bottom,12px))] left-4 md:bottom-4 z-[125] font-sans">
       {isOpen ? (
         <div className="bento-card bg-white/95 rounded-2xl p-4 shadow-2xl backdrop-blur-xl text-gray-800 text-xs w-72 animate-fade-in">
           <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-gray-100">
