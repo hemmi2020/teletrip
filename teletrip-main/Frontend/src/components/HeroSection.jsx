@@ -476,6 +476,7 @@ export default function HeroSection() {
   const [experienceChildren, setExperienceChildren] = useState(0);
   const [showExperienceTravellers, setShowExperienceTravellers] = useState(false);
   const isAnyLocationDropdownOpen = showLocationDropdown || showPickupDropdown || showDropoffDropdown || showExperienceDropdown;
+  const isAnyFieldActive = isAnyLocationDropdownOpen || showCalendar || showTravellerDropdown || showTransferCalendar || showTransferTravellers || showExperienceCalendar || showExperienceTravellers;
 
   useEffect(() => {
     if (!experienceQuery.trim()) {
@@ -927,10 +928,10 @@ export default function HeroSection() {
           </AnimatePresence>
         </div>
 
-        {/* ════ 3 TABS & FLOATING CAPSULE SEARCH BAR (Bottom area, leaving middle open for video) ════ */}
+        {/* ════ 3 TABS & FLOATING CAPSULE SEARCH BAR (Bottom area, glides to center on desktop when field active) ════ */}
         <div
           ref={searchBarRef}
-          className="max-w-5xl mx-auto relative z-50 w-full search-form-section mt-auto mb-2 pb-1 sm:pb-0"
+          className={`max-w-5xl mx-auto relative z-50 w-full search-form-section mt-auto mb-2 pb-1 sm:pb-0 transition-transform duration-300 ease-out ${isAnyFieldActive ? "sm:-translate-y-[26vh]" : "sm:translate-y-0"}`}
         >
           {/* Transfer Error Alert */}
           {activeTab === "transfers" && transferError && (
@@ -1085,7 +1086,7 @@ export default function HeroSection() {
                       {/* Dropdown with Grouped Autocomplete Results (Full-screen Expedia-style on mobile) */}
                       {showLocationDropdown && (
                         <div
-                          className="fixed inset-0 z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
+                          className="fixed top-[calc(88px+var(--announcement-h,0px))] bottom-0 left-0 right-0 z-[95] sm:z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
                           style={{ scrollbarWidth: "thin" }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -1308,7 +1309,7 @@ export default function HeroSection() {
 
                       {showPickupDropdown && (filteredPickupLocations.length > 0 || groupedPickup.length > 0 || isLoadingPickup) && (
                         <div
-                          className="fixed inset-0 z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
+                          className="fixed top-[calc(88px+var(--announcement-h,0px))] bottom-0 left-0 right-0 z-[95] sm:z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
                           style={{ scrollbarWidth: "thin" }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -1404,7 +1405,7 @@ export default function HeroSection() {
 
                       {showDropoffDropdown && (filteredDropoffLocations.length > 0 || groupedDropoff.length > 0 || isLoadingDropoff) && (
                         <div
-                          className="fixed inset-0 z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:-left-20 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
+                          className="fixed top-[calc(88px+var(--announcement-h,0px))] bottom-0 left-0 right-0 z-[95] sm:z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:-left-20 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
                           style={{ scrollbarWidth: "thin" }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -1544,7 +1545,7 @@ export default function HeroSection() {
 
                       {showExperienceDropdown && (
                         <div
-                          className="fixed inset-0 z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
+                          className="fixed top-[calc(88px+var(--announcement-h,0px))] bottom-0 left-0 right-0 z-[95] sm:z-[220] bg-white flex flex-col sm:block sm:inset-auto sm:absolute sm:top-full sm:left-0 sm:mt-3 sm:w-96 sm:rounded-2xl sm:shadow-[0_25px_60px_rgba(0,0,0,0.25)] sm:border sm:border-slate-200 overflow-hidden divide-y divide-slate-100"
                           style={{ scrollbarWidth: "thin" }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -1701,7 +1702,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl overflow-y-auto p-4 sm:p-6 w-full h-[100dvh] sm:h-auto sm:max-h-[90vh] sm:w-[680px] md:w-[720px] max-w-[720px] mx-auto flex flex-col justify-between"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl overflow-y-auto p-4 sm:p-6 w-full h-[calc(100dvh-88px-var(--announcement-h,0px))] mt-[calc(88px+var(--announcement-h,0px))] sm:mt-0 sm:h-auto sm:max-h-[90vh] sm:w-[680px] md:w-[720px] max-w-[720px] mx-auto flex flex-col justify-between"
             >
               <div className="flex items-center justify-between pb-3 mb-2 border-b border-gray-100">
                 <div>
@@ -1775,7 +1776,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl p-5 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] overflow-y-auto flex flex-col justify-between"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl p-5 w-full h-[calc(100dvh-88px-var(--announcement-h,0px))] mt-[calc(88px+var(--announcement-h,0px))] sm:mt-0 sm:h-auto sm:max-h-[85vh] overflow-y-auto flex flex-col justify-between"
               style={{ maxWidth: 430, margin: 16 }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -1948,7 +1949,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl overflow-x-hidden overflow-y-auto w-full h-[100dvh] sm:h-auto sm:max-h-[92vh] p-4 sm:p-6 sm:w-auto sm:max-w-2xl lg:max-w-3xl mx-auto flex flex-col justify-between"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl overflow-x-hidden overflow-y-auto w-full h-[calc(100dvh-88px-var(--announcement-h,0px))] mt-[calc(88px+var(--announcement-h,0px))] sm:mt-0 sm:h-auto sm:max-h-[92vh] p-4 sm:p-6 sm:w-auto sm:max-w-2xl lg:max-w-3xl mx-auto flex flex-col justify-between"
             >
               <div className="flex items-center justify-between pb-3 mb-2 border-b border-gray-100">
                 <h3 className="text-sm font-extrabold text-slate-900">
@@ -2023,7 +2024,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl p-5 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] overflow-y-auto flex flex-col justify-between"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl p-5 w-full h-[calc(100dvh-88px-var(--announcement-h,0px))] mt-[calc(88px+var(--announcement-h,0px))] sm:mt-0 sm:h-auto sm:max-h-[85vh] overflow-y-auto flex flex-col justify-between"
               style={{ maxWidth: 380, margin: 16 }}
               onClick={(e) => e.stopPropagation()}
             >
@@ -2145,7 +2146,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl overflow-y-auto p-4 sm:p-6 w-full h-[100dvh] sm:h-auto sm:max-h-[90vh] sm:w-[680px] md:w-[720px] max-w-[720px] mx-auto flex flex-col justify-between"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl overflow-y-auto p-4 sm:p-6 w-full h-[calc(100dvh-88px-var(--announcement-h,0px))] mt-[calc(88px+var(--announcement-h,0px))] sm:mt-0 sm:h-auto sm:max-h-[90vh] sm:w-[680px] md:w-[720px] max-w-[720px] mx-auto flex flex-col justify-between"
             >
               <div className="flex items-center justify-between pb-3 mb-2 border-b border-gray-100">
                 <h3 className="text-sm font-extrabold text-slate-900">Select Activity Dates</h3>
@@ -2209,7 +2210,7 @@ export default function HeroSection() {
             }}
           >
             <div
-              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl p-5 w-full h-[100dvh] sm:h-auto sm:max-h-[85vh] overflow-y-auto flex flex-col justify-between"
+              className="bg-white border-0 sm:border sm:border-gray-200 rounded-none sm:rounded-3xl shadow-2xl p-5 w-full h-[calc(100dvh-88px-var(--announcement-h,0px))] mt-[calc(88px+var(--announcement-h,0px))] sm:mt-0 sm:h-auto sm:max-h-[85vh] overflow-y-auto flex flex-col justify-between"
               style={{ maxWidth: 380, margin: 16 }}
               onClick={(e) => e.stopPropagation()}
             >
