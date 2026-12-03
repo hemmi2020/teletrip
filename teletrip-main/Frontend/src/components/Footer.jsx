@@ -23,22 +23,8 @@ const Footer = () => {
       <div className="md:hidden relative overflow-hidden" style={{ background: '#0f172a' }}>
         <div className="relative px-6 pt-8 pb-10 text-center">
           {/* Logo */}
-          <Link to="/home" className="inline-flex items-center justify-center gap-2 mb-3">
-            <svg viewBox="0 0 36 36" className="h-9 w-9 shrink-0" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <defs>
-                <linearGradient id="telitripFooterMobileGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#2563eb" />
-                  <stop offset="100%" stopColor="#042770" />
-                </linearGradient>
-              </defs>
-              <rect width="36" height="36" rx="10" fill="url(#telitripFooterMobileGrad)" />
-              <path d="M18 7L8 16h3.5v11h13V16H28L18 7zm0 5.2l4.5 4.3V24h-9v-7.5L18 12.2z" fill="#ffffff" />
-            </svg>
-            <span className="text-xl font-black tracking-tight leading-none">
-              <span className="text-white">Teli</span>
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#60a5fa] to-[#2563eb]">trip</span>
-              <span className="text-white/60 font-bold text-base">.com</span>
-            </span>
+          <Link to="/home" className="inline-block mb-3">
+            <img src={logo} alt="Telitrip" className="h-14 w-auto mx-auto brightness-0 invert opacity-80" />
           </Link>
           <p className="text-white/30 text-[11px] mb-7 max-w-[220px] mx-auto leading-relaxed">
             Hotel · Activities · Transfers<br />Best rates, guaranteed.
@@ -86,22 +72,8 @@ const Footer = () => {
 
           {/* Brand */}
           <div className="sm:col-span-2 lg:col-span-1">
-            <Link to="/home" className="inline-flex items-center gap-2 mb-5">
-              <svg viewBox="0 0 36 36" className="h-9 w-9 shrink-0" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <defs>
-                  <linearGradient id="telitripFooterGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-                    <stop offset="0%" stopColor="#2563eb" />
-                    <stop offset="100%" stopColor="#042770" />
-                  </linearGradient>
-                </defs>
-                <rect width="36" height="36" rx="10" fill="url(#telitripFooterGrad)" />
-                <path d="M18 7L8 16h3.5v11h13V16H28L18 7zm0 5.2l4.5 4.3V24h-9v-7.5L18 12.2z" fill="#ffffff" />
-              </svg>
-              <span className="text-xl font-black tracking-tight leading-none">
-                <span className="text-slate-900">Teli</span>
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#2563eb] to-[#042770]">trip</span>
-                <span className="text-slate-500 font-bold text-base">.com</span>
-              </span>
+            <Link to="/home" className="inline-block mb-5">
+              <img src={logo} alt="Telitrip" className="h-12 w-auto" />
             </Link>
             <p className="text-gray-500 text-sm leading-relaxed mb-5 max-w-xs">
               Compare hotels, activities and transfers across the globe. Best rates, guaranteed.

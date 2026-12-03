@@ -46,13 +46,6 @@ const LazyDateRange = lazy(() =>
 const API_BASE = getApiBaseUrl();
 
 // Curated Category Data: Dynamic Taglines & High-Resolution Sliding Visuals
-const HERO_PROMOS = [
-  { badge: "BEST RATES", text: "250,000+ Verified Hotels & Resorts Worldwide" },
-  { badge: "INSTANT", text: "Live Hotelbeds Inventory & Instant Vouchers" },
-  { badge: "DEALS", text: "Save on Bundles: Hotels + Activities + Transfers" },
-  { badge: "24/7 CARE", text: "Dedicated WhatsApp Concierge & Flexible Cancellation" },
-];
-
 const TAB_DATA = {
   stays: {
     label: "Hotel",
@@ -132,13 +125,7 @@ export default function HeroSection() {
   const [activeTab, setActiveTab] = useState("stays");
   const [currentSlide, setCurrentSlide] = useState(0);
   const [slideDirection, setSlideDirection] = useState(1);
-  const [promoIndex, setPromoIndex] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    const t = setInterval(() => setPromoIndex((i) => (i + 1) % HERO_PROMOS.length), 3800);
-    return () => clearInterval(t);
-  }, []);
   const [cmsHero, setCmsHero] = useState(null);
   const [videoError, setVideoError] = useState(false);
 
@@ -914,25 +901,8 @@ export default function HeroSection() {
       {/* ════ MAIN CONTAINER ════ */}
       <div className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full flex-1 flex flex-col justify-between gap-8 sm:gap-12 py-2 sm:py-4">
 
-        {/* ── TOP SECTION: Sliding USPs/Deals Pill + Dynamic Headline & Subtitle (Left-aligned) ── */}
+        {/* ── TOP SECTION: Dynamic Headline & Subtitle (Left-aligned) ── */}
         <div className="max-w-5xl mx-auto w-full text-left mb-6 sm:mb-8 lg:mb-10">
-          <div className="mb-3 inline-flex items-center gap-2 bg-white/85 backdrop-blur-md border border-slate-200/80 shadow-xs rounded-full px-3 py-1.5 max-w-full overflow-hidden">
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={promoIndex}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.28 }}
-                className="flex items-center gap-2 text-[11px] sm:text-xs font-semibold text-slate-700 truncate"
-              >
-                <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-[#2563eb] to-[#042770] text-white text-[9px] font-black tracking-wider shrink-0">
-                  {HERO_PROMOS[promoIndex].badge}
-                </span>
-                <span className="truncate">{HERO_PROMOS[promoIndex].text}</span>
-              </motion.div>
-            </AnimatePresence>
-          </div>
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
