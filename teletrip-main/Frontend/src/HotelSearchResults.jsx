@@ -2674,6 +2674,14 @@ const HotelSearchResults = () => {
 
                       {/* Mobile-Only Bottom Row: Clean Live Pricing + View Rooms */}
                       <div className="flex md:hidden flex-col items-end pt-2 mt-1.5 border-t border-gray-100 w-full">
+                        {dummyDiscountPercentage > 0 && getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam }) && (
+                          <div className="flex items-center gap-1.5 justify-end mb-0.5">
+                            <span className="text-[9px] font-bold bg-lime-600 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                            <span className="text-xs text-gray-400 line-through">
+                              PKR {Math.round(getCrossoutPrice(totalPrice, { ...hotel, destinationName: hotel.destinationName || cityParam })).toLocaleString()}
+                            </span>
+                          </div>
+                        )}
                         <div className="flex items-baseline gap-2 justify-end">
                           {genuineOriginalPrice && genuineOriginalPrice > totalPrice && (
                             <span className="text-red-600 line-through text-xs font-bold">

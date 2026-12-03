@@ -23,7 +23,6 @@ const TransferSearch = () => {
   const [error, setError] = useState(null);
   const [searchInfo, setSearchInfo] = useState(null);
   const [selectedTransfer, setSelectedTransfer] = useState(null);
-  const [modalHeaderCompact, setModalHeaderCompact] = useState(false);
   const [notification, setNotification] = useState({ show: false, message: '' });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [sortOption, setSortOption] = useState('price_asc');
@@ -586,8 +585,10 @@ const TransferSearch = () => {
           return (
           <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[150] flex items-end sm:items-center justify-center" onClick={() => setSelectedTransfer(null)}>
             <div className="relative bg-white w-full sm:max-w-4xl sm:rounded-2xl rounded-t-2xl max-h-[94vh] sm:max-h-[90vh] overflow-hidden flex flex-col shadow-2xl text-left" onClick={(e) => e.stopPropagation()}>
-              {/* Dark Hero Header (collapses on scroll) */}
-              <div className={`relative flex-shrink-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden flex flex-col justify-between transition-all duration-200 ${modalHeaderCompact ? 'min-h-0 py-2.5 px-3.5 sm:px-5' : 'min-h-[145px] sm:min-h-[190px] p-3.5 sm:p-5'}`}>
+              {/* ── SINGLE NATIVE SCROLL CONTAINER (60fps smooth hero scroll on mobile & desktop, sticky tabs) ── */}
+              <div className="overflow-y-auto flex-1 overscroll-contain" style={{ scrollbarWidth: 'thin' }}>
+              {/* Dark Hero Header */}
+              <div className="relative bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
                 <div className="absolute inset-0 flex items-center justify-center opacity-10 pointer-events-none">
                   <Car className="w-20 h-20 text-white" />
                 </div>
@@ -596,16 +597,10 @@ const TransferSearch = () => {
                 )}
                 <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/60 to-black/40" />
                 <div className="relative z-10 flex items-center justify-between gap-2">
-                  {modalHeaderCompact ? (
-                    <div className="min-w-0 flex-1 pr-2">
-                      <h2 className="text-sm sm:text-base font-extrabold text-white truncate drop-shadow">{selectedTransfer.vehicle || 'Transfer Vehicle'}</h2>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] px-2.5 py-0.5 bg-blue-600/90 text-white rounded-full font-bold uppercase">{selectedTransfer.transferType || 'TRANSFER'}</span>
-                      <span className="text-[10px] px-2.5 py-0.5 bg-black/45 text-white rounded-full font-semibold">{selectedTransfer.category || 'Standard'}</span>
-                    </div>
-                  )}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-[10px] px-2.5 py-0.5 bg-blue-600/90 text-white rounded-full font-bold uppercase">{selectedTransfer.transferType || 'TRANSFER'}</span>
+                    <span className="text-[10px] px-2.5 py-0.5 bg-black/45 text-white rounded-full font-semibold">{selectedTransfer.category || 'Standard'}</span>
+                  </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {selectedTransfer.images?.length > 0 && (
                       <button type="button" onClick={() => { setGalleryImages(selectedTransfer.images); setGalleryIndex(0); setGalleryOpen(true); }} className="px-2.5 py-1 rounded-full bg-black/50 hover:bg-black/70 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
@@ -615,58 +610,59 @@ const TransferSearch = () => {
                     <button onClick={() => setSelectedTransfer(null)} className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/60 flex items-center justify-center text-white cursor-pointer"><X className="w-4 h-4" /></button>
                   </div>
                 </div>
-                {!modalHeaderCompact && (
-                  <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-2">
-                    <div className="min-w-0 flex-1">
-                      <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow truncate">{selectedTransfer.vehicle || 'Transfer Vehicle'}</h2>
-                      {searchInfo && (
-                        <div className="flex items-center gap-1 text-xs text-white/90 mt-1">
-                          <MapPin className="w-3.5 h-3.5 text-blue-300 shrink-0" />
-                          <span className="truncate">{searchInfo.pickupName || searchInfo.fromCode} → {searchInfo.dropoffName || searchInfo.toCode}</span>
-                        </div>
-                      )}
-                    </div>
-                    <div className="text-left sm:text-right flex-shrink-0">
-                      <span className="text-[10px] text-white/75 block uppercase tracking-wider font-semibold">Total</span>
-                      {crossout && (
-                        <div className="flex items-center sm:justify-end gap-1.5">
-                          <span className="text-[10px] font-bold bg-lime-500 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
-                          <span className="text-xs text-white/70 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
-                        </div>
-                      )}
-                      <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">PKR {totalPkr.toLocaleString()}</div>
-                    </div>
+                <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-2">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow truncate">{selectedTransfer.vehicle || 'Transfer Vehicle'}</h2>
+                    {searchInfo && (
+                      <div className="flex items-center gap-1 text-xs text-white/90 mt-1">
+                        <MapPin className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+                        <span className="truncate">{searchInfo.pickupName || searchInfo.fromCode} → {searchInfo.dropoffName || searchInfo.toCode}</span>
+                      </div>
+                    )}
                   </div>
-                )}
+                  <div className="text-left sm:text-right flex-shrink-0">
+                    <span className="text-[10px] text-white/75 block uppercase tracking-wider font-semibold">Total</span>
+                    {crossout && (
+                      <div className="flex items-center sm:justify-end gap-1.5">
+                        <span className="text-[10px] font-bold bg-lime-500 text-white px-1.5 py-0.5 rounded-full">-{dummyDiscountPercentage}%</span>
+                        <span className="text-xs text-white/70 line-through">PKR {Math.round(crossout).toLocaleString()}</span>
+                      </div>
+                    )}
+                    <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">PKR {totalPkr.toLocaleString()}</div>
+                  </div>
+                </div>
               </div>
 
-              {/* Horizontal Tab Bar */}
-              <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 sm:px-6 flex items-center gap-1 sm:gap-2 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
-                {[
-                  { id: 'vehicle', label: 'Vehicle & Extras' },
-                  { id: 'route', label: 'Route & Pickup' },
-                  { id: 'policies', label: 'Policies & Remarks' }
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setModalTab(tab.id)}
-                    className={`px-2.5 sm:px-4 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${modalTab === tab.id ? 'border-blue-600 text-blue-600 bg-blue-50/30' : 'border-transparent text-gray-500 hover:text-gray-900'}`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+              {/* Sticky Horizontal Tab Bar */}
+              <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-gray-200 px-3 sm:px-6 flex items-center justify-between gap-2 shadow-2xs">
+                <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto min-w-0 flex-1" style={{ scrollbarWidth: 'none' }}>
+                  {[
+                    { id: 'vehicle', label: 'Vehicle & Extras' },
+                    { id: 'route', label: 'Route & Pickup' },
+                    { id: 'policies', label: 'Policies & Remarks' }
+                  ].map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setModalTab(tab.id)}
+                      className={`px-2.5 sm:px-4 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${modalTab === tab.id ? 'border-blue-600 text-blue-600 bg-blue-50/30' : 'border-transparent text-gray-500 hover:text-gray-900'}`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTransfer(null)}
+                  className="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-600 shrink-0 cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
 
-              {/* Scrollable Tab Body */}
-              <div
-                className="p-4 sm:p-5 overflow-y-auto flex-1 space-y-4"
-                style={{ scrollbarWidth: 'thin' }}
-                onScroll={(e) => {
-                  const top = e.currentTarget.scrollTop;
-                  setModalHeaderCompact((prev) => (prev ? top > 12 : top > 48));
-                }}
-              >
+              {/* Tab Body */}
+              <div className="p-4 sm:p-5 space-y-4">
                 {modalTab === 'vehicle' && (
                   <>
                     {selectedTransfer.mustCheckPickupTime && (
@@ -810,6 +806,7 @@ const TransferSearch = () => {
                     </div>
                   </div>
                 )}
+              </div>
               </div>
 
               {/* Sticky Bottom Dock */}

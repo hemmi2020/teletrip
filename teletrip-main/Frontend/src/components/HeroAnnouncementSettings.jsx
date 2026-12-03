@@ -312,6 +312,15 @@ const HeroAnnouncementSettings = ({ showToast }) => {
                   <input type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => handleMediaUpload(e.target.files?.[0], 'video')} />
                 </label>
               </div>
+              {tabState.videoUrl && (
+                <video
+                  src={previewSrc(tabState.videoUrl)}
+                  controls
+                  muted
+                  playsInline
+                  className="w-full max-h-40 rounded-lg bg-black object-cover mt-2"
+                />
+              )}
             </div>
           ) : (
             <div className="space-y-2 bg-gray-50 p-4 rounded-xl border border-gray-200">

@@ -114,12 +114,8 @@ export default function HotelSearchForm({
   // ═══════════════════════════════════════════════════════════════════════════
   // 3. EXPERIENCES SEARCH STATE
   // ═══════════════════════════════════════════════════════════════════════════
-  const [experienceQuery, setExperienceQuery] = useState('Dubai, United Arab Emirates');
-  const [selectedExperienceLocation, setSelectedExperienceLocation] = useState({
-    city: 'Dubai',
-    country: 'United Arab Emirates',
-    displayName: 'Dubai, United Arab Emirates'
-  });
+  const [experienceQuery, setExperienceQuery] = useState('');
+  const [selectedExperienceLocation, setSelectedExperienceLocation] = useState(null);
   const [filteredExperiences, setFilteredExperiences] = useState([]);
   const [showExperienceDropdown, setShowExperienceDropdown] = useState(false);
   const [experienceDateRange, setExperienceDateRange] = useState([

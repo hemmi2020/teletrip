@@ -41,7 +41,6 @@ const ActivitySearchResults = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState(null);
-  const [modalHeaderCompact, setModalHeaderCompact] = useState(false);
   const [modalTab, setModalTab] = useState('packages');
   const [sortOption, setSortOption] = useState('default');
   const [viewMode, setViewMode] = useState('list');
@@ -1013,8 +1012,10 @@ const ActivitySearchResults = () => {
         <div className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center" onClick={() => setSelectedActivity(null)}>
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
           <div className="relative bg-white w-full sm:max-w-4xl rounded-t-2xl sm:rounded-2xl max-h-[94vh] sm:max-h-[90vh] overflow-hidden flex flex-col shadow-2xl text-left" onClick={(e) => e.stopPropagation()}>
-            {/* ── Dark Hero Cover Header (collapses on scroll, matches HotelDetailModal) ── */}
-            <div className={`relative flex-shrink-0 bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden flex flex-col justify-between transition-all duration-200 ${modalHeaderCompact ? 'min-h-0 py-2.5 px-3.5 sm:px-5' : 'min-h-[145px] sm:min-h-[190px] p-3.5 sm:p-5'}`}>
+            {/* ── SINGLE NATIVE SCROLL CONTAINER (60fps smooth hero scroll on mobile & desktop, sticky tabs) ── */}
+            <div className="overflow-y-auto flex-1 overscroll-contain" style={{ scrollbarWidth: 'thin' }}>
+            {/* ── Dark Hero Cover Header (matches HotelDetailModal) ── */}
+            <div className="relative bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 text-white overflow-hidden min-h-[145px] sm:min-h-[190px] flex flex-col justify-between p-3.5 sm:p-5">
               {selectedActivity.images?.[0] && (
                 <img
                   src={selectedActivity.images[0]}
@@ -1025,24 +1026,18 @@ const ActivitySearchResults = () => {
               )}
               <div className="absolute inset-0 bg-gradient-to-t from-black/92 via-black/60 to-black/40" />
               <div className="relative z-10 flex items-center justify-between gap-2">
-                {modalHeaderCompact ? (
-                  <div className="min-w-0 flex-1 pr-2">
-                    <h2 className="text-sm sm:text-base font-extrabold text-white truncate drop-shadow">{selectedActivity.name}</h2>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {selectedActivity.activityFactsheetType && (
-                      <span className="text-[10px] px-2.5 py-0.5 bg-blue-600/90 text-white rounded-full font-bold uppercase tracking-wider">
-                        {selectedActivity.activityFactsheetType}
-                      </span>
-                    )}
-                    {selectedActivity.scheduling?.duration?.value && (
-                      <span className="text-[11px] text-white/90 flex items-center gap-1 bg-black/40 px-2 py-0.5 rounded-full">
-                        <Clock className="w-3 h-3" />{selectedActivity.scheduling.duration.value}h
-                      </span>
-                    )}
-                  </div>
-                )}
+                <div className="flex items-center gap-2 flex-wrap">
+                  {selectedActivity.activityFactsheetType && (
+                    <span className="text-[10px] px-2.5 py-0.5 bg-blue-600/90 text-white rounded-full font-bold uppercase tracking-wider">
+                      {selectedActivity.activityFactsheetType}
+                    </span>
+                  )}
+                  {selectedActivity.scheduling?.duration?.value && (
+                    <span className="text-[11px] text-white/90 flex items-center gap-1 bg-black/40 px-2 py-0.5 rounded-full">
+                      <Clock className="w-3 h-3" />{selectedActivity.scheduling.duration.value}h
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {selectedActivity.images?.length > 0 && (
                     <button
@@ -1058,60 +1053,61 @@ const ActivitySearchResults = () => {
                   </button>
                 </div>
               </div>
-              {!modalHeaderCompact && (
-                <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-2">
-                  <div className="min-w-0 flex-1">
-                    <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow line-clamp-2">{selectedActivity.name}</h2>
-                    {selectedActivity.destination && (
-                      <div className="flex items-center gap-1 text-xs text-white/90 mt-1">
-                        <MapPin className="w-3.5 h-3.5 text-blue-300 shrink-0" />
-                        <span>{selectedActivity.destination}{selectedActivity.country ? `, ${selectedActivity.country}` : ''}</span>
-                      </div>
-                    )}
-                  </div>
-                  {selectedActivity.pricing?.amount && (
-                    <div className="text-left sm:text-right flex-shrink-0">
-                      <span className="text-[10px] text-white/75 block uppercase tracking-wider font-semibold">from</span>
-                      <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">
-                        {formatPKR(selectedActivity.pricing.amount, selectedActivity.pricing.currency) || `${selectedActivity.pricing.currency} ${parseFloat(selectedActivity.pricing.amount).toFixed(0)}`}
-                      </div>
-                      <div className="text-[10px] text-white/70">per person</div>
+              <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-2">
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-base sm:text-xl font-extrabold text-white leading-tight drop-shadow line-clamp-2">{selectedActivity.name}</h2>
+                  {selectedActivity.destination && (
+                    <div className="flex items-center gap-1 text-xs text-white/90 mt-1">
+                      <MapPin className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+                      <span>{selectedActivity.destination}{selectedActivity.country ? `, ${selectedActivity.country}` : ''}</span>
                     </div>
                   )}
                 </div>
-              )}
+                {selectedActivity.pricing?.amount && (
+                  <div className="text-left sm:text-right flex-shrink-0">
+                    <span className="text-[10px] text-white/75 block uppercase tracking-wider font-semibold">from</span>
+                    <div className="text-lg sm:text-2xl font-black text-white leading-tight drop-shadow">
+                      {formatPKR(selectedActivity.pricing.amount, selectedActivity.pricing.currency) || `${selectedActivity.pricing.currency} ${parseFloat(selectedActivity.pricing.amount).toFixed(0)}`}
+                    </div>
+                    <div className="text-[10px] text-white/70">per person</div>
+                  </div>
+                )}
+              </div>
             </div>
-            {/* ── Horizontal Tab Navigation Bar (matches HotelDetailModal) ── */}
-            <div className="flex-shrink-0 bg-white border-b border-gray-200 px-3 sm:px-6 flex items-center gap-1 sm:gap-2 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
-              {[
-                { id: 'packages', label: 'Packages & Rates' },
-                { id: 'overview', label: 'Overview & Inclusions' },
-                { id: 'policies', label: 'Policies & Info' }
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setModalTab(tab.id)}
-                  className={`px-2.5 sm:px-4 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-                    modalTab === tab.id
-                      ? 'border-blue-600 text-blue-600 bg-blue-50/30'
-                      : 'border-transparent text-gray-500 hover:text-gray-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+            {/* ── Sticky Horizontal Tab Navigation Bar (matches HotelDetailModal) ── */}
+            <div className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-gray-200 px-3 sm:px-6 flex items-center justify-between gap-2 shadow-2xs">
+              <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto min-w-0 flex-1" style={{ scrollbarWidth: 'none' }}>
+                {[
+                  { id: 'packages', label: 'Packages & Rates' },
+                  { id: 'overview', label: 'Overview & Inclusions' },
+                  { id: 'policies', label: 'Policies & Info' }
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setModalTab(tab.id)}
+                    className={`px-2.5 sm:px-4 py-2.5 sm:py-3 text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                      modalTab === tab.id
+                        ? 'border-blue-600 text-blue-600 bg-blue-50/30'
+                        : 'border-transparent text-gray-500 hover:text-gray-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedActivity(null)}
+                className="w-7 h-7 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-600 shrink-0 cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            {/* Scrollable Tab Content */}
-            <div
-              className="overflow-y-auto flex-1 px-4 sm:px-6 py-4 space-y-4"
-              style={{scrollbarWidth:'thin'}}
-              onScroll={(e) => {
-                const top = e.currentTarget.scrollTop;
-                setModalHeaderCompact((prev) => (prev ? top > 12 : top > 48));
-              }}
-            >
+            {/* Tab Content */}
+            <div className="px-4 sm:px-6 py-4 space-y-4">
               {modalTab === 'packages' && (
                 <>
             {/* Info tags & context */}
@@ -1415,6 +1411,7 @@ const ActivitySearchResults = () => {
                   )}
                 </div>
               )}
+            </div>
             </div>
 
             {/* ── Sticky Bottom Dock (matches HotelDetailModal) ── */}

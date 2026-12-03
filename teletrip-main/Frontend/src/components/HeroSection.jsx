@@ -129,6 +129,7 @@ export default function HeroSection() {
   const [collapseProgress, setCollapseProgress] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cmsHero, setCmsHero] = useState(null);
+  const [videoError, setVideoError] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -171,6 +172,10 @@ export default function HeroSection() {
   }, [cmsHero]);
 
   const currentTab = mergedTabData[activeTab];
+
+  useEffect(() => {
+    setVideoError(false);
+  }, [activeTab, currentTab?.videoUrl]);
 
   // ═══════════════════════════════════════════════════════════════════════════
   // 1. STAYS SEARCH STATE (Audited from HotelSearchForm.jsx)
@@ -376,18 +381,10 @@ export default function HeroSection() {
   // 2. TRANSFERS SEARCH STATE (Audited from TransfersTab in HotelSearchForm.jsx)
   // ═══════════════════════════════════════════════════════════════════════════
   const [tripType, setTripType] = useState("one_way");
-  const [pickupQuery, setPickupQuery] = useState("Dubai International Airport (DXB)");
-  const [dropoffQuery, setDropoffQuery] = useState("Downtown Dubai / Palm Jumeirah");
-  const [selectedPickup, setSelectedPickup] = useState({
-    name: "Dubai International Airport (DXB)",
-    code: "DXB",
-    type: "IATA"
-  });
-  const [selectedDropoff, setSelectedDropoff] = useState({
-    name: "Downtown Dubai / Palm Jumeirah",
-    code: "DXB",
-    type: "ATLAS"
-  });
+  const [pickupQuery, setPickupQuery] = useState("");
+  const [dropoffQuery, setDropoffQuery] = useState("");
+  const [selectedPickup, setSelectedPickup] = useState(null);
+  const [selectedDropoff, setSelectedDropoff] = useState(null);
   const [showPickupDropdown, setShowPickupDropdown] = useState(false);
   const [showDropoffDropdown, setShowDropoffDropdown] = useState(false);
   const [isLoadingPickup, setIsLoadingPickup] = useState(false);
@@ -465,12 +462,8 @@ export default function HeroSection() {
   // ═══════════════════════════════════════════════════════════════════════════
   // 3. EXPERIENCES SEARCH STATE (Audited from ExperiencesTab)
   // ═══════════════════════════════════════════════════════════════════════════
-  const [experienceQuery, setExperienceQuery] = useState("Dubai, United Arab Emirates");
-  const [selectedExperienceLocation, setSelectedExperienceLocation] = useState({
-    city: "Dubai",
-    country: "United Arab Emirates",
-    displayName: "Dubai, United Arab Emirates"
-  });
+  const [experienceQuery, setExperienceQuery] = useState("");
+  const [selectedExperienceLocation, setSelectedExperienceLocation] = useState(null);
   const [filteredExperiences, setFilteredExperiences] = useState([]);
   const [showExperienceDropdown, setShowExperienceDropdown] = useState(false);
   const [experienceDateRange, setExperienceDateRange] = useState([
@@ -897,14 +890,17 @@ export default function HeroSection() {
 
       {/* ════ BACKGROUND SLIDING IMAGES OR VIDEO (Full-Width Balanced Visual Background) ════ */}
       <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-        {currentTab.mediaType === "video" && currentTab.videoUrl ? (
+        {currentTab.mediaType === "video" && currentTab.videoUrl && !videoError ? (
           <video
             key={`${activeTab}-video-${currentTab.videoUrl}`}
             src={currentTab.videoUrl}
+            poster={currentImage?.url}
             autoPlay
             muted
             loop
             playsInline
+            preload="auto"
+            onError={() => setVideoError(true)}
             className="absolute inset-0 w-full h-full object-cover object-center"
           />
         ) : (

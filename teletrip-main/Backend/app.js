@@ -1,4 +1,5 @@
 const dotenv = require('dotenv');
+const path = require('path');
 const cors = require('cors');
 const express = require('express');
 const connectToDb = require('./db/db');
@@ -43,8 +44,10 @@ const app = express();
 // Trust proxy - IMPORTANT for rate limiting on Render
 app.set('trust proxy', 1);
 
-// Security middleware
-app.use(helmet());
+// Security middleware (allow cross-origin media/uploads for Frontend)
+app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
 
 // CORS - Must be early in middleware chain
 app.use(cors({
@@ -110,8 +113,11 @@ const locationSearchLimiter = rateLimit({
 // Apply general rate limiter to all API routes
 app.use('/api', generalLimiter);
 
-// Static files
-app.use('/uploads', express.static('./uploads'));
+// Static files (cross-origin accessible for uploaded hero images/videos)
+app.use('/uploads', (req, res, next) => {
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    next();
+}, express.static(path.join(__dirname, 'uploads')));
 
 // Root route (no rate limit)
 app.get('/', (req, res) => {
