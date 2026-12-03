@@ -821,6 +821,7 @@ const CartAuthModal = ({ isOpen, onClose, onAuthSuccess, defaultTab, returnUrl }
 };
 
 export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
+  const navigate = useNavigate();
   const { items, removeFromCart, expireHold, holdExpiresAt, isHoldExpired: cartHoldExpired, getTotalPrice, getRemainingSeconds } = useCart();
   const { user } = useContext(UserDataContext);
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -948,7 +949,7 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
                           if (last?.adults) params.set('adults', String(last.adults));
                           if (last?.children) params.set('children', String(last.children));
                           if (last?.rooms) params.set('rooms', String(last.rooms));
-                          navigate(`/hotel-search${params.toString() ? `?${params.toString()}` : ''}`);
+                          navigate(`/hotel-search-results${params.toString() ? `?${params.toString()}` : ''}`);
                         }}
                         className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-[13px] font-medium transition-colors cursor-pointer"
                       >

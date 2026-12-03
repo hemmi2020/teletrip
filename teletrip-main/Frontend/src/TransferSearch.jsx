@@ -59,7 +59,7 @@ const TransferSearch = () => {
   // Gallery
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryIndex, setGalleryIndex] = useState(0);
-  const [galleryImages] = useState([]);
+  const [galleryImages, setGalleryImages] = useState([]);
 
   useEffect(() => {
     const sr = sessionStorage.getItem('transferResults');
@@ -373,6 +373,16 @@ const TransferSearch = () => {
 
           <div className="w-full space-y-4">
             {/* Error / Empty / No search states */}
+            {error && (
+              <div className="bg-white rounded-2xl shadow-sm border border-amber-200 p-8 sm:p-10 text-center">
+                <SearchX className="w-10 h-10 text-amber-400 mx-auto mb-3" />
+                <h3 className="text-lg font-bold text-gray-900 mb-2">No Transfers Available</h3>
+                <p className="text-gray-600 text-sm mb-4">{typeof error === 'string' ? error : (error?.message || 'No transfer routes found between these locations.')}</p>
+                <button onClick={() => setShowModifySearch(true)} className="px-5 py-2.5 bg-gradient-to-r from-[#2563eb] to-[#042770] text-white rounded-xl text-xs font-bold cursor-pointer">
+                  Modify Search
+                </button>
+              </div>
+            )}
             {hasSearched && !error && transfers.length === 0 && (
               <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-10 text-center">
                 <img src={logo} alt="Telitrip" className="h-10 mb-6 mx-auto opacity-80" />

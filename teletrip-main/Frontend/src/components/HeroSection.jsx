@@ -1681,11 +1681,6 @@ export default function HeroSection() {
                 <button
                   type="submit"
                   aria-label="Search"
-                  style={{
-                    opacity: reachedHeader ? 0 : 1,
-                    transform: reachedHeader ? "scale(0.85) translateY(-6px)" : "scale(1) translateY(0)",
-                    transition: "opacity 0.15s ease, transform 0.15s ease"
-                  }}
                   className="w-full sm:w-12 h-11 sm:h-12 rounded-xl sm:rounded-full bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d54] active:scale-98 text-white flex items-center justify-center gap-2 shadow-md hover:shadow-lg cursor-pointer transition-all"
                 >
                   {isSubmitting ? (
@@ -1694,7 +1689,7 @@ export default function HeroSection() {
                     <>
                       <Search className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                       <span className="sm:hidden text-xs font-black uppercase tracking-wider">
-                        {activeTab === "stays" ? "Search Stays" : activeTab === "transfers" ? "Search Transfers" : "Search Experiences"}
+                        {activeTab === "stays" ? "Search Hotel" : activeTab === "transfers" ? "Search Transfers" : "Search Activities"}
                       </span>
                     </>
                   )}

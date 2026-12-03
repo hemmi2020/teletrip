@@ -37,10 +37,17 @@ exports.searchTransfers = async (req, res) => {
     const apiError = error.response?.data;
     let userMessage = 'Transfer search failed. Please try again.';
     
+    if (statusCode === 404) {
+      return res.json({
+        success: true,
+        data: { transfers: [] },
+        message: 'No transfer routes found between these locations.',
+        count: 0
+      });
+    }
+
     if (statusCode === 401 || statusCode === 403) {
       userMessage = 'Transfer service authentication failed. Please contact support.';
-    } else if (statusCode === 404) {
-      userMessage = 'No transfer routes found between these locations.';
     } else if (apiError?.error?.message) {
       userMessage = apiError.error.message;
     } else if (error.message) {
