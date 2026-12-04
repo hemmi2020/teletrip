@@ -5,9 +5,6 @@ import WhatsAppWidget from './components/WhatsAppWidget';
 import AnnouncementBar from './components/AnnouncementBar';
 import { HelmetProvider } from 'react-helmet-async';
 import { CurrencyProvider } from './context/CurrencyContext';
-import { SiteAccessProvider, useSiteAccess } from './context/SiteAccessContext';
-import ComingSoonGate from './components/gate/ComingSoonGate';
-import StaffPreviewBadge from './components/gate/StaffPreviewBadge';
 
 // Core eager pages
 import Home from './Home';
@@ -89,32 +86,12 @@ class ErrorBoundary extends React.Component {
 }
 
 const AppContent = () => {
-  const { isUnlocked, isLoading } = useSiteAccess();
-
   // Design Lab routes only bypass gate in dev or when explicitly enabled
   const allowDesignLabPublic =
     import.meta.env.DEV || import.meta.env.VITE_ENABLE_DESIGN_LAB === 'true';
-  const isDesignLabRoute =
-    allowDesignLabPublic &&
-    typeof window !== 'undefined' &&
-    (window.location.pathname.startsWith('/design-lab') ||
-      window.location.pathname.startsWith('/__design_lab'));
-
-  if (isLoading && !isDesignLabRoute) {
-    return (
-      <div className="min-h-screen bg-[#070B14] flex items-center justify-center">
-        <div className="w-8 h-8 rounded-full border-2 border-emerald-500/20 border-t-emerald-500 animate-spin" />
-      </div>
-    );
-  }
-
-  if (!isUnlocked && !isDesignLabRoute) {
-    return <ComingSoonGate />;
-  }
 
   return (
     <>
-      <StaffPreviewBadge />
       <div className="pb-14 md:pb-0">
         <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-8 h-8 rounded-full border-2 border-blue-600/20 border-t-blue-600 animate-spin" /></div>}>
         <Routes>
@@ -174,7 +151,6 @@ const App = () => {
     <ErrorBoundary>
       <HelmetProvider>
         <CurrencyProvider>
-          <SiteAccessProvider>
             <BrowserRouter>
               <UserProvider>
                 <CartProvider>
@@ -184,7 +160,6 @@ const App = () => {
                 </CartProvider>
               </UserProvider>
             </BrowserRouter>
-          </SiteAccessProvider>
         </CurrencyProvider>
       </HelmetProvider>
     </ErrorBoundary>

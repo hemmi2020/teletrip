@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import axios from 'axios';
+import { getApiUrl } from '../../utils/apiConfig';
 import { 
   Table, TableHeader, TableBody, TableRow, TableHead, TableCell 
 } from '../ui/table';
@@ -6,7 +8,7 @@ import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { 
   User, Shield, Search, RefreshCw, Mail, Phone, Calendar, 
-  CheckCircle, XCircle, MoreVertical, Edit, Trash2
+  CheckCircle, XCircle, MoreVertical, Edit, Trash2, UserPlus, X
 } from 'lucide-react';
 
 export const FullWidthUsersTable = ({
@@ -21,6 +23,31 @@ export const FullWidthUsersTable = ({
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [newUser, setNewUser] = useState({ firstname: '', lastname: '', email: '', password: '', phone: '', role: 'user' });
+
+  const handleCreateUser = async (e) => {
+    e.preventDefault();
+    setCreating(true);
+    setCreateError('');
+    try {
+      const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+      const res = await axios.post(`${getApiUrl()}/admin/users`, newUser, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.data?.success) {
+        setShowCreateModal(false);
+        setNewUser({ firstname: '', lastname: '', email: '', password: '', phone: '', role: 'user' });
+        onRefresh?.();
+      }
+    } catch (err) {
+      setCreateError(err.response?.data?.message || 'Failed to create user');
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const filteredUsers = users.filter(u => {
     if (roleFilter === 'admin' && u.role !== 'admin' && u.role !== 'super_admin') return false;
@@ -41,6 +68,54 @@ export const FullWidthUsersTable = ({
 
   return (
     <div className="w-full space-y-4">
+      {showCreateModal && (
+        <div className="fixed inset-0 z-[200] bg-black/50 flex items-center justify-center p-4" onClick={() => setShowCreateModal(false)}>
+          <form onSubmit={handleCreateUser} onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4 text-left">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Create New User Account</h3>
+              <button type="button" onClick={() => setShowCreateModal(false)} className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"><X className="w-4 h-4" /></button>
+            </div>
+            {createError && <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">{createError}</div>}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">First Name *</label>
+                <input type="text" required value={newUser.firstname} onChange={(e) => setNewUser({ ...newUser, firstname: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Last Name</label>
+                <input type="text" value={newUser.lastname} onChange={(e) => setNewUser({ ...newUser, lastname: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Email *</label>
+              <input type="email" required value={newUser.email} onChange={(e) => setNewUser({ ...newUser, email: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Password * (min 6 chars)</label>
+              <input type="password" required minLength={6} value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+                <input type="text" value={newUser.phone} onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none" />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Role</label>
+                <select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white outline-none">
+                  <option value="user">Customer</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setShowCreateModal(false)} className="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg cursor-pointer">Cancel</button>
+              <button type="submit" disabled={creating} className="px-4 py-2 text-xs font-bold text-white bg-gradient-to-r from-[#2563eb] to-[#042770] rounded-lg cursor-pointer disabled:opacity-60">
+                {creating ? 'Creating...' : 'Create User'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
       {/* Subtabs Bar & Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200/90 shadow-2xs">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
@@ -68,6 +143,14 @@ export const FullWidthUsersTable = ({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => { setCreateError(''); setShowCreateModal(true); }}
+            className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-[#2563eb] to-[#042770] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Create User</span>
+          </button>
           <div className="relative flex-1 sm:w-64">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input

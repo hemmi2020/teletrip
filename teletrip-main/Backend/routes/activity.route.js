@@ -8,7 +8,7 @@ const { cacheMiddleware } = require('../utils/cache');
 const { authUser } = require('../middlewares/auth.middleware');
 
 // Search activities with validation
-router.post('/search', async (req, res) => {
+router.post('/search', authUser, async (req, res) => {
   try {
     const { destination, destinationCode, country, from, to, paxes = [{ age: 30 }], language = 'en', pagination, keywords } = req.body;
 

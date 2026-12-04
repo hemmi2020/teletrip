@@ -658,36 +658,15 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
               </button>
             </div>
             <p className="text-gray-500 text-sm">
-              {activeTab === 'login' ? 'Sign in to manage your bookings' : 'Create your free Telitrip account'}
+              Sign in with your authorized Telitrip account to search and book.
             </p>
           </div>
         </div>
 
-        {/* ── Tab Switcher — pill style ── */}
+        {/* ── Invite-only notice (public signup disabled) ── */}
         <div className="px-6 pb-4">
-          <div className="flex bg-gray-100 rounded-full p-1">
-            <button
-              onClick={() => { setActiveTab('login'); setError(''); }}
-              className={`flex-1 py-2 rounded-full text-sm font-semibold transition-all duration-300 ${
-                activeTab === 'login'
-                  ? 'bg-white text-gray-900 shadow-sm'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-              style={{minHeight:'unset'}}
-            >
-              Sign In
-            </button>
-            <button
-              onClick={() => { setActiveTab('signup'); setError(''); }}
-              className={`flex-1 py-2 rounded-full text-sm font-semibold transition-all duration-300 ${
-                activeTab === 'signup'
-                  ? 'bg-white text-gray-900 shadow-sm'
-                  : 'text-gray-500 hover:text-gray-700'
-              }`}
-              style={{minHeight:'unset'}}
-            >
-              Sign Up
-            </button>
+          <div className="bg-blue-50 border border-blue-100 text-blue-800 rounded-xl px-3.5 py-2 text-xs font-medium text-center">
+            Invite-only access · New accounts are issued by administrators.
           </div>
         </div>
 

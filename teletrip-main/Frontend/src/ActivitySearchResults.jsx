@@ -97,8 +97,10 @@ const ActivitySearchResults = () => {
         setLoading(true);
         setActivities([]);
         const siteToken = localStorage.getItem('telitrip_site_access_token');
+        const userToken = localStorage.getItem('token');
         const headers = { 'Content-Type': 'application/json' };
         if (siteToken) headers['x-site-access-token'] = siteToken;
+        if (userToken) headers.Authorization = `Bearer ${userToken}`;
         const response = await fetch(`${API_BASE_URL}/activities/search`, {
           method: 'POST',
           credentials: 'include',
@@ -112,6 +114,13 @@ const ActivitySearchResults = () => {
             language: 'en'
           })
         });
+
+        if (response.status === 401 || response.status === 403) {
+          if (!cancelled) {
+            setError('Please sign in with an authorized account to search and book activities.');
+          }
+          return;
+        }
 
         const data = await response.json();
         if (!cancelled) {

@@ -175,8 +175,7 @@ app.get('/api/settings/announcement', async (req, res) => {
   }
 });
 
-// Site Access Guard - restricts live routes when SITE_ACCESS_ENABLED=true
-app.use(siteAccessGuard);
+// Site lock removed — search & booking are gated by authenticated user accounts
 
 // Routes 
 app.use('/users', generalLimiter, userRoutes);

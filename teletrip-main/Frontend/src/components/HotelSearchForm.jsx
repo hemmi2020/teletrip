@@ -453,6 +453,12 @@ export default function HotelSearchForm({
   // ═══════════════════════════════════════════════════════════════════════════
   const handleSearchSubmit = async (e) => {
     if (e) e.preventDefault();
+    const token = localStorage.getItem('token');
+    if (!token) {
+      setTransferError('Access restricted: Please sign in with an authorized account to search and book.');
+      window.dispatchEvent(new CustomEvent('openAuthModal'));
+      return;
+    }
     setIsSubmitting(true);
 
     try {
@@ -712,17 +718,28 @@ export default function HotelSearchForm({
         )}
       </div>
 
-      {/* Transfer Error Alert */}
-      {activeTab === 'transfers' && transferError && (
-        <div className="mb-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between">
+      {/* Search / Auth Error Alert */}
+      {transferError && (
+        <div className="mb-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between gap-2">
           <span>{transferError}</span>
-          <button
-            type="button"
-            onClick={() => setTransferError(null)}
-            className="text-red-500 hover:text-red-700 font-bold ml-2 cursor-pointer"
-          >
-            ✕
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {!localStorage.getItem('token') && (
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('openAuthModal'))}
+                className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#2563eb] to-[#042770] text-white text-[11px] font-bold cursor-pointer"
+              >
+                Sign In
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setTransferError(null)}
+              className="text-red-500 hover:text-red-700 font-bold ml-1 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 

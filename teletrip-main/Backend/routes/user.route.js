@@ -20,13 +20,12 @@ const authLimiter = rateLimit({
 router.post(
   '/register',
   authLimiter,
-  [
-    body('fullname.firstname').isLength({ min: 3 }).withMessage('First name must be atleast 3 characters long'),
-    body('email').isEmail().withMessage('Invalid Email'),
-    body('password').isLength({ min: 6 }).withMessage('Password must be atleast 6 characters long')
-  ],
-  validateRequest,
-  userController.registerUser
+  (_req, res) => {
+    return res.status(403).json({
+      success: false,
+      message: 'Public registration is currently disabled. Accounts are issued by an administrator.'
+    });
+  }
 );
 
 router.post(
@@ -119,24 +118,9 @@ router.post('/google-auth', authLimiter, async (req, res) => {
         await user.save();
       }
     } else {
-      const fullName = typeof payload.name === 'string' ? payload.name.trim() : '';
-      const nameParts = fullName ? fullName.split(/\s+/) : [];
-      const firstname = (payload.given_name && String(payload.given_name).trim()) || nameParts[0] || 'User';
-      const lastname = (payload.family_name && String(payload.family_name).trim()) || nameParts.slice(1).join(' ').trim() || 'User';
-
-      user = await userModel.create({
-        googleId,
-        email,
-        fullname: {
-          firstname,
-          lastname
-        },
-        profilePicture: picture,
-        isEmailVerified: true,
-        status: 'active',
-        socialLogins: {
-          google: { id: googleId, email }
-        }
+      return res.status(403).json({
+        success: false,
+        message: 'Account not found. Public signup is currently disabled — please contact an administrator.'
       });
     }
 

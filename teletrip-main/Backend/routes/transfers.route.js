@@ -39,7 +39,7 @@ const bookingValidation = [
   body('clientReference').optional().isString()
 ];
 
-router.post('/search', transfersLimiter, searchValidation, transfersController.searchTransfers);
+router.post('/search', authUser, transfersLimiter, searchValidation, transfersController.searchTransfers);
 router.get('/:code/details', transfersLimiter, transfersController.getTransferDetails);
 router.post('/availability', transfersLimiter, availabilityValidation, transfersController.checkAvailability);
 router.post('/bookings', authUser, bookingValidation, transfersController.createBooking);

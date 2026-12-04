@@ -486,6 +486,44 @@ router.post('/support/tickets/:ticketId/responses',
   adminDashboardController.addTicketResponse
 );
 
+// ========== CREATE USER (CMS ONLY) ==========
+const AdminUserModel = require('../models/user.model');
+
+router.post('/users', ...requireAdmin, async (req, res) => {
+  try {
+    const { firstname, lastname, email, password, phone, role } = req.body || {};
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanFirst = String(firstname || '').trim();
+    const cleanLast = String(lastname || '').trim();
+    if (!cleanEmail || !cleanFirst || !password || String(password).length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'First name, valid email, and password (min 6 characters) are required.'
+      });
+    }
+    const existing = await AdminUserModel.findOne({ email: cleanEmail });
+    if (existing) {
+      return res.status(400).json({ success: false, message: 'A user with this email already exists.' });
+    }
+    const hashedPassword = await AdminUserModel.hashPassword(String(password));
+    const created = await AdminUserModel.create({
+      fullname: { firstname: cleanFirst, lastname: cleanLast || 'User' },
+      email: cleanEmail,
+      password: hashedPassword,
+      phone: phone ? String(phone).trim() : undefined,
+      role: role === 'admin' ? 'admin' : 'user',
+      status: 'active',
+      isActive: true,
+      isEmailVerified: true
+    });
+    const safeUser = created.toObject();
+    delete safeUser.password;
+    return res.status(201).json({ success: true, data: safeUser, message: 'User created successfully' });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message || 'Failed to create user' });
+  }
+});
+
 // ========== BULK ACTIONS ==========
 /**
  * @route   POST /api/admin/users/bulk/:action

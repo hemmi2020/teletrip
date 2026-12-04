@@ -561,7 +561,7 @@ router.get('/hotels/content/:hotelCode', async (req, res) => {
 });
 
 // Public hotel search route (enhanced with images)
-router.post('/hotels/search', async (req, res) => {
+router.post('/hotels/search', authUser, async (req, res) => {
     try {
         const creds = getHotelbedsCredentials();
         if (!creds) {
@@ -1526,7 +1526,7 @@ router.delete('/hotels/bookings/:bookingId', authUser, async (req, res) => {
 });
 
 // Search availability by hotel IDs (recommended by Hotelbeds - up to 2000 per request)
-router.post('/hotels/search-by-hotels', async (req, res) => {
+router.post('/hotels/search-by-hotels', authUser, async (req, res) => {
     try {
         const creds = getHotelbedsCredentials();
         if (!creds) {

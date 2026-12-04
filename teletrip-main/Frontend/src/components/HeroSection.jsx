@@ -604,6 +604,13 @@ export default function HeroSection() {
   const handleSearchSubmit = async (e) => {
     if (e) e.preventDefault();
 
+    const token = localStorage.getItem("token");
+    if (!token) {
+      setTransferError("Access restricted: Please sign in with an authorized account to search and book.");
+      window.dispatchEvent(new CustomEvent("openAuthModal"));
+      return;
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // TAB 1: STAYS SUBMISSION
     // ─────────────────────────────────────────────────────────────────────────
@@ -950,17 +957,28 @@ export default function HeroSection() {
           ref={searchBarRef}
           className={`max-w-5xl mx-auto relative z-50 w-full search-form-section mt-auto mb-2 pb-1 sm:pb-0 transition-transform duration-300 ease-out ${isAnyFieldActive ? "sm:-translate-y-[26vh]" : "sm:translate-y-0"}`}
         >
-          {/* Transfer Error Alert */}
-          {activeTab === "transfers" && transferError && (
-            <div className="mb-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between">
+          {/* Search / Auth Error Alert */}
+          {transferError && (
+            <div className="mb-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between gap-2">
               <span>{transferError}</span>
-              <button
-                type="button"
-                onClick={() => setTransferError(null)}
-                className="text-red-500 hover:text-red-700 font-bold ml-2"
-              >
-                ✕
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {!localStorage.getItem("token") && (
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent("openAuthModal"))}
+                    className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#2563eb] to-[#042770] text-white text-[11px] font-bold cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setTransferError(null)}
+                  className="text-red-500 hover:text-red-700 font-bold ml-1 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
           )}
 
