@@ -519,19 +519,36 @@ router.post('/users', ...requireAdmin, async (req, res) => {
       });
     }
     const existing = await AdminUserModel.findOne({ email: cleanEmail });
-    if (existing) {
+    if (existing && !existing.isDeleted) {
       return res.status(400).json({ success: false, message: 'A user with this email already exists.' });
     }
-    const created = await AdminUserModel.create({
-      fullname: { firstname: cleanFirst, lastname: cleanLast || 'User' },
-      email: cleanEmail,
-      password: String(password),
-      phone: phone ? String(phone).trim() : undefined,
-      role: role === 'admin' ? 'admin' : 'user',
-      status: 'active',
-      isActive: true,
-      isEmailVerified: true
-    });
+
+    let created;
+    if (existing && existing.isDeleted) {
+      existing.fullname = { firstname: cleanFirst, lastname: cleanLast || 'User' };
+      existing.password = String(password);
+      existing.phone = phone ? String(phone).trim() : undefined;
+      existing.role = role === 'admin' ? 'admin' : 'user';
+      existing.status = 'active';
+      existing.isActive = true;
+      existing.isEmailVerified = true;
+      existing.isDeleted = false;
+      existing.deletedAt = undefined;
+      existing.deletedBy = undefined;
+      existing.deletionReason = undefined;
+      created = await existing.save();
+    } else {
+      created = await AdminUserModel.create({
+        fullname: { firstname: cleanFirst, lastname: cleanLast || 'User' },
+        email: cleanEmail,
+        password: String(password),
+        phone: phone ? String(phone).trim() : undefined,
+        role: role === 'admin' ? 'admin' : 'user',
+        status: 'active',
+        isActive: true,
+        isEmailVerified: true
+      });
+    }
     const safeUser = created.toObject();
     delete safeUser.password;
     return res.status(201).json({ success: true, data: safeUser, message: 'User created successfully' });

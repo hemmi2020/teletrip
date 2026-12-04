@@ -534,7 +534,7 @@ const updateUser = asyncErrorHandler(async (req, res) => {
 
   if (email && email.trim().toLowerCase() !== targetUser.email) {
     const normalizedEmail = email.trim().toLowerCase();
-    const existing = await userModel.findOne({ email: normalizedEmail, _id: { $ne: userId } });
+    const existing = await userModel.findOne({ email: normalizedEmail, _id: { $ne: userId }, isDeleted: { $ne: true } });
     if (existing) {
       return ApiResponse.error(res, 'A user with this email already exists', 400);
     }

@@ -253,25 +253,25 @@ const AdminDashboard = () => {
       WebSocketService.on('new_booking', (data) => {
         addNotification('booking', 'New Booking', `Booking ${data.bookingReference} created`);
         addActivity('booking', 'New booking', `Booking ${data.bookingReference} was created`, data);
-        if (activeTab === 'bookings') loadData();
+        if (activeTab === 'bookings') loadData(true);
       });
 
       WebSocketService.on('new_payment', (data) => {
         addNotification('payment', 'New Payment', `Payment of PKR ${data.amount} received`);
         addActivity('payment', 'Payment received', `PKR ${data.amount} payment processed`, data);
-        if (activeTab === 'payments') loadData();
+        if (activeTab === 'payments') loadData(true);
       });
 
       WebSocketService.on('new_user', (data) => {
         addNotification('user', 'New User', `${data.email} registered`);
         addActivity('user', 'User registered', `${data.email} joined the platform`, data);
-        if (activeTab === 'users') loadData();
+        if (activeTab === 'users') loadData(true);
       });
 
       WebSocketService.on('booking_cancelled', (data) => {
         addNotification('booking', 'Booking Cancelled', `Booking ${data.bookingReference} cancelled`);
         addActivity('booking', 'Booking cancelled', `Booking ${data.bookingReference} was cancelled`, data);
-        if (activeTab === 'bookings') loadData();
+        if (activeTab === 'bookings') loadData(true);
       });
 
       WebSocketService.on('system_status', (status) => {
@@ -282,17 +282,6 @@ const AdminDashboard = () => {
     return () => {
       WebSocketService.disconnect();
     };
-  }, [activeTab]);
-
-  // Auto-refresh data every 30 seconds
-  useEffect(() => {
-    const interval = setInterval(() => {
-      if (activeTab !== 'overview') {
-        loadData();
-      }
-    }, 30000);
-
-    return () => clearInterval(interval);
   }, [activeTab]);
 
   const addNotification = (type, title, message) => {
@@ -430,8 +419,8 @@ const AdminDashboard = () => {
   }, []);
 
   // FIXED: Complete loadData function
-  const loadData = useCallback(async () => {
-  setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+  if (!silent) setLoading(true);
   try {
     if (activeTab === 'overview') {
       const result = await AdminDashboardAPI.getDashboardOverview('30d');
