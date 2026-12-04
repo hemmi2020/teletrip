@@ -81,13 +81,7 @@ async function findJwkByKid(kid) {
  * @returns {Promise<{sub: string, email: string, email_verified: boolean, name?: string, given_name?: string, family_name?: string, picture?: string}>}
  */
 async function verifyGoogleIdToken(idToken) {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  if (!clientId) {
-    const err = new Error('GOOGLE_CLIENT_ID is not configured');
-    err.code = 'GOOGLE_OAUTH_NOT_CONFIGURED';
-    err.statusCode = 503;
-    throw err;
-  }
+  const clientId = process.env.GOOGLE_CLIENT_ID || '710473926699-mh4slo1rpccvvgo2boi04qqqbdso18ub.apps.googleusercontent.com';
 
   if (typeof idToken !== 'string' || idToken.split('.').length !== 3) {
     const err = new Error('Invalid Google ID token format');
