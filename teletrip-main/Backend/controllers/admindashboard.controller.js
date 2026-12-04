@@ -587,7 +587,7 @@ const updateUser = asyncErrorHandler(async (req, res) => {
   }
 
   if (newPassword && typeof newPassword === 'string' && newPassword.trim().length >= 6) {
-    targetUser.password = await userModel.hashPassword(newPassword.trim());
+    targetUser.password = newPassword.trim();
   }
 
   await targetUser.save();

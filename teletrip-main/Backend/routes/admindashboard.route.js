@@ -522,11 +522,10 @@ router.post('/users', ...requireAdmin, async (req, res) => {
     if (existing) {
       return res.status(400).json({ success: false, message: 'A user with this email already exists.' });
     }
-    const hashedPassword = await AdminUserModel.hashPassword(String(password));
     const created = await AdminUserModel.create({
       fullname: { firstname: cleanFirst, lastname: cleanLast || 'User' },
       email: cleanEmail,
-      password: hashedPassword,
+      password: String(password),
       phone: phone ? String(phone).trim() : undefined,
       role: role === 'admin' ? 'admin' : 'user',
       status: 'active',

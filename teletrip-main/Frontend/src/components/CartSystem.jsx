@@ -771,12 +771,8 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
         </div>
 
         {/* ── Footer ── */}
-        <div className="px-6 pb-6 text-center text-sm text-gray-500">
-          {activeTab === 'login' ? (
-            <p>Don't have an account? <button onClick={() => { setActiveTab('signup'); setError(''); }} className="text-blue-600 hover:text-blue-700 font-semibold" disabled={isLoading} style={{minHeight:'unset'}}>Sign up</button></p>
-          ) : (
-            <p>Already have an account? <button onClick={() => { setActiveTab('login'); setError(''); }} className="text-blue-600 hover:text-blue-700 font-semibold" disabled={isLoading} style={{minHeight:'unset'}}>Sign in</button></p>
-          )}
+        <div className="px-6 pb-6 text-center text-xs text-gray-500">
+          <p>Need access? Contact a Telitrip administrator to issue an account.</p>
         </div>
       </div>
       </div>
