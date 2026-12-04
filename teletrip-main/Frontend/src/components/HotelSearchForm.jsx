@@ -448,12 +448,26 @@ export default function HotelSearchForm({
     setFilteredExperiences(instant.locations.slice(0, 8));
   }, [experienceQuery]);
 
+  useEffect(() => {
+    const clearAuthError = () => {
+      if (localStorage.getItem('token') || localStorage.getItem('adminToken')) {
+        setTransferError(null);
+      }
+    };
+    window.addEventListener('authStateChanged', clearAuthError);
+    window.addEventListener('storage', clearAuthError);
+    return () => {
+      window.removeEventListener('authStateChanged', clearAuthError);
+      window.removeEventListener('storage', clearAuthError);
+    };
+  }, []);
+
   // ═══════════════════════════════════════════════════════════════════════════
   // COMPREHENSIVE SEARCH SUBMISSION
   // ═══════════════════════════════════════════════════════════════════════════
   const handleSearchSubmit = async (e) => {
     if (e) e.preventDefault();
-    const token = localStorage.getItem('token');
+    const token = localStorage.getItem('token') || localStorage.getItem('adminToken');
     if (!token) {
       setTransferError('Access restricted: Please sign in with an authorized account to search and book.');
       window.dispatchEvent(new CustomEvent('openAuthModal'));
@@ -723,7 +737,7 @@ export default function HotelSearchForm({
         <div className="mb-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center justify-between gap-2">
           <span>{transferError}</span>
           <div className="flex items-center gap-2 shrink-0">
-            {!localStorage.getItem('token') && (
+            {!(localStorage.getItem('token') || localStorage.getItem('adminToken')) && (
               <button
                 type="button"
                 onClick={() => window.dispatchEvent(new CustomEvent('openAuthModal'))}

@@ -41,7 +41,7 @@ const bookingValidation = [
 
 router.post('/search', authUser, transfersLimiter, searchValidation, transfersController.searchTransfers);
 router.get('/:code/details', transfersLimiter, transfersController.getTransferDetails);
-router.post('/availability', transfersLimiter, availabilityValidation, transfersController.checkAvailability);
+router.post('/availability', authUser, transfersLimiter, availabilityValidation, transfersController.checkAvailability);
 router.post('/bookings', authUser, bookingValidation, transfersController.createBooking);
 router.get('/bookings/hbx-list', authUser, transfersController.listHbxBookings);
 router.get('/bookings/:reference', authUser, transfersController.getBookingDetails);

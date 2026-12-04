@@ -411,7 +411,7 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
 });
 
 // Check availability with retry logic
-router.post('/availability', async (req, res) => {
+router.post('/availability', authUser, async (req, res) => {
   try {
     const { activityCode, modalityCode, from, to, paxes = [{ age: 30 }] } = req.body;
 

@@ -206,11 +206,8 @@ const Login = () => {
           </div>
           
           <div className="mt-6 text-center">
-            <p className="text-sm text-gray-600">
-              Don't have an account?{' '}
-              <Link to="/" className="font-medium text-blue-600 hover:text-blue-500">
-                Sign up
-              </Link>
+            <p className="text-xs text-blue-700 bg-blue-50 border border-blue-100 rounded-lg py-2 px-3">
+              Invite-only access · New accounts are issued by administrators.
             </p>
           </div>
         </div>

@@ -487,8 +487,9 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
         localStorage.setItem('token', result.data.token);
         localStorage.setItem('userData', JSON.stringify(result.data.user));
         setUser(result.data.user);
+        window.dispatchEvent(new CustomEvent('authStateChanged', { detail: { user: result.data.user, token: result.data.token } }));
         onClose();
-        Navigate(returnUrl || '/home');
+        if (returnUrl) Navigate(returnUrl);
       }
     } catch (err) {
       console.error('Google login error:', err);
@@ -571,10 +572,11 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
         setUser(user);
         localStorage.setItem('token', token);
         localStorage.setItem('userData', JSON.stringify(user));
+        window.dispatchEvent(new CustomEvent('authStateChanged', { detail: { user, token } }));
         
         console.log('✅ Saved to localStorage, closing modal');
         onClose();
-        Navigate(returnUrl || '/home');
+        if (returnUrl) Navigate(returnUrl);
       }
     } catch (error) {
       console.error("Login error:", error);

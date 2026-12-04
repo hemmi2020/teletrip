@@ -883,7 +883,7 @@ router.post('/hotels/book', ...requireAdmin, async (req, res) => {
 });
 
 // CheckRate endpoint - Re-validate pricing before booking
-router.post('/hotels/checkrate', async (req, res) => {
+router.post('/hotels/checkrate', authUser, async (req, res) => {
     try {
         const creds = getHotelbedsCredentials();
         if (!creds) {
