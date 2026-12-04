@@ -44,9 +44,10 @@ const app = express();
 // Trust proxy - IMPORTANT for rate limiting on Render
 app.set('trust proxy', 1);
 
-// Security middleware (allow cross-origin media/uploads for Frontend)
+// Security middleware (allow cross-origin media/uploads and Google OAuth popups)
 app.use(helmet({
-    crossOriginResourcePolicy: { policy: 'cross-origin' }
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' }
 }));
 
 // CORS - Must be early in middleware chain

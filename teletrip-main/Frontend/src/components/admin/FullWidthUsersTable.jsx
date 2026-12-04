@@ -8,8 +8,9 @@ import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { 
   User, Shield, Search, RefreshCw, Mail, Phone, Calendar, 
-  CheckCircle, XCircle, MoreVertical, Edit, Trash2, UserPlus, X
+  CheckCircle, XCircle, MoreVertical, Edit, Trash2, UserPlus, X, Eye
 } from 'lucide-react';
+import BulkActionsBar from '../BulkActions';
 
 export const FullWidthUsersTable = ({
   users = [],
@@ -17,9 +18,12 @@ export const FullWidthUsersTable = ({
   onRefresh,
   onToggleStatus,
   onDeleteUser,
+  onSelectUser,
   selectedIds = [],
   onSelectItem,
-  onSelectAll
+  onSelectAll,
+  onDeselectAll,
+  onBulkAction
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -51,8 +55,8 @@ export const FullWidthUsersTable = ({
 
   const filteredUsers = users.filter(u => {
     if (roleFilter === 'admin' && u.role !== 'admin' && u.role !== 'super_admin') return false;
-    if (roleFilter === 'user' && u.role !== 'user') return false;
-    if (roleFilter === 'active' && u.isActive === false && u.status === 'inactive') return false;
+    if (roleFilter === 'user' && u.role !== 'user' && u.role) return false;
+    if (roleFilter === 'active' && (u.isActive === false || u.status === 'inactive')) return false;
 
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase();
@@ -173,6 +177,16 @@ export const FullWidthUsersTable = ({
         </div>
       </div>
 
+      {/* Bulk Actions Bar */}
+      <BulkActionsBar
+        selectedCount={selectedIds.length}
+        allSelected={allSelected}
+        activeTab="users"
+        onSelectAll={() => onSelectAll && onSelectAll(filteredUsers.map(u => u._id))}
+        onDeselectAll={() => onDeselectAll && onDeselectAll()}
+        onBulkAction={onBulkAction}
+      />
+
       {/* Main Full-Width Table */}
       <div className="w-full overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
         <div className="overflow-x-auto w-full">
@@ -236,21 +250,30 @@ export const FullWidthUsersTable = ({
                       </TableCell>
 
                       <TableCell className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-sm shrink-0 border border-blue-200">
+                        <button
+                          type="button"
+                          onClick={() => onSelectUser && onSelectUser(u)}
+                          className="flex items-center gap-3 text-left group cursor-pointer"
+                        >
+                          <div className="w-9 h-9 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-sm shrink-0 border border-blue-200 group-hover:bg-blue-600 group-hover:text-white transition">
                             {initial}
                           </div>
                           <div>
-                            <span className="text-xs font-bold text-slate-900 block">{fullName}</span>
+                            <span className="text-xs font-bold text-slate-900 group-hover:text-blue-600 block transition">{fullName}</span>
                             <span className="text-[10px] text-slate-400 font-mono">ID: {u._id?.slice(-8)}</span>
                           </div>
-                        </div>
+                        </button>
                       </TableCell>
 
                       <TableCell className="px-4 py-3 text-xs">
                         <div className="flex items-center gap-1.5 text-slate-700">
                           <Mail className="w-3 h-3 text-slate-400 shrink-0" />
                           <span className="truncate max-w-[200px]">{u.email}</span>
+                          {u.isEmailVerified ? (
+                            <CheckCircle className="w-3 h-3 text-emerald-500 shrink-0" title="Email verified" />
+                          ) : (
+                            <XCircle className="w-3 h-3 text-amber-500 shrink-0" title="Email unverified" />
+                          )}
                         </div>
                         {u.phone && (
                           <div className="flex items-center gap-1.5 text-slate-500 text-[11px] mt-0.5">
@@ -291,6 +314,18 @@ export const FullWidthUsersTable = ({
 
                       <TableCell className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {onSelectUser && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => onSelectUser(u)}
+                              className="h-7 px-2.5 text-xs font-semibold text-blue-600 border-blue-200 hover:bg-blue-50"
+                              title="View profile & manage user"
+                            >
+                              <Eye className="w-3.5 h-3.5 mr-1" />
+                              Manage
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="sm"
@@ -302,7 +337,7 @@ export const FullWidthUsersTable = ({
                           {onDeleteUser && (
                             <button
                               onClick={() => onDeleteUser(u._id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition"
+                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition cursor-pointer"
                               title="Delete user"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

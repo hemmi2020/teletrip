@@ -24,6 +24,8 @@ const Login = () => {
         const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
         const payload = JSON.parse(decodeURIComponent(atob(base64).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join('')));
         const res = await axios.post(`${getApiBaseUrl()}/users/google-auth`, {
+          credential: credentialResponse.credential,
+          idToken: credentialResponse.credential,
           email: payload.email,
           fullname: { firstname: payload.given_name || payload.name?.split(' ')[0] || 'User', lastname: payload.family_name || '' },
           googleId: payload.sub,

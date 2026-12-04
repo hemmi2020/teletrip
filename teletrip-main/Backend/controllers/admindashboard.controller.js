@@ -504,9 +504,114 @@ const updateUserStatus = asyncErrorHandler(async (req, res) => {
   return ApiResponse.success(res, targetUser, `User ${nextIsActive ? 'activated' : 'deactivated'} successfully`);
 });
 
+const updateUser = asyncErrorHandler(async (req, res) => {
+  const { userId } = req.params;
+  const actorId = req.user._id || req.user.id;
+  const targetUser = await userModel.findById(userId);
+
+  if (!targetUser) {
+    return ApiResponse.error(res, 'User not found', 404);
+  }
+
+  if (targetUser.role === 'super_admin' && req.user.role !== 'super_admin') {
+    return ApiResponse.error(res, 'Only a super admin can modify a super admin account', 403);
+  }
+
+  const {
+    fullname,
+    email,
+    phone,
+    role,
+    status,
+    isActive,
+    isEmailVerified,
+    gender,
+    dateOfBirth,
+    address,
+    loyaltyPoints,
+    newPassword
+  } = req.body;
+
+  if (email && email.trim().toLowerCase() !== targetUser.email) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const existing = await userModel.findOne({ email: normalizedEmail, _id: { $ne: userId } });
+    if (existing) {
+      return ApiResponse.error(res, 'A user with this email already exists', 400);
+    }
+    targetUser.email = normalizedEmail;
+  }
+
+  if (fullname && typeof fullname === 'object') {
+    targetUser.fullname = {
+      firstname: fullname.firstname !== undefined ? String(fullname.firstname).trim() : targetUser.fullname?.firstname || '',
+      lastname: fullname.lastname !== undefined ? String(fullname.lastname).trim() : targetUser.fullname?.lastname || ''
+    };
+  }
+
+  if (phone !== undefined) targetUser.phone = String(phone).trim();
+  if (gender !== undefined) targetUser.gender = gender;
+  if (dateOfBirth !== undefined) targetUser.dateOfBirth = dateOfBirth || null;
+  if (loyaltyPoints !== undefined && !Number.isNaN(Number(loyaltyPoints))) {
+    targetUser.loyaltyPoints = Math.max(0, Number(loyaltyPoints));
+  }
+
+  if (address && typeof address === 'object') {
+    targetUser.address = {
+      ...(targetUser.address?.toObject ? targetUser.address.toObject() : (targetUser.address || {})),
+      ...address
+    };
+  }
+
+  if (typeof isEmailVerified === 'boolean') {
+    targetUser.isEmailVerified = isEmailVerified;
+  }
+
+  if (role) {
+    if (role === 'super_admin' && req.user.role !== 'super_admin') {
+      return ApiResponse.error(res, 'Only a super admin can assign the super_admin role', 403);
+    }
+    if (String(userId) === String(actorId) && role !== targetUser.role) {
+      return ApiResponse.error(res, 'You cannot change your own role', 400);
+    }
+    targetUser.role = role;
+  }
+
+  const nextStatus = typeof isActive === 'boolean' ? (isActive ? 'active' : 'inactive') : status;
+  if (nextStatus && ['active', 'inactive'].includes(nextStatus)) {
+    if (String(userId) === String(actorId) && nextStatus !== 'active') {
+      return ApiResponse.error(res, 'You cannot deactivate your own account', 400);
+    }
+    targetUser.status = nextStatus;
+    targetUser.statusChangedAt = new Date();
+    targetUser.statusChangedBy = actorId;
+  }
+
+  if (newPassword && typeof newPassword === 'string' && newPassword.trim().length >= 6) {
+    targetUser.password = await userModel.hashPassword(newPassword.trim());
+  }
+
+  await targetUser.save();
+  const safeUser = await userModel.findById(userId).select(USER_SAFE_PROJECTION).lean();
+  return ApiResponse.success(res, safeUser, 'User updated successfully');
+});
+
 const deleteUser = asyncErrorHandler(async (req, res) => {
   const { userId } = req.params;
-  const { reason } = req.body;
+  const { reason } = req.body || {};
+  const actorId = req.user._id || req.user.id;
+
+  if (String(userId) === String(actorId)) {
+    return ApiResponse.error(res, 'You cannot delete your own account', 400);
+  }
+
+  const targetUser = await userModel.findById(userId);
+  if (!targetUser) {
+    return ApiResponse.error(res, 'User not found', 404);
+  }
+
+  if (targetUser.role === 'super_admin' && req.user.role !== 'super_admin') {
+    return ApiResponse.error(res, 'Only a super admin can delete a super admin account', 403);
+  }
 
   // Check if user has active bookings (Booking schema owner field is `user`)
   const activeBookings = await Booking.countDocuments({ 
@@ -518,18 +623,13 @@ const deleteUser = asyncErrorHandler(async (req, res) => {
     return ApiResponse.error(res, 'Cannot delete user with active bookings', 400);
   }
 
-  const targetUser = await userModel.findById(userId);
-  if (!targetUser) {
-    return ApiResponse.error(res, 'User not found', 404);
-  }
-
   // Soft delete - mark as deleted and inactive instead of removing
   await userModel.findByIdAndUpdate(userId, {
     status: 'inactive',
     isDeleted: true,
     deletedAt: new Date(),
-    deletedBy: req.user._id || req.user.id,
-    deletionReason: reason
+    deletedBy: actorId,
+    deletionReason: reason || 'Admin initiated deletion'
   });
 
   return ApiResponse.success(res, null, 'User deleted successfully');
@@ -2085,6 +2185,7 @@ module.exports = {
   getDashboardOverview,
   getAllUsers,
   getUserDetails,
+  updateUser,
   updateUserStatus,
   deleteUser,
   getAllBookings,

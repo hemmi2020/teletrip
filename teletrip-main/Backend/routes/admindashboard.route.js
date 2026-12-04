@@ -168,6 +168,24 @@ router.get('/users/:userId',
 );
 
 /**
+ * @route   PUT /api/v1/admin/users/:userId
+ * @desc    Update user profile, role, status, or reset password
+ * @access  Private (Admin only)
+ */
+router.put('/users/:userId',
+  ...requireAdmin,
+  [
+    param('userId').isMongoId().withMessage('Valid user ID is required'),
+    body('email').optional({ checkFalsy: true }).isEmail().withMessage('Invalid email address'),
+    body('role').optional({ checkFalsy: true }).isIn(['user', 'admin', 'super_admin']).withMessage('Invalid role'),
+    body('status').optional({ checkFalsy: true }).isIn(['active', 'inactive']).withMessage('Invalid status'),
+    body('newPassword').optional({ checkFalsy: true }).isLength({ min: 6 }).withMessage('New password must be at least 6 characters')
+  ],
+  validateRequest,
+  adminDashboardController.updateUser
+);
+
+/**
  * @route   PUT /api/v1/admin/users/:userId/status
  * @desc    Update user status (activate/deactivate)
  * @access  Private (Admin only)
@@ -182,11 +200,10 @@ router.put('/users/:userId/status',
 /**
  * @route   DELETE /api/v1/admin/users/:userId
  * @desc    Delete user (soft delete)
- * @access  Private (Super Admin only)
+ * @access  Private (Admin & Super Admin)
  */
 router.delete('/users/:userId',
-  authUser,
-  requireRole(['super_admin']),
+  ...requireAdmin,
   userDeleteValidation,
   validateRequest,
   adminDashboardController.deleteUser

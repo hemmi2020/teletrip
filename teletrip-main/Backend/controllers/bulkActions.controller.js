@@ -11,6 +11,12 @@ exports.bulkUpdateUsers = async (req, res) => {
     const { action } = req.params;
     const { userIds } = req.body;
     const actorId = req.user?._id || req.user?.id;
+    const isSuperAdmin = req.user?.role === 'super_admin';
+
+    const filter = {
+      _id: { $in: userIds.filter(id => String(id) !== String(actorId)) },
+      ...(isSuperAdmin ? {} : { role: { $ne: 'super_admin' } })
+    };
 
     let updateData = {};
     if (action === 'activate') {
@@ -18,8 +24,8 @@ exports.bulkUpdateUsers = async (req, res) => {
     } else if (action === 'deactivate') {
       updateData = { status: 'inactive', statusChangedAt: new Date(), statusChangedBy: actorId };
     } else if (action === 'delete') {
-      await User.updateMany(
-        { _id: { $in: userIds } },
+      const delRes = await User.updateMany(
+        filter,
         {
           status: 'inactive',
           isDeleted: true,
@@ -29,12 +35,13 @@ exports.bulkUpdateUsers = async (req, res) => {
       );
       return res.json({
         success: true,
-        message: `${userIds.length} users deleted successfully`
+        message: `${delRes.modifiedCount} users deleted successfully`,
+        data: { modifiedCount: delRes.modifiedCount }
       });
     }
 
     const result = await User.updateMany(
-      { _id: { $in: userIds } },
+      filter,
       updateData
     );
 

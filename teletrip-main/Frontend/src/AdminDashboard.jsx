@@ -1313,6 +1313,12 @@ const AdminDashboard = () => {
           loading={loading}
           onToggleStatus={handleToggleUserStatus}
           onDeleteUser={handleDeleteUser}
+          onSelectUser={(u) => handleViewDetails(u, 'users')}
+          selectedIds={selectedIds}
+          onSelectItem={bulkHandlers.handleSelectItem}
+          onSelectAll={bulkHandlers.handleSelectAll}
+          onDeselectAll={bulkHandlers.handleDeselectAll}
+          onBulkAction={bulkHandlers.handleBulkAction}
           onRefresh={() => loadData()}
         />
       );
@@ -1407,6 +1413,8 @@ const AdminDashboard = () => {
         onClose={handleCloseModal} 
         user={selectedItem}
         onUpdate={handleUpdateUser}
+        onToggleStatus={handleToggleUserStatus}
+        onDeleteUser={handleDeleteUser}
       />
       <BookingDetailsModal 
         isOpen={modalType === 'bookings'} 

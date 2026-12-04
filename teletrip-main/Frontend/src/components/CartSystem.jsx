@@ -473,7 +473,7 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
       };
 
       if (!googleData.email || !googleData.googleId) {
-        setError('Google did not provide required info. Please try email signup.');
+        setError('Google did not provide required info. Please sign in with your email and password.');
         setIsLoading(false);
         return;
       }

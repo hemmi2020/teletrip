@@ -40,34 +40,59 @@ const Modal = ({ isOpen, onClose, title, children, size = 'lg' }) => {
 };
 
 // User Profile Modal
-export const UserProfileModal = ({ isOpen, onClose, user }) => {
+export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStatus, onDeleteUser }) => {
   const [isEditing, setIsEditing] = useState(false);
-  const [formData, setFormData] = useState(user || {});
+  const [saving, setSaving] = useState(false);
+  const [formData, setFormData] = useState({});
+  const [userDetails, setUserDetails] = useState(null);
   const [userBookings, setUserBookings] = useState([]);
   const [loadingBookings, setLoadingBookings] = useState(false);
 
+  const buildInitialForm = (u) => ({
+    _id: u?._id,
+    firstname: u?.fullname?.firstname || '',
+    lastname: u?.fullname?.lastname || '',
+    email: u?.email || '',
+    phone: u?.phone || '',
+    role: u?.role || 'user',
+    status: u?.status || (u?.isActive === false ? 'inactive' : 'active'),
+    isEmailVerified: Boolean(u?.isEmailVerified),
+    gender: u?.gender || '',
+    dateOfBirth: u?.dateOfBirth ? String(u.dateOfBirth).slice(0, 10) : '',
+    loyaltyPoints: u?.loyaltyPoints ?? 0,
+    address: {
+      street: u?.address?.street || '',
+      city: u?.address?.city || '',
+      state: u?.address?.state || '',
+      country: u?.address?.country || '',
+      postalCode: u?.address?.postalCode || '',
+    },
+    newPassword: '',
+  });
+
   useEffect(() => {
     if (isOpen && user?._id) {
-      fetchUserBookings();
+      setIsEditing(false);
+      setUserDetails(user);
+      setFormData(buildInitialForm(user));
+      fetchUserDetailsAndBookings();
     }
   }, [isOpen, user?._id]);
 
-  const fetchUserBookings = async () => {
+  const fetchUserDetailsAndBookings = async () => {
     setLoadingBookings(true);
     try {
-      const result = await AdminDashboardAPI.getAllBookings({ userId: user._id });
-      if (result.success) {
-        const bookings = result.data.bookings || [];
+      const [detailsRes, bookingsRes] = await Promise.all([
+        AdminDashboardAPI.getUserDetails(user._id).catch(() => null),
+        AdminDashboardAPI.getAllBookings({ userId: user._id }).catch(() => null),
+      ]);
+      if (detailsRes?.success && detailsRes.data) {
+        setUserDetails(detailsRes.data);
+        setFormData(buildInitialForm(detailsRes.data));
+      }
+      if (bookingsRes?.success) {
+        const bookings = bookingsRes.data?.bookings || [];
         setUserBookings(bookings.slice(0, 5));
-        
-        const totalSpent = bookings.reduce((sum, booking) => sum + (booking.totalAmount || 0), 0);
-        console.log('Bookings stats:', { count: bookings.length, totalSpent, bookings });
-        
-        setFormData(prev => ({
-          ...prev,
-          totalBookings: bookings.length,
-          totalSpent: totalSpent
-        }));
       }
     } finally {
       setLoadingBookings(false);
@@ -76,124 +101,255 @@ export const UserProfileModal = ({ isOpen, onClose, user }) => {
 
   if (!user) return null;
 
-  const userData = {
-    ...user,
-    fullname: user.fullname || { firstname: 'N/A', lastname: '' },
-    email: user.email || 'N/A',
-    phone: user.phone || 'Not provided',
-    dateOfBirth: user.dateOfBirth || null,
-    gender: user.gender || 'Not specified',
-    address: user.address || {},
-    isActive: user.isActive !== undefined ? user.isActive : true,
-    createdAt: user.createdAt || new Date(),
-    totalBookings: formData.totalBookings || 0,
-    totalSpent: formData.totalSpent || 0,
-    loyaltyPoints: user.loyaltyPoints || 0
+  const activeUser = userDetails || user;
+  const isActive = activeUser.isActive !== false && activeUser.status !== 'inactive';
+  const totalBookings = activeUser.stats?.totalBookings ?? userBookings.length ?? 0;
+  const totalSpent = activeUser.stats?.totalSpent ?? userBookings.reduce((sum, b) => sum + (b.totalAmount || 0), 0);
+
+  const handleSave = async () => {
+    if (!onUpdate) return;
+    setSaving(true);
+    try {
+      await onUpdate({
+        _id: activeUser._id,
+        fullname: { firstname: formData.firstname, lastname: formData.lastname },
+        email: formData.email,
+        phone: formData.phone,
+        role: formData.role,
+        status: formData.status,
+        isEmailVerified: formData.isEmailVerified,
+        gender: formData.gender || undefined,
+        dateOfBirth: formData.dateOfBirth || null,
+        loyaltyPoints: Number(formData.loyaltyPoints) || 0,
+        address: formData.address,
+        ...(formData.newPassword?.trim() ? { newPassword: formData.newPassword.trim() } : {}),
+      });
+      setIsEditing(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="User Profile Details" size="xl">
+    <Modal isOpen={isOpen} onClose={onClose} title="User Profile & Management" size="xl">
       <div className="space-y-6">
         {/* Header Section */}
-        <div className="flex items-start gap-6 p-6 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg">
-          <div className="w-24 h-24 bg-blue-600 rounded-full flex items-center justify-center text-white text-3xl font-bold">
-            {userData.fullname?.firstname?.charAt(0) || 'U'}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-5 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-xl border border-blue-100">
+          <div className="w-16 h-16 bg-blue-600 rounded-full flex items-center justify-center text-white text-2xl font-bold shrink-0">
+            {(activeUser.fullname?.firstname?.[0] || activeUser.email?.[0] || 'U').toUpperCase()}
           </div>
-          <div className="flex-1">
-            <h2 className="text-2xl font-bold text-gray-900">
-              {userData.fullname?.firstname} {userData.fullname?.lastname}
+          <div className="flex-1 min-w-0">
+            <h2 className="text-xl font-bold text-gray-900 truncate">
+              {activeUser.fullname?.firstname || 'N/A'} {activeUser.fullname?.lastname || ''}
             </h2>
-            <p className="text-gray-600">{userData.email}</p>
-            <div className="flex items-center gap-4 mt-2">
-              <span className={`px-3 py-1 rounded-full text-sm font-medium ${
-                userData.isActive ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+            <p className="text-sm text-gray-600 truncate">{activeUser.email}</p>
+            <div className="flex flex-wrap items-center gap-2 mt-2">
+              <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                isActive ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
               }`}>
-                {userData.isActive ? 'Active' : 'Inactive'}
+                {isActive ? 'Active' : 'Inactive'}
               </span>
-              <span className="text-sm text-gray-500">
-                Member since {new Date(userData.createdAt).toLocaleDateString()}
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800 uppercase">
+                {(activeUser.role || 'user').replace('_', ' ')}
+              </span>
+              <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                activeUser.isEmailVerified ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+              }`}>
+                {activeUser.isEmailVerified ? 'Email Verified' : 'Email Unverified'}
+              </span>
+              <span className="text-xs text-gray-500">
+                Joined {activeUser.createdAt ? new Date(activeUser.createdAt).toLocaleDateString() : 'N/A'}
               </span>
             </div>
           </div>
-          <button
-            onClick={() => setIsEditing(!isEditing)}
-            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2"
-          >
-            {isEditing ? <Save className="w-4 h-4" /> : <Edit className="w-4 h-4" />}
-            {isEditing ? 'Save' : 'Edit'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!isEditing ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsEditing(true)}
+                  className="px-3.5 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit className="w-3.5 h-3.5" />
+                  Edit Profile
+                </button>
+                {onToggleStatus && (
+                  <button
+                    type="button"
+                    onClick={() => { onToggleStatus(activeUser._id, !isActive); onClose(); }}
+                    className={`px-3.5 py-2 text-xs font-semibold rounded-lg border cursor-pointer ${
+                      isActive
+                        ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {isActive ? 'Deactivate' : 'Activate'}
+                  </button>
+                )}
+                {onDeleteUser && (
+                  <button
+                    type="button"
+                    onClick={() => { onDeleteUser(activeUser._id); onClose(); }}
+                    className="px-3.5 py-2 bg-red-50 text-red-700 border border-red-200 text-xs font-semibold rounded-lg hover:bg-red-100 cursor-pointer"
+                  >
+                    Delete
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => { setIsEditing(false); setFormData(buildInitialForm(activeUser)); }}
+                  className="px-3.5 py-2 bg-gray-100 text-gray-700 text-xs font-semibold rounded-lg hover:bg-gray-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSave}
+                  className="px-3.5 py-2 bg-blue-600 text-white text-xs font-semibold rounded-lg hover:bg-blue-700 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  {saving ? 'Saving...' : 'Save Changes'}
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
-        {/* Personal Information */}
-        <div className="grid grid-cols-2 gap-6">
-          <div className="space-y-4">
-            <h3 className="text-lg font-semibold text-gray-900">Personal Information</h3>
-            <div className="space-y-3">
-              <div className="flex items-center gap-3">
-                <Phone className="w-5 h-5 text-gray-400" />
-                {isEditing ? (
-                  <input
-                    type="tel"
-                    value={formData.phone || ''}
-                    onChange={(e) => setFormData({...formData, phone: e.target.value})}
-                    className="flex-1 px-3 py-2 border rounded-lg"
-                  />
-                ) : (
-                  <span>{userData.phone}</span>
-                )}
-              </div>
-              <div className="flex items-center gap-3">
-                <Calendar className="w-5 h-5 text-gray-400" />
-                <span>{userData.dateOfBirth ? new Date(userData.dateOfBirth).toLocaleDateString() : 'Not provided'}</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <User className="w-5 h-5 text-gray-400" />
-                <span>{userData.gender}</span>
-              </div>
+        {/* Account & Personal Information */}
+        {isEditing ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-gray-50 rounded-xl border border-gray-200">
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">First Name</label>
+              <input type="text" value={formData.firstname} onChange={(e) => setFormData({ ...formData, firstname: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Last Name</label>
+              <input type="text" value={formData.lastname} onChange={(e) => setFormData({ ...formData, lastname: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Email</label>
+              <input type="email" value={formData.email} onChange={(e) => setFormData({ ...formData, email: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Phone</label>
+              <input type="tel" value={formData.phone} onChange={(e) => setFormData({ ...formData, phone: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Role</label>
+              <select value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white">
+                <option value="user">Customer (user)</option>
+                <option value="admin">Admin</option>
+                <option value="super_admin">Super Admin</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Account Status</label>
+              <select value={formData.status} onChange={(e) => setFormData({ ...formData, status: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white">
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Gender</label>
+              <select value={formData.gender} onChange={(e) => setFormData({ ...formData, gender: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white">
+                <option value="">Not specified</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Date of Birth</label>
+              <input type="date" value={formData.dateOfBirth} onChange={(e) => setFormData({ ...formData, dateOfBirth: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Loyalty Points</label>
+              <input type="number" min="0" value={formData.loyaltyPoints} onChange={(e) => setFormData({ ...formData, loyaltyPoints: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Reset Password (optional, min 6 chars)</label>
+              <input type="password" minLength={6} placeholder="Leave blank to keep current" value={formData.newPassword} onChange={(e) => setFormData({ ...formData, newPassword: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
+            </div>
+            <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <input type="text" placeholder="Street Address" value={formData.address.street} onChange={(e) => setFormData({ ...formData, address: { ...formData.address, street: e.target.value } })} className="px-3 py-2 text-sm border rounded-lg bg-white" />
+              <input type="text" placeholder="City" value={formData.address.city} onChange={(e) => setFormData({ ...formData, address: { ...formData.address, city: e.target.value } })} className="px-3 py-2 text-sm border rounded-lg bg-white" />
+              <input type="text" placeholder="State / Province" value={formData.address.state} onChange={(e) => setFormData({ ...formData, address: { ...formData.address, state: e.target.value } })} className="px-3 py-2 text-sm border rounded-lg bg-white" />
+              <input type="text" placeholder="Country" value={formData.address.country} onChange={(e) => setFormData({ ...formData, address: { ...formData.address, country: e.target.value } })} className="px-3 py-2 text-sm border rounded-lg bg-white" />
+            </div>
+            <div className="md:col-span-2 flex items-center gap-2 pt-1">
+              <input
+                id="user-email-verified"
+                type="checkbox"
+                checked={formData.isEmailVerified}
+                onChange={(e) => setFormData({ ...formData, isEmailVerified: e.target.checked })}
+                className="w-4 h-4 text-blue-600 rounded"
+              />
+              <label htmlFor="user-email-verified" className="text-sm font-medium text-gray-700 cursor-pointer">
+                Mark email as verified
+              </label>
             </div>
           </div>
-
-          <div className="space-y-4">
-            <h3 className="text-lg font-semibold text-gray-900">Address</h3>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-3">
-              <div className="flex items-start gap-3">
-                <MapPin className="w-5 h-5 text-gray-400 mt-1" />
+              <h3 className="text-base font-semibold text-gray-900">Personal Information</h3>
+              <div className="space-y-2.5 text-sm text-gray-700">
+                <div className="flex items-center gap-3">
+                  <Phone className="w-4 h-4 text-gray-400" />
+                  <span>{activeUser.phone || 'Not provided'}</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <Calendar className="w-4 h-4 text-gray-400" />
+                  <span>{activeUser.dateOfBirth ? new Date(activeUser.dateOfBirth).toLocaleDateString() : 'Not provided'}</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <User className="w-4 h-4 text-gray-400" />
+                  <span className="capitalize">{activeUser.gender || 'Not specified'}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <h3 className="text-base font-semibold text-gray-900">Address</h3>
+              <div className="flex items-start gap-3 text-sm text-gray-700">
+                <MapPin className="w-4 h-4 text-gray-400 mt-0.5" />
                 <div>
-                  <p>{userData.address?.street || 'No address'}</p>
-                  <p>{userData.address?.city || 'N/A'}, {userData.address?.state || 'N/A'}</p>
-                  <p>{userData.address?.country || 'N/A'} - {userData.address?.postalCode || 'N/A'}</p>
+                  <p>{activeUser.address?.street || 'No street address'}</p>
+                  <p>{activeUser.address?.city || 'N/A'}, {activeUser.address?.state || 'N/A'}</p>
+                  <p>{activeUser.address?.country || 'N/A'} {activeUser.address?.postalCode ? `- ${activeUser.address.postalCode}` : ''}</p>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Booking History */}
         <div>
-          <h3 className="text-lg font-semibold text-gray-900 mb-4">Booking History</h3>
-          <div className="space-y-3">
+          <h3 className="text-base font-semibold text-gray-900 mb-3">Recent Bookings</h3>
+          <div className="space-y-2.5">
             {loadingBookings ? (
-              <div className="flex justify-center py-8">
+              <div className="flex justify-center py-6">
                 <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
               </div>
             ) : userBookings.length > 0 ? (
               userBookings.map((booking, index) => (
-                <div key={index} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+                <div key={booking._id || index} className="flex items-center justify-between p-3.5 bg-gray-50 rounded-lg">
                   <div className="flex items-center gap-3">
                     <Package className="w-5 h-5 text-blue-600" />
                     <div>
-                      <p className="font-medium">
-                        {booking.hotelBooking?.hotelName || booking.hotelName || booking.hotelId?.name || 'Hotel Booking'}
+                      <p className="font-medium text-sm">
+                        {booking.hotelBooking?.hotelName || booking.hotelName || booking.hotelId?.name || 'Booking'}
                       </p>
-                      <p className="text-sm text-gray-500">
-                        {booking.createdAt ? new Date(booking.createdAt).toLocaleDateString() : 'N/A'}
-                      </p>
-                      <p className="text-xs text-gray-400">
-                        Ref: {booking.bookingReference || booking._id?.slice(-8) || 'N/A'}
+                      <p className="text-xs text-gray-500">
+                        {booking.createdAt ? new Date(booking.createdAt).toLocaleDateString() : 'N/A'} • Ref: {booking.bookingReference || booking._id?.slice(-8) || 'N/A'}
                       </p>
                     </div>
                   </div>
-                  <span className={`px-3 py-1 rounded-full text-sm ${
+                  <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
                     booking.status === 'completed' || booking.status === 'confirmed' ? 
                       'bg-green-100 text-green-800' : 
                     booking.status === 'pending' ? 
@@ -205,7 +361,7 @@ export const UserProfileModal = ({ isOpen, onClose, user }) => {
                 </div>
               ))
             ) : (
-              <p className="text-gray-500 text-center py-8">No bookings yet</p>
+              <p className="text-gray-500 text-sm text-center py-6 bg-gray-50 rounded-lg">No bookings yet</p>
             )}
           </div>
         </div>
@@ -213,16 +369,16 @@ export const UserProfileModal = ({ isOpen, onClose, user }) => {
         {/* Statistics */}
         <div className="grid grid-cols-3 gap-4">
           <div className="p-4 bg-blue-50 rounded-lg">
-            <p className="text-sm text-gray-600">Total Bookings</p>
-            <p className="text-2xl font-bold text-blue-600">{userData.totalBookings}</p>
+            <p className="text-xs text-gray-600">Total Bookings</p>
+            <p className="text-2xl font-bold text-blue-600">{totalBookings}</p>
           </div>
           <div className="p-4 bg-green-50 rounded-lg">
-            <p className="text-sm text-gray-600">Total Spent</p>
-            <p className="text-2xl font-bold text-green-600">PKR {userData.totalSpent?.toLocaleString()}</p>
+            <p className="text-xs text-gray-600">Total Spent</p>
+            <p className="text-2xl font-bold text-green-600">PKR {Number(totalSpent || 0).toLocaleString()}</p>
           </div>
           <div className="p-4 bg-purple-50 rounded-lg">
-            <p className="text-sm text-gray-600">Loyalty Points</p>
-            <p className="text-2xl font-bold text-purple-600">{userData.loyaltyPoints}</p>
+            <p className="text-xs text-gray-600">Loyalty Points</p>
+            <p className="text-2xl font-bold text-purple-600">{activeUser.loyaltyPoints || 0}</p>
           </div>
         </div>
       </div>
