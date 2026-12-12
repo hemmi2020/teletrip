@@ -979,8 +979,8 @@ export const HotelDetailModal = ({
                                       );
                                     })()}
 
-                                    {/* Cancellation date details */}
-                                    {rate.cancellationPolicies && rate.cancellationPolicies.length > 0 && (
+                                    {/* Cancellation date details (hidden for Non-Refundable bookings) */}
+                                    {rate.rateClass !== 'NRF' && rate.cancellationPolicies && rate.cancellationPolicies.length > 0 && (
                                       <div className="text-[11px] text-gray-600 flex items-start gap-1.5">
                                         <Clock className="w-3 h-3 text-gray-400 flex-shrink-0 mt-0.5" />
                                         <span className="whitespace-normal break-words leading-relaxed">
@@ -1102,6 +1102,56 @@ export const HotelDetailModal = ({
                   </div>
                 )}
               </div>
+
+              {/* Inline Action Bar inside Rooms tab when a room is selected (or multi-room) */}
+              {((isMultiRoom && Object.keys(roomSelections || {}).length > 0) || (!isMultiRoom && Boolean(selectedSingleRate?.rate))) && (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-bold text-emerald-700 block">
+                      {isMultiRoom
+                        ? `Selected ${Object.keys(roomSelections || {}).length} of ${roomConfigs.length} rooms`
+                        : `✓ Selected: ${selectedSingleRate.room.name}`}
+                    </span>
+                    <span className="text-lg font-black text-blue-700">
+                      PKR {(isMultiRoom ? multiRoomTotal : getRatePkr(selectedSingleRate.rate)).toLocaleString()}
+                    </span>
+                  </div>
+                  {isMultiRoom ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onMultiRoomAddToCart) {
+                          onMultiRoomAddToCart(hotel, roomSelections, roomConfigs);
+                        }
+                      }}
+                      disabled={!allRoomsSelected}
+                      className={`px-5 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                        allRoomsSelected
+                          ? 'bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white'
+                          : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                      }`}
+                    >
+                      <ShoppingCart className="w-4 h-4" />
+                      Add All {roomConfigs.length} Rooms
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (onAddToCart) {
+                          onAddToCart(hotel, selectedSingleRate.room, selectedSingleRate.rate);
+                        }
+                      }}
+                      className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <ShoppingCart className="w-4 h-4" />
+                      Add to Cart
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1503,8 +1553,8 @@ export const HotelDetailModal = ({
         </div>
         </div>
 
-        {/* ── STICKY BOTTOM DOCK (Hidden until user selects a room) ── */}
-        {((isMultiRoom && Object.keys(roomSelections || {}).length > 0 && multiRoomTotal > 0) || (!isMultiRoom && Boolean(selectedSingleRate?.rate))) && (() => {
+        {/* ── STICKY BOTTOM DOCK (Shown on non-Rooms tabs so user can return to Rooms tab) ── */}
+        {activeTab !== 'rooms' && ((isMultiRoom && Object.keys(roomSelections || {}).length > 0 && multiRoomTotal > 0) || (!isMultiRoom && Boolean(selectedSingleRate?.rate))) && (() => {
           const singleTotal = selectedSingleRate?.rate ? getRatePkr(selectedSingleRate.rate) : startingPrice;
           const summaryTotal = isMultiRoom ? multiRoomTotal : singleTotal;
           const summaryCrossout = dummyDiscountPercentage > 0 ? getCrossoutPrice(summaryTotal, hotel) : null;
@@ -1529,6 +1579,7 @@ export const HotelDetailModal = ({
             </div>
           );
         })()}
+        {activeTab !== 'rooms' && (
         <div className="flex-shrink-0 p-3 px-4 sm:p-4 sm:px-6 bg-white border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
           {isMultiRoom ? (
             <>
@@ -1654,6 +1705,7 @@ export const HotelDetailModal = ({
             </>
           )}
         </div>
+        )}
       </div>
 
       {/* ── INTERACTIVE MAP MODAL POPUP (Triggered by "View on Map" button) ── */}

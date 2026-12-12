@@ -53,6 +53,7 @@ import logo from './images/Telitrip-Logo.png';
 import { format, addDays } from "date-fns";
 import { TOP_HOTELS, TOP_DESTINATIONS } from "./utils/instantSearchData";
 import { getApiUrl } from "./utils/apiConfig";
+import { formatFullDate } from "./utils/dateFormat";
 
 export const HOTEL_PLACEHOLDER_IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 500' width='800' height='500'%3E%3Crect width='100%25' height='100%25' fill='%23f1f5f9'/%3E%3Cg fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' transform='translate(360, 170)'%3E%3Cpath d='M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18'/%3E%3Cpath d='M18 10h4a2 2 0 0 1 2 2v10'/%3E%3Cpath d='M2 14h4v8'/%3E%3Cpath d='M10 6h4'/%3E%3Cpath d='M10 10h4'/%3E%3Cpath d='M10 14h4'/%3E%3Cpath d='M10 18h4'/%3E%3C/g%3E%3Ctext x='400' y='265' fill='%23475569' font-family='system-ui, -apple-system, sans-serif' font-size='15' font-weight='700' text-anchor='middle'%3EPhoto Available Soon%3C/text%3E%3Ctext x='400' y='288' fill='%2394a3b8' font-family='system-ui, -apple-system, sans-serif' font-size='12' font-weight='500' text-anchor='middle'%3ETelitrip Verified Property%3C/text%3E%3C/svg%3E";
 
@@ -665,15 +666,7 @@ const HotelSearchResults = () => {
     // Get the most recent/relevant policy
     const policy = sortedPolicies[0];
 
-    // Format the date
-    const formatDate = (dateString) => {
-      const date = new Date(dateString);
-      return date.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit'
-      });
-    };
+    const formatDate = (dateString) => formatFullDate(dateString);
 
     const amount = parseFloat(policy.amountPkr ?? policy.amount ?? 0) || 0;
     const isPkrPolicy = policy.amountPkr !== undefined || policy.currency === 'PKR';
@@ -1549,14 +1542,7 @@ const HotelSearchResults = () => {
 
   const formatReadableDate = (dateStr) => {
     if (!dateStr) return "";
-    try {
-      const d = new Date(dateStr);
-      return !isNaN(d.getTime())
-        ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
-        : dateStr;
-    } catch {
-      return dateStr;
-    }
+    return formatFullDate(dateStr, dateStr);
   };
 
   const handleShiftDates = (days) => {
@@ -1675,7 +1661,7 @@ const HotelSearchResults = () => {
                   {searchParams.get("hotelName") ? ` · "${searchParams.get("hotelName")}"` : ''}
                 </div>
                 <div className="text-xs text-gray-500 truncate flex items-center gap-1.5 flex-wrap">
-                  <span>{searchParams.get("checkIn")} → {searchParams.get("checkOut")}</span>
+                  <span>{formatFullDate(searchParams.get("checkIn"), searchParams.get("checkIn"))} → {formatFullDate(searchParams.get("checkOut"), searchParams.get("checkOut"))}</span>
                   <span>·</span>
                   <span>{searchParams.get("adults") || 2} Adults{searchParams.get("children") && searchParams.get("children") !== "0" ? `, ${searchParams.get("children")} Children` : ''}</span>
                   <span>·</span>
@@ -2062,7 +2048,7 @@ const HotelSearchResults = () => {
                     {[
                       { value: "", label: "All", count: hotels.length },
                       { value: "free", label: "Free cancellation", count: filterCounts.freeCancellation },
-                      { value: "partial", label: "Partial cancellation fees", count: filterCounts.partialCancellation },
+                      ...(filterCounts.partialCancellation > 0 ? [{ value: "partial", label: "Partial cancellation fees", count: filterCounts.partialCancellation }] : []),
                       { value: "nonrefundable", label: "Non refundable", count: filterCounts.nonRefundable },
                       { value: "notavailable", label: "Fees not available", count: filterCounts.noCancellationInfo },
                     ].map(opt => (
@@ -2213,8 +2199,22 @@ const HotelSearchResults = () => {
           <div className="lg:col-span-8 xl:col-span-9 space-y-4">
             {/* Sleek Space-Saving Unified Toolbar: Sort Selector + Quick Filter Chips + View Mode Switcher */}
             <div className="flex items-center justify-between gap-2.5 py-1.5 px-0.5 sm:px-1 bg-slate-50/95 backdrop-blur-xs sticky top-20 z-30">
-              {/* Left: Sort Selector */}
+              {/* Left: Mobile Filter Trigger + Sort Selector */}
               <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowMobileFilters(true)}
+                  aria-label="Open filters"
+                  className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-xs cursor-pointer transition-colors"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Filters</span>
+                  {activeFilterCount > 0 && (
+                    <span className="bg-white text-blue-600 text-[10px] font-black rounded-full min-w-[18px] h-[18px] px-1 flex items-center justify-center">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
                 <span className="text-xs font-bold text-slate-500 hidden sm:inline">Sort:</span>
                 <div className="relative flex items-center">
                   <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 absolute left-2.5 pointer-events-none" />
@@ -3048,29 +3048,6 @@ const HotelSearchResults = () => {
         </div>
       </main>
 
-      {/* Floating Mobile Filter FAB */}
-      <button
-        type="button"
-        onClick={() => setShowMobileFilters(true)}
-        style={{
-          position: 'fixed', bottom: 'calc(76px + env(safe-area-inset-bottom, 12px))', right: 16, zIndex: 120,
-          alignItems: 'center', gap: 8,
-          background: 'linear-gradient(to right, #2563eb, #042770)', color: '#fff',
-          padding: '10px 18px', borderRadius: 99,
-          boxShadow: '0 4px 16px rgba(37,99,235,0.4)',
-          border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 13,
-        }}
-        className="lg:hidden flex items-center"
-      >
-        <SlidersHorizontal className="w-4 h-4" />
-        <span>Filters</span>
-        {activeFilterCount > 0 && (
-          <span className="bg-white text-blue-600 text-[11px] font-black rounded-full w-5 h-5 flex items-center justify-center">
-            {activeFilterCount}
-          </span>
-        )}
-      </button>
-
       {/* Mobile Filters Sheet */}
       <MobileFilters
         isOpen={showMobileFilters}
@@ -3179,7 +3156,7 @@ const HotelSearchResults = () => {
             value: selectedCancellation, onChange: setSelectedCancellation,
             options: [
               { value: 'free', label: 'Free cancellation', count: filterCounts.freeCancellation },
-              { value: 'partial', label: 'Partial refund', count: filterCounts.partialCancellation },
+              ...(filterCounts.partialCancellation > 0 ? [{ value: 'partial', label: 'Partial refund', count: filterCounts.partialCancellation }] : []),
               { value: 'nonrefundable', label: 'Non-refundable', count: filterCounts.nonRefundable },
             ],
           },

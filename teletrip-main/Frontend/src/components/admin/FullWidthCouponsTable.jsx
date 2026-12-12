@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import axios from 'axios';
 import { 
   Tag, Plus, Search, RefreshCw, Trash2, Edit2, 
   CheckCircle, XCircle, AlertCircle, Copy, Check, 
-  Calendar, DollarSign, Percent, Clock, X, Save
+  Calendar, DollarSign, Percent, Clock, X, Save, MapPin, Building2
 } from 'lucide-react';
 import { AdminDashboardAPI, formatDate } from '../../services/adminApi';
+import { getApiUrl } from '../../utils/apiConfig';
 
 const STATUS_FILTERS = [
   { id: 'all', label: 'All Coupons' },
@@ -36,8 +38,52 @@ export default function FullWidthCouponsTable({ showToast }) {
     validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     usageLimit: 100,
     applicableDestinations: '',
+    conditionScope: 'all',
+    applicableCities: [],
+    applicableHotels: [],
+    priceIncreasePercentage: 0,
     isActive: true
   });
+
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityResults, setCityResults] = useState([]);
+  const [hotelQuery, setHotelQuery] = useState('');
+  const [hotelResults, setHotelResults] = useState([]);
+
+  useEffect(() => {
+    if (formData.conditionScope === 'all' || cityQuery.trim().length < 2) {
+      setCityResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await axios.get(`${getApiUrl()}/locations/search?q=${encodeURIComponent(cityQuery.trim())}`);
+        const raw = res.data?.success && Array.isArray(res.data.data) ? res.data.data : (Array.isArray(res.data) ? res.data : []);
+        setCityResults(raw.filter((loc) => loc.type !== 'hotel' && !loc.hotelCode).slice(0, 8));
+      } catch {
+        setCityResults([]);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [cityQuery, formData.conditionScope]);
+
+  useEffect(() => {
+    if (formData.conditionScope === 'all' || hotelQuery.trim().length < 2) {
+      setHotelResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await axios.get(`${getApiUrl()}/hotels/search-by-name?q=${encodeURIComponent(hotelQuery.trim())}`);
+        if (res.data?.success && Array.isArray(res.data.data)) {
+          setHotelResults(res.data.data.slice(0, 8));
+        }
+      } catch {
+        setHotelResults([]);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [hotelQuery, formData.conditionScope]);
 
   const fetchCoupons = useCallback(async () => {
     setLoading(true);
@@ -84,6 +130,10 @@ export default function FullWidthCouponsTable({ showToast }) {
         validUntil: coupon.validUntil ? new Date(coupon.validUntil).toISOString().split('T')[0] : '',
         usageLimit: coupon.usageLimit || 100,
         applicableDestinations: Array.isArray(coupon.applicableDestinations) ? coupon.applicableDestinations.join(', ') : '',
+        conditionScope: coupon.conditionScope || ((coupon.applicableCities?.length || coupon.applicableHotels?.length) ? 'custom' : 'all'),
+        applicableCities: Array.isArray(coupon.applicableCities) ? coupon.applicableCities : [],
+        applicableHotels: Array.isArray(coupon.applicableHotels) ? coupon.applicableHotels : [],
+        priceIncreasePercentage: coupon.priceIncreasePercentage ?? 0,
         isActive: coupon.isActive !== false
       });
     } else {
@@ -100,9 +150,17 @@ export default function FullWidthCouponsTable({ showToast }) {
         validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
         usageLimit: 100,
         applicableDestinations: '',
+        conditionScope: 'all',
+        applicableCities: [],
+        applicableHotels: [],
+        priceIncreasePercentage: 0,
         isActive: true
       });
     }
+    setCityQuery('');
+    setCityResults([]);
+    setHotelQuery('');
+    setHotelResults([]);
     setIsModalOpen(true);
   };
 
@@ -147,6 +205,10 @@ export default function FullWidthCouponsTable({ showToast }) {
         ...formData,
         code: formData.code.trim().toUpperCase(),
         maxDiscountAmount: formData.maxDiscountAmount ? Number(formData.maxDiscountAmount) : null,
+        priceIncreasePercentage: Number(formData.priceIncreasePercentage) || 0,
+        conditionScope: formData.conditionScope || 'all',
+        applicableCities: Array.isArray(formData.applicableCities) ? formData.applicableCities : [],
+        applicableHotels: Array.isArray(formData.applicableHotels) ? formData.applicableHotels : [],
         applicableDestinations: formData.applicableDestinations
           ? formData.applicableDestinations.split(',').map((d) => d.trim()).filter(Boolean)
           : []
@@ -316,6 +378,16 @@ export default function FullWidthCouponsTable({ showToast }) {
                             </div>
                           ) : (
                             <div className="text-gray-400 italic">No cap</div>
+                          )}
+                          {Number(coupon.priceIncreasePercentage) > 0 && (
+                            <div className="text-amber-700 font-semibold">
+                              Price Increase: +{coupon.priceIncreasePercentage}%
+                            </div>
+                          )}
+                          {(coupon.applicableCities?.length > 0 || coupon.applicableHotels?.length > 0) && (
+                            <div className="text-purple-700 truncate max-w-[200px]" title={[...(coupon.applicableCities || []), ...(coupon.applicableHotels || [])].join(', ')}>
+                              Scope: {[...(coupon.applicableCities || []), ...(coupon.applicableHotels || [])].join(', ')}
+                            </div>
                           )}
                         </div>
                       </td>
@@ -542,6 +614,168 @@ export default function FullWidthCouponsTable({ showToast }) {
                   onChange={(e) => setFormData({ ...formData, applicableDestinations: e.target.value })}
                   className="w-full px-3 py-2 text-xs border border-gray-300 rounded-lg focus:ring-1 focus:ring-purple-500 focus:outline-none"
                 />
+              </div>
+
+              {/* Conditional Price Increase & City / Hotel Targeting (matches Dummy Crossout Discount scope UI) */}
+              <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="block font-bold text-gray-800 text-xs">Conditional Price Increase (%)</label>
+                    <p className="text-[10px] text-gray-500">Increase base price for matched cities/hotels before applying promo discount</p>
+                  </div>
+                  <span className="text-xs font-black text-amber-700 bg-amber-100 px-2 py-0.5 rounded">
+                    +{formData.priceIncreasePercentage || 0}%
+                  </span>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.5"
+                  value={formData.priceIncreasePercentage}
+                  onChange={(e) => setFormData({ ...formData, priceIncreasePercentage: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })}
+                  className="w-full px-3 py-2 text-xs border border-amber-300 bg-white rounded-lg focus:ring-1 focus:ring-amber-500 focus:outline-none"
+                />
+
+                <div className="space-y-2 pt-1">
+                  <label className="block text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                    Apply Condition Scope
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { id: 'all', label: 'All Cities & Hotels' },
+                      { id: 'custom', label: 'Selected Cities / Hotels' }
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setFormData({ ...formData, conditionScope: opt.id })}
+                        className={`px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors cursor-pointer ${
+                          (opt.id === 'all' ? formData.conditionScope === 'all' : formData.conditionScope !== 'all')
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {formData.conditionScope !== 'all' && (
+                  <div className="space-y-3 pt-1">
+                    {/* Selected Cities Search */}
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-semibold text-gray-700">Target Cities</label>
+                      {formData.applicableCities.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {formData.applicableCities.map((city) => (
+                            <span key={city} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold">
+                              <MapPin className="w-3 h-3" />
+                              {city}
+                              <button
+                                type="button"
+                                onClick={() => setFormData((prev) => ({ ...prev, applicableCities: prev.applicableCities.filter((c) => c !== city) }))}
+                                className="hover:text-red-600 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5" />
+                        <input
+                          type="text"
+                          value={cityQuery}
+                          onChange={(e) => setCityQuery(e.target.value)}
+                          placeholder="Search city or destination (e.g. Dubai, Makkah)..."
+                          className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500"
+                        />
+                        {cityResults.length > 0 && (
+                          <div className="absolute z-30 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-40 overflow-y-auto">
+                            {cityResults.map((loc, idx) => {
+                              const label = loc.name || loc.city || loc.destinationName || loc.code;
+                              const val = loc.name || loc.code;
+                              return (
+                                <button
+                                  key={`${val}-${idx}`}
+                                  type="button"
+                                  onClick={() => {
+                                    if (val && !formData.applicableCities.includes(val)) {
+                                      setFormData((prev) => ({ ...prev, applicableCities: [...prev.applicableCities, val] }));
+                                    }
+                                    setCityQuery('');
+                                    setCityResults([]);
+                                  }}
+                                  className="w-full text-left px-3 py-2 text-xs hover:bg-amber-50 flex items-center justify-between border-b border-gray-100 last:border-0 cursor-pointer"
+                                >
+                                  <span className="font-semibold text-gray-800">{label}</span>
+                                  <span className="text-[10px] text-gray-400">{loc.country || loc.code || ''}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Selected Hotels Search */}
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-semibold text-gray-700">Target Hotels</label>
+                      {formData.applicableHotels.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {formData.applicableHotels.map((h) => (
+                            <span key={h} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-semibold">
+                              <Building2 className="w-3 h-3" />
+                              {h}
+                              <button
+                                type="button"
+                                onClick={() => setFormData((prev) => ({ ...prev, applicableHotels: prev.applicableHotels.filter((item) => item !== h) }))}
+                                className="hover:text-red-600 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5" />
+                        <input
+                          type="text"
+                          value={hotelQuery}
+                          onChange={(e) => setHotelQuery(e.target.value)}
+                          placeholder="Search hotel name (e.g. Towers Rotana, Atlantis)..."
+                          className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500"
+                        />
+                        {hotelResults.length > 0 && (
+                          <div className="absolute z-30 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-40 overflow-y-auto">
+                            {hotelResults.map((h, idx) => (
+                              <button
+                                key={`${h.code || h.name}-${idx}`}
+                                type="button"
+                                onClick={() => {
+                                  const val = h.name || h.code;
+                                  if (val && !formData.applicableHotels.includes(val)) {
+                                    setFormData((prev) => ({ ...prev, applicableHotels: [...prev.applicableHotels, val] }));
+                                  }
+                                  setHotelQuery('');
+                                  setHotelResults([]);
+                                }}
+                                className="w-full text-left px-3 py-2 text-xs hover:bg-amber-50 flex items-center justify-between border-b border-gray-100 last:border-0 cursor-pointer"
+                              >
+                                <span className="font-semibold text-gray-800 truncate">{h.name}</span>
+                                <span className="text-[10px] text-gray-400 shrink-0 ml-2">{h.city || h.destinationName || h.code}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2 pt-2">

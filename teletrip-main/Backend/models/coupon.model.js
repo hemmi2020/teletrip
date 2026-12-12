@@ -66,6 +66,25 @@ const couponSchema = new mongoose.Schema({
     type: String,
     trim: true
   }],
+  conditionScope: {
+    type: String,
+    enum: ['all', 'city', 'hotel', 'custom'],
+    default: 'all'
+  },
+  applicableCities: [{
+    type: String,
+    trim: true
+  }],
+  applicableHotels: [{
+    type: String,
+    trim: true
+  }],
+  priceIncreasePercentage: {
+    type: Number,
+    default: 0,
+    min: 0,
+    max: 100
+  },
   createdBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'user'

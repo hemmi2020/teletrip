@@ -60,7 +60,7 @@ describe("Cart & Checkout Hold Timer", () => {
     localStorage.clear();
   });
 
-  it("persists remaining hold seconds in SlideOutCart and clears cart on 00:00 expiry", () => {
+  it("persists remaining hold seconds in SlideOutCart, disables expired products on 00:00, and removes them when adding a new item", () => {
     localStorage.setItem(
       "cart",
       JSON.stringify([
@@ -98,7 +98,11 @@ describe("Cart & Checkout Hold Timer", () => {
     });
 
     expect(screen.getByText(/Your 15-minute hold expired/i)).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem("cart") || "[]")).toHaveLength(0);
+    expect(screen.getByText(/Expired · Disabled/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Checkout/i })).toBeDisabled();
+    const storedAfterExpiry = JSON.parse(localStorage.getItem("cart") || "[]");
+    expect(storedAfterExpiry).toHaveLength(1);
+    expect(storedAfterExpiry[0].isExpired).toBe(true);
   });
 
   it("stays on Checkout and displays Booking Hold Expired modal instead of redirecting to /home", async () => {

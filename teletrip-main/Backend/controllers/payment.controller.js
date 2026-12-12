@@ -2202,6 +2202,24 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     }
   }
 
+  // Enforce maximum 2 unpaid bookings per account (paid online bookings are unlimited)
+  const unpaidFilter = {
+    $or: [{ user: userId }, { userId }],
+    status: { $nin: ['cancelled', 'expired', 'refunded', 'completed'] },
+    'payment.status': { $nin: ['completed', 'paid'] }
+  };
+  if (bookingRecord?._id) {
+    unpaidFilter._id = { $ne: bookingRecord._id };
+  }
+  const unpaidBookingsCount = await bookingModel.countDocuments(unpaidFilter);
+  if (unpaidBookingsCount >= 2) {
+    return ApiResponse.error(
+      res,
+      'You have reached the maximum limit of 2 unpaid bookings per account. Please complete payment for your existing bookings or contact us for assistance.',
+      400
+    );
+  }
+
   const isTransfer = (bookingData.bookingType || req.body.bookingType) === 'transfer' ||
     (typeof bookingId === 'string' && bookingId.startsWith('TRANSFER_')) ||
     bookingRecord?.bookingType === 'transfer';

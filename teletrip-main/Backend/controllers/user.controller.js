@@ -52,25 +52,71 @@ async function blacklistRequestTokens(req) {
   }
 }
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_REGEX = /^\+?[\d\s\-()]{7,20}$/;
+
+function normalizePhoneDigits(phone) {
+  return String(phone || '').replace(/[\s\-()]/g, '');
+}
+
+async function findUserByPhone(phone, excludeUserId = null) {
+  const trimmed = String(phone || '').trim();
+  const normalized = normalizePhoneDigits(trimmed);
+  if (!trimmed) return null;
+  const query = {
+    $or: [
+      { phone: trimmed },
+      ...(normalized && normalized !== trimmed ? [{ phone: normalized }] : [])
+    ]
+  };
+  if (excludeUserId) {
+    query._id = { $ne: excludeUserId };
+  }
+  const exact = await userModel.findOne(query);
+  if (exact) return exact;
+  if (!normalized) return null;
+  const candidates = await userModel.find({
+    phone: { $exists: true, $ne: '' },
+    ...(excludeUserId ? { _id: { $ne: excludeUserId } } : {})
+  }).select('_id phone');
+  return candidates.find((u) => normalizePhoneDigits(u.phone) === normalized) || null;
+}
+
 module.exports.registerUser = asyncErrorHandler(async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
     return ApiResponse.badRequest(res, 'Validation failed', formatValidationErrors(errors));
   }
 
-  const { fullname, email, password } = req.body;
-  const normalizedEmail = String(email).trim().toLowerCase();
-  const isUserAlreadyExist = await userModel.findOne({ email: normalizedEmail });
+  const { fullname, email, password, phone } = req.body;
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  if (!EMAIL_REGEX.test(normalizedEmail)) {
+    return ApiResponse.badRequest(res, 'Please enter a valid email address.');
+  }
 
+  const isUserAlreadyExist = await userModel.findOne({ email: normalizedEmail });
   if (isUserAlreadyExist) {
     return ApiResponse.badRequest(res, 'Email already registered. Please login instead.');
+  }
+
+  let trimmedPhone;
+  if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
+    trimmedPhone = String(phone).trim();
+    if (!PHONE_REGEX.test(trimmedPhone)) {
+      return ApiResponse.badRequest(res, 'Please enter a valid phone number.');
+    }
+    const existingPhoneUser = await findUserByPhone(trimmedPhone);
+    if (existingPhoneUser) {
+      return ApiResponse.badRequest(res, 'Phone number is already registered with another account.');
+    }
   }
 
   const user = await userService.createUser({
     firstname: fullname.firstname,
     lastname: fullname.lastname,
     email: normalizedEmail,
-    password
+    password,
+    ...(trimmedPhone ? { phone: trimmedPhone } : {})
   });
 
   const token = user.generateAuthToken();
@@ -269,11 +315,39 @@ module.exports.updateUserProfile = asyncErrorHandler(async (req, res) => {
   }
 
   const userId = req.user._id || req.user.id;
-  const { fullname, phone, address, dateOfBirth, gender, nationality } = req.body;
+  const { fullname, email, phone, address, dateOfBirth, gender, nationality } = req.body;
 
   const updateData = {};
   if (fullname) updateData.fullname = fullname;
-  if (phone !== undefined) updateData.phone = phone;
+
+  if (email !== undefined && email !== null && String(email).trim() !== '') {
+    const normalizedEmail = String(email).trim().toLowerCase();
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+      return ApiResponse.badRequest(res, 'Please enter a valid email address.');
+    }
+    const existingEmailUser = await userModel.findOne({ email: normalizedEmail, _id: { $ne: userId } });
+    if (existingEmailUser) {
+      return ApiResponse.badRequest(res, 'Email address is already in use by another account.');
+    }
+    updateData.email = normalizedEmail;
+  }
+
+  if (phone !== undefined) {
+    const trimmedPhone = phone === null ? '' : String(phone).trim();
+    if (trimmedPhone !== '') {
+      if (!PHONE_REGEX.test(trimmedPhone)) {
+        return ApiResponse.badRequest(res, 'Please enter a valid phone number.');
+      }
+      const existingPhoneUser = await findUserByPhone(trimmedPhone, userId);
+      if (existingPhoneUser) {
+        return ApiResponse.badRequest(res, 'Phone number is already in use by another account.');
+      }
+      updateData.phone = trimmedPhone;
+    } else {
+      updateData.phone = '';
+    }
+  }
+
   if (address !== undefined) updateData.address = address;
   if (dateOfBirth !== undefined) updateData.dateOfBirth = dateOfBirth;
   if (gender !== undefined) updateData.gender = gender;

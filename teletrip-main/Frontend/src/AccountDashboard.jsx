@@ -249,11 +249,18 @@ const ProfileForm = ({ profile, onSave, onCancel, loading }) => {
   const handleSubmit = (e) => {
   e.preventDefault();
   
-  // Basic validation
+  // Validate required fields, email, and phone format
   const errors = {};
-  if (!formData.firstName) errors.firstName = 'First name is required';
-  if (!formData.lastName) errors.lastName = 'Last name is required';
-  if (!formData.email) errors.email = 'Email is required';
+  if (!formData.firstName?.trim()) errors.firstName = 'First name is required';
+  if (!formData.lastName?.trim()) errors.lastName = 'Last name is required';
+  if (!formData.email?.trim()) {
+    errors.email = 'Email is required';
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email.trim())) {
+    errors.email = 'Please enter a valid email address';
+  }
+  if (formData.phone && formData.phone.trim() && !/^\+?[\d\s\-()]{7,20}$/.test(formData.phone.trim())) {
+    errors.phone = 'Please enter a valid phone number (7–20 digits)';
+  }
   
   if (Object.keys(errors).length > 0) {
     setValidationErrors(errors);
@@ -523,8 +530,10 @@ const BookingCard = ({ booking, onCancel, onPayNow, onVoucher, toPKR }) => {
   };
 
   const canCancel = (booking.status === 'confirmed' || booking.status === 'pending') && booking.status !== 'cancelled';
-  const cancellationPolicies = booking.hotelBooking?.rooms?.[0]?.cancellationPolicies || [];
-  const hasRefundPolicy = cancellationPolicies.length > 0;
+  const primaryRoom = booking.hotelBooking?.rooms?.[0];
+  const isNonRefundableBooking = primaryRoom?.rateClass === 'NRF' || booking.rateClass === 'NRF';
+  const cancellationPolicies = primaryRoom?.cancellationPolicies || [];
+  const hasRefundPolicy = !isNonRefundableBooking && cancellationPolicies.length > 0;
   
   // HBX Compliance: Sort policies chronologically and verify UTC deadline
   const sortedPolicies = [...cancellationPolicies].sort((a, b) => new Date(a.from) - new Date(b.from));
@@ -691,7 +700,14 @@ const BookingCard = ({ booking, onCancel, onPayNow, onVoucher, toPKR }) => {
         )}
 
         {/* Cancellation Policy */}
-        {hasRefundPolicy && (
+        {isNonRefundableBooking ? (
+          <div className="border rounded-lg p-3 mb-4 bg-red-50 border-red-200">
+            <p className="text-xs flex items-center text-red-800 font-medium">
+              <XCircle className="w-3.5 h-3.5 mr-1.5 shrink-0" />
+              <span>Non-Refundable Booking</span>
+            </p>
+          </div>
+        ) : hasRefundPolicy && (
           <div className={`border rounded-lg p-3 mb-4 ${
             freeCancellation ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'
           }`}>
@@ -701,7 +717,7 @@ const BookingCard = ({ booking, onCancel, onPayNow, onVoucher, toPKR }) => {
               <AlertCircle className="w-3 h-3 mr-1" />
               {freeCancellation ? (
                 <span>
-                  Free cancellation until {new Date(freeCancellation.from).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })}
+                  Free cancellation until {new Date(freeCancellation.from).toLocaleString(undefined, { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })}
                   {refundAmount > 0 && ` • Full refund: ${convertPKR(refundAmount)}`}
                 </span>
               ) : activePolicy ? (
@@ -948,6 +964,8 @@ const AccountDashboard = () => {
 
   // Profile management functions
  const handleUpdateProfile = async (profileData) => {
+  setError('');
+  setSuccess('');
   try {
     const response = await DashboardAPIService.updateProfile({
       firstName: profileData.firstName,
@@ -971,11 +989,12 @@ const AccountDashboard = () => {
       setIsEditingProfile(false);
       setSuccess('Profile updated successfully');
     } else {
-      setError(response.error || 'Failed to update profile');
+      setError(response.error || response.message || 'Failed to update profile');
     }
   } catch (error) {
     console.error('Profile update error:', error);
-    setError(error.message || 'Failed to update profile');
+    const serverMsg = error.response?.data?.message || error.message;
+    setError(serverMsg || 'Failed to update profile');
   }
 };
 

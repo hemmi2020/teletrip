@@ -1296,7 +1296,7 @@ export default function HeroSection() {
                           </span>
                         </div>
                         <span className="text-sm font-extrabold text-slate-900 block leading-tight truncate">
-                          {format(dateRange[0].startDate, "MMM d")} - {format(dateRange[0].endDate, "MMM d, yyyy")}
+                          {format(dateRange[0].startDate, "d MMMM yyyy")} - {format(dateRange[0].endDate, "d MMMM yyyy")}
                         </span>
                       </div>
                     </div>
@@ -1790,7 +1790,7 @@ export default function HeroSection() {
 
               <div className="pt-3 border-t border-gray-100 flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-700">
-                  {format(dateRange[0].startDate, "MMM d, yyyy")} - {format(dateRange[0].endDate, "MMM d, yyyy")}
+                  {format(dateRange[0].startDate, "d MMMM yyyy")} - {format(dateRange[0].endDate, "d MMMM yyyy")}
                 </span>
                 <button
                   type="button"

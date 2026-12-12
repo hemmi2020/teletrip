@@ -5,7 +5,8 @@ import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { AnimatedIcon } from './common/AnimatedIcon';
 import { useCurrency } from '../context/CurrencyContext';
-import { getApiBaseUrl } from '../utils/apiConfig';
+import { getApiBaseUrl, getApiUrl } from '../utils/apiConfig';
+import { formatFullDate } from '../utils/dateFormat';
 
 export const HOLD_STORAGE_KEY = 'telitrip_cart_hold_expires_at';
 export const HOLD_DURATION_MS = 15 * 60 * 1000;
@@ -84,8 +85,11 @@ export const CartContext = createContext();
 const cartReducer = (state, action) => {
   switch (action.type) {
     case "ADD_ITEM": {
+      // Automatically remove expired items when a new product is added
+      const activeItems = state.items.filter((item) => !item.isExpired);
+
       // Check if exact same item already exists (same hotel, dates, room)
-      const existingItem = state.items.find(
+      const existingItem = activeItems.find(
         (item) =>
           item.id === action.payload.id &&
           item.checkIn === action.payload.checkIn &&
@@ -94,16 +98,24 @@ const cartReducer = (state, action) => {
       );
 
       if (existingItem) {
-        // Item already in cart - don't add duplicate, just show notification
-        return state;
+        return {
+          ...state,
+          items: activeItems,
+        };
       }
 
-      // Add new item without quantity field
+      // Add new item as active
       return {
         ...state,
-        items: [...state.items, action.payload],
+        items: [...activeItems, { ...action.payload, isExpired: false }],
       };
     }
+
+    case "MARK_EXPIRED":
+      return {
+        ...state,
+        items: state.items.map((item) => ({ ...item, isExpired: true })),
+      };
 
     case "REMOVE_ITEM":
       return {
@@ -275,7 +287,7 @@ export const CartProvider = ({ children }) => {
   }, []);
 
   const expireHold = useCallback(() => {
-    dispatch({ type: "CLEAR_CART" });
+    dispatch({ type: "MARK_EXPIRED" });
     writeStoredHoldExpiry(null);
     setHoldExpiresAt(null);
     setIsHoldExpired(true);
@@ -307,12 +319,13 @@ export const CartProvider = ({ children }) => {
         };
       }
     }
-    dispatch({ type: "ADD_ITEM", payload: normalizedItem });
+    const hadOnlyExpired = state.items.length === 0 || state.items.every((i) => i.isExpired);
+    dispatch({ type: "ADD_ITEM", payload: { ...normalizedItem, isExpired: false } });
     setIsHoldExpired(false);
-    if (state.items.length === 0 || !holdExpiresAt || holdExpiresAt <= Date.now()) {
+    if (hadOnlyExpired || !holdExpiresAt || holdExpiresAt <= Date.now()) {
       resetHold();
     }
-  }, [convert, state.items.length, holdExpiresAt, resetHold]);
+  }, [convert, state.items, holdExpiresAt, resetHold]);
 
   const removeFromCart = useCallback((item) => {
     dispatch({ type: "REMOVE_ITEM", payload: item });
@@ -338,8 +351,11 @@ export const CartProvider = ({ children }) => {
     setIsHoldExpired(false);
   }, []);
 
+  const activeItems = state.items.filter((item) => !item.isExpired);
+  const hasExpiredItems = state.items.some((item) => item.isExpired);
+
   const getTotalPrice = () => {
-    return state.items.reduce((total, item) => {
+    return activeItems.reduce((total, item) => {
       let val = 0;
       const itemCur = (item.currency || "PKR").toUpperCase();
       if (item.pricePkr !== undefined && item.pricePkr !== null && !isNaN(parseFloat(item.pricePkr)) && parseFloat(item.pricePkr) > 0) {
@@ -367,13 +383,15 @@ export const CartProvider = ({ children }) => {
   };
 
   const getTotalItems = () => {
-    return state.items.length; // Just count items, no quantities
+    return activeItems.length; // Only count active non-expired items
   };
 
   return (
     <CartContext.Provider
       value={{
         items: state.items,
+        activeItems,
+        hasExpiredItems,
         addToCart,
         removeFromCart,
         clearCart,
@@ -451,6 +469,7 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
     firstName: '', 
     lastName: '',
     email: '', 
+    phone: '',
     password: ''
   });
 
@@ -588,12 +607,23 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
 
   const handleSignup = async (e) => {
     e.preventDefault();
-    setIsLoading(true);
     setError('');
+    const emailTrimmed = String(signupData.email || '').trim();
+    const phoneTrimmed = String(signupData.phone || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (phoneTrimmed && !/^\+?[\d\s\-()]{7,20}$/.test(phoneTrimmed)) {
+      setError('Please enter a valid phone number.');
+      return;
+    }
+    setIsLoading(true);
     
     const newUser = {
-      email: signupData.email,
+      email: emailTrimmed,
       password: signupData.password,
+      ...(phoneTrimmed ? { phone: phoneTrimmed } : {}),
       fullname: {
         firstname: signupData.firstName,
         lastname: signupData.lastName 
@@ -752,6 +782,13 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
                 </div>
               </div>
               <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1.5">Phone Number</label>
+                <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
+                  <input type="tel" value={signupData.phone} onChange={(e) => setSignupData({...signupData, phone: e.target.value})}
+                    className="flex-1 min-w-0 outline-none bg-transparent text-sm text-gray-900 placeholder-gray-400" placeholder="+92 300 1234567" disabled={isLoading} />
+                </div>
+              </div>
+              <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>
                 <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
                   <Lock className="w-4 h-4 text-gray-400 flex-shrink-0" />
@@ -799,7 +836,7 @@ const CartAuthModal = ({ isOpen, onClose, onAuthSuccess, defaultTab, returnUrl }
 
 export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
   const navigate = useNavigate();
-  const { items, removeFromCart, expireHold, holdExpiresAt, isHoldExpired: cartHoldExpired, getTotalPrice, getRemainingSeconds } = useCart();
+  const { items, activeItems = items.filter((i) => !i.isExpired), hasExpiredItems = items.some((i) => i.isExpired), removeFromCart, expireHold, holdExpiresAt, isHoldExpired: cartHoldExpired, getTotalPrice, getRemainingSeconds } = useCart();
   const { user } = useContext(UserDataContext);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [pendingRemove, setPendingRemove] = useState(null);
@@ -816,7 +853,7 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
       setTimeLeft(remaining);
       if (remaining > 0) {
         setHoldExpiredNotice(false);
-      } else if (items.length > 0) {
+      } else if (activeItems.length > 0) {
         setHoldExpiredNotice(true);
         expireHold();
       }
@@ -824,7 +861,9 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
     syncRemaining();
     const timer = setInterval(syncRemaining, 1000);
     return () => clearInterval(timer);
-  }, [holdExpiresAt, items.length, expireHold]);
+  }, [holdExpiresAt, activeItems.length, expireHold]);
+
+  const isExpiringSoon = timeLeft > 0 && timeLeft <= 120;
 
   const formatTimer = (seconds) => {
     const mins = Math.floor(seconds / 60);
@@ -876,14 +915,8 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
     return diffDays || 1;
   };
 
-  // Format short date for mobile
-  const formatShortDate = (dateString) => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', { 
-      day: '2-digit', 
-      month: 'short'
-    });
-  };
+  // Format date with full month name (e.g. 11 December 2026)
+  const formatShortDate = (dateString) => formatFullDate(dateString);
 
   return (
     <>
@@ -945,22 +978,65 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
               </div>
             ) : (
               <div className="p-4 space-y-3">
-                {/* 15-Minute Inventory Hold Timer Banner */}
-                <div className="p-2.5 bg-amber-50/90 bento-card border-0 rounded-xl flex items-center justify-between text-xs text-amber-900 gap-2">
-                  <div className="flex items-center gap-2 font-bold min-w-0">
-                    <div className="w-5 h-5 rounded-md bg-amber-200/60 flex items-center justify-center shrink-0">
-                      <AnimatedIcon name="time" animation="pulse" size={13} className="text-amber-700" />
+                {/* 15-Minute Inventory Hold Timer / Expiry / Expiring Soon Warning Banner */}
+                {hasExpiredItems || holdExpiredNotice || cartHoldExpired ? (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-xl space-y-2 text-xs text-red-900">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-red-700">Your 15-minute hold expired</span>
+                      <span className="font-mono font-black text-red-700 bg-red-100 px-2 py-0.5 rounded-md text-[11px]">00:00</span>
                     </div>
-                    <span className="truncate text-[12px]">Inventory held for checkout</span>
+                    <p className="text-[11px] text-red-700 leading-relaxed">
+                      These items are now disabled because the 15-minute hold ended. Add a new stay to replace them automatically or re-search availability.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        const last = items?.[0];
+                        const params = new URLSearchParams();
+                        if (last?.destination || last?.hotelName) params.set('destination', last.destination || last.hotelName);
+                        if (last?.checkIn) params.set('checkIn', last.checkIn);
+                        if (last?.checkOut) params.set('checkOut', last.checkOut);
+                        navigate(`/hotel-search-results${params.toString() ? `?${params.toString()}` : ''}`);
+                      }}
+                      className="px-3.5 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-[11px] font-bold transition-colors cursor-pointer"
+                    >
+                      Re-search Availability
+                    </button>
                   </div>
-                  <span className="font-mono font-black text-amber-800 bg-amber-100/90 px-2 py-0.5 rounded-md text-[11px] shrink-0">
-                    {formatTimer(timeLeft)}
-                  </span>
-                </div>
+                ) : (
+                  <div className={`p-2.5 rounded-xl flex flex-col gap-1.5 text-xs ${
+                    isExpiringSoon
+                      ? 'bg-red-50 border border-red-300 text-red-900'
+                      : 'bg-amber-50/90 bento-card border-0 text-amber-900'
+                  }`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-bold min-w-0">
+                        <div className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${isExpiringSoon ? 'bg-red-200/80' : 'bg-amber-200/60'}`}>
+                          <AnimatedIcon name="time" animation="pulse" size={13} className={isExpiringSoon ? 'text-red-700' : 'text-amber-700'} />
+                        </div>
+                        <span className="truncate text-[12px]">
+                          {isExpiringSoon ? 'Hold expiring soon!' : 'Inventory held for checkout'}
+                        </span>
+                      </div>
+                      <span className={`font-mono font-black px-2 py-0.5 rounded-md text-[11px] shrink-0 ${
+                        isExpiringSoon ? 'text-red-800 bg-red-100' : 'text-amber-800 bg-amber-100/90'
+                      }`}>
+                        {formatTimer(timeLeft)}
+                      </span>
+                    </div>
+                    {isExpiringSoon && (
+                      <p className="text-[11px] font-semibold text-red-700">
+                        Less than {timeLeft <= 60 ? '1 minute' : '2 minutes'} remaining — proceed to checkout now to avoid losing this rate.
+                      </p>
+                    )}
+                  </div>
+                )}
                 {items.map((item, index) => {
                   const nights = calculateNights(item.checkIn, item.checkOut);
                   const isActivity = item.type === 'activity';
                   const isTransfer = item.type === 'transfer';
+                  const isExpired = Boolean(item.isExpired);
                   const rawTotal = (isActivity || isTransfer)
                     ? (item.pricePkr ?? item.totalPrice ?? item.price ?? 0)
                     : (item.pricePkr ?? item.totalPrice ?? item.net ?? ((item.price || 0) * nights));
@@ -968,7 +1044,15 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
                   const totalPrice = (!isNaN(parsedTotal) && parsedTotal > 0) ? parsedTotal : 0;
 
                   return (
-                    <div key={index} className="bento-card bg-white border border-slate-200/90 rounded-2xl overflow-hidden shadow-2xs hover:shadow-md transition-all text-left">
+                    <div
+                      key={index}
+                      aria-disabled={isExpired}
+                      className={`bento-card rounded-2xl overflow-hidden transition-all text-left ${
+                        isExpired
+                          ? 'bg-gray-100 border border-red-200 opacity-65 grayscale-[40%] shadow-none'
+                          : 'bg-white border border-slate-200/90 shadow-2xs hover:shadow-md'
+                      }`}
+                    >
                       {/* Header + Thumbnail + Core Details (matches Hotel Search Results / View Rooms) */}
                       <div className="flex gap-3 p-3.5">
                         <div className="w-20 h-20 rounded-xl bg-gradient-to-br from-slate-100 to-slate-200 relative overflow-hidden shrink-0 flex items-center justify-center">
@@ -980,9 +1064,16 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
                         <div className="flex-1 min-w-0 space-y-1">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <span className="inline-block text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 mb-1">
-                                {isActivity ? 'Activities' : isTransfer ? 'Transfer' : 'Hotel'}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap mb-1">
+                                <span className="inline-block text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">
+                                  {isActivity ? 'Activities' : isTransfer ? 'Transfer' : 'Hotel'}
+                                </span>
+                                {isExpired && (
+                                  <span className="inline-block text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200">
+                                    Expired · Disabled
+                                  </span>
+                                )}
+                              </div>
                               <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
                                 {isActivity ? item.name : isTransfer ? item.vehicle || item.name : item.hotelName}
                               </h3>
@@ -1085,7 +1176,7 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
               </div>
               <button
                 onClick={handleCheckoutClick}
-                disabled={timeLeft === 0 || holdExpiredNotice || cartHoldExpired}
+                disabled={activeItems.length === 0 || timeLeft === 0 || holdExpiredNotice || cartHoldExpired}
                 className="w-full bg-blue-600 text-white py-2.5 rounded-lg font-semibold hover:bg-blue-700 transition-colors text-[14px] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Checkout

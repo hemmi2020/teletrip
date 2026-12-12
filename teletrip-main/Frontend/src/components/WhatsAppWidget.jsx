@@ -1,7 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { MessageCircle, X, Send } from 'lucide-react';
+import { X, Send } from 'lucide-react';
 import { getApiUrl } from '../utils/apiConfig';
+
+const WhatsAppIcon = ({ className = 'w-6 h-6' }) => (
+  <svg
+    viewBox="0 0 32 32"
+    fill="currentColor"
+    aria-hidden="true"
+    className={className}
+  >
+    <path d="M16.004 3C8.832 3 3 8.828 3 16c0 2.333.619 4.588 1.791 6.564L3.027 29l6.597-1.727A12.94 12.94 0 0 0 16.004 29C23.172 29 29 23.172 29 16S23.172 3 16.004 3Zm0 23.62c-2.064 0-4.084-.564-5.844-1.632l-.42-.252-3.914 1.024 1.046-3.816-.273-.437A10.556 10.556 0 0 1 5.38 16c0-5.855 4.765-10.62 10.624-10.62 5.855 0 10.62 4.765 10.62 10.62 0 5.855-4.765 10.62-10.62 10.62Zm5.825-7.953c-.32-.16-1.894-.934-2.187-1.041-.293-.107-.507-.16-.72.16-.214.32-.827 1.041-1.014 1.254-.186.214-.373.24-.693.08-.32-.16-1.35-.498-2.572-1.588-.951-.848-1.593-1.896-1.78-2.216-.186-.32-.02-.493.14-.652.144-.144.32-.373.48-.56.16-.187.213-.32.32-.533.106-.214.053-.4-.027-.56-.08-.16-.72-1.734-.987-2.375-.26-.624-.524-.54-.72-.55l-.613-.01c-.214 0-.56.08-.854.4-.293.32-1.12 1.094-1.12 2.668s1.147 3.095 1.307 3.308c.16.214 2.257 3.446 5.468 4.832.764.33 1.36.527 1.825.675.767.244 1.465.21 2.017.127.615-.092 1.894-.774 2.16-1.521.267-.748.267-1.388.187-1.522-.08-.133-.294-.213-.614-.373Z" />
+  </svg>
+);
 
 const WhatsAppWidget = () => {
   const location = useLocation();
@@ -38,14 +49,9 @@ const WhatsAppWidget = () => {
 
   const isLeft = settings.position === 'bottom-left';
   const isCheckoutPage = location.pathname.startsWith('/checkout');
-  const hasMobileFilterFab = ['/hotels', '/hotel-search-results', '/activities', '/activity-search-results', '/transfers'].some((p) =>
-    location.pathname.startsWith(p)
-  );
   const posClass = (isLeft || isCheckoutPage)
     ? `${isLeft ? 'left-4 md:left-5' : 'right-4 md:left-5 md:right-auto'} bottom-[calc(76px+env(safe-area-inset-bottom,12px))] md:bottom-5`
-    : hasMobileFilterFab
-      ? 'right-4 bottom-[calc(128px+env(safe-area-inset-bottom,12px))] lg:right-5 lg:bottom-5'
-      : 'right-4 bottom-[calc(76px+env(safe-area-inset-bottom,12px))] md:right-5 md:bottom-5';
+    : 'right-4 bottom-[calc(76px+env(safe-area-inset-bottom,12px))] md:right-5 md:bottom-5';
 
   const handleOpenWhatsApp = () => {
     const text = encodeURIComponent(customMsg || settings.defaultMessage || 'Hello!');
@@ -64,7 +70,7 @@ const WhatsAppWidget = () => {
           <div className="bg-[#075E54] text-white px-4 py-3 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-full bg-[#25D366] flex items-center justify-center">
-                <MessageCircle className="w-5 h-5 text-white" />
+                <WhatsAppIcon className="w-5 h-5 text-white" />
               </div>
               <div>
                 <p className="text-sm font-bold leading-tight">{settings.businessName || 'Telitrip Support'}</p>
@@ -103,13 +109,11 @@ const WhatsAppWidget = () => {
 
       <button
         onClick={() => setIsOpen((prev) => !prev)}
-        className="group flex items-center gap-2.5 bg-[#25D366] hover:bg-[#1ebe5d] text-white p-3 sm:px-4 sm:py-3 rounded-full shadow-lg hover:shadow-xl transition-all duration-200 cursor-pointer"
+        className="group w-12 h-12 sm:w-13 sm:h-13 flex items-center justify-center bg-[#25D366] hover:bg-[#1ebe5d] text-white rounded-full shadow-lg hover:shadow-xl transition-all duration-200 cursor-pointer"
         aria-label="Chat on WhatsApp"
+        title="Chat on WhatsApp"
       >
-        <MessageCircle className="w-6 h-6" />
-        <span className="hidden sm:inline text-xs font-bold pr-1">
-          {settings.greetingText || 'Chat with us'}
-        </span>
+        <WhatsAppIcon className="w-6 h-6 sm:w-7 sm:h-7" />
       </button>
     </div>
   );

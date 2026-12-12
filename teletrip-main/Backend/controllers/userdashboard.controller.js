@@ -192,19 +192,60 @@ const getProfile = asyncErrorHandler(async (req, res) => {
   }
 });
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_REGEX = /^\+?[\d\s\-()]{7,20}$/;
+
+function normalizePhoneDigits(phone) {
+  return String(phone || '').replace(/[\s\-()]/g, '');
+}
+
 const updateProfile = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id || req.user.id;
-  const { firstName, lastName, phone, dateOfBirth, gender, nationality, address } = req.body;
+  const { firstName, lastName, email, phone, dateOfBirth, gender, nationality, address } = req.body;
 
   const updates = {
     'fullname.firstname': firstName,
     'fullname.lastname': lastName,
-    phone,
     dateOfBirth,
     gender,
     nationality,
     address
   };
+
+  if (email !== undefined && email !== null && String(email).trim() !== '') {
+    const normalizedEmail = String(email).trim().toLowerCase();
+    if (!EMAIL_REGEX.test(normalizedEmail)) {
+      return ApiResponse.error(res, 'Please enter a valid email address.', 400);
+    }
+    const existingEmail = await User.findOne({ email: normalizedEmail, _id: { $ne: userId } });
+    if (existingEmail) {
+      return ApiResponse.error(res, 'Email address is already in use by another account.', 400);
+    }
+    updates.email = normalizedEmail;
+  }
+
+  if (phone !== undefined) {
+    const trimmedPhone = phone === null ? '' : String(phone).trim();
+    if (trimmedPhone !== '') {
+      if (!PHONE_REGEX.test(trimmedPhone)) {
+        return ApiResponse.error(res, 'Please enter a valid phone number.', 400);
+      }
+      const normDigits = normalizePhoneDigits(trimmedPhone);
+      const otherUsers = await User.find({
+        _id: { $ne: userId },
+        phone: { $exists: true, $ne: '' }
+      }).select('_id phone');
+      const duplicatePhone = otherUsers.find(
+        (u) => u.phone === trimmedPhone || (normDigits && normalizePhoneDigits(u.phone) === normDigits)
+      );
+      if (duplicatePhone) {
+        return ApiResponse.error(res, 'Phone number is already in use by another account.', 400);
+      }
+      updates.phone = trimmedPhone;
+    } else {
+      updates.phone = '';
+    }
+  }
 
   // Remove undefined values
   Object.keys(updates).forEach(key => updates[key] === undefined && delete updates[key]);

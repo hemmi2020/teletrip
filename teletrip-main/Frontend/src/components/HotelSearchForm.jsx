@@ -662,7 +662,7 @@ export default function HotelSearchForm({
                     : (experienceQuery || 'Explore Activities')}
               </div>
               <div className="text-[11px] text-gray-500 truncate flex items-center gap-1.5">
-                <span>{format(dateRange[0].startDate, 'MMM d')} – {format(dateRange[0].endDate, 'MMM d')}</span>
+                <span>{format(dateRange[0].startDate, 'd MMMM yyyy')} – {format(dateRange[0].endDate, 'd MMMM yyyy')}</span>
                 <span>·</span>
                 <span>{totalGuests} Guests</span>
                 <span>·</span>
@@ -992,7 +992,7 @@ export default function HotelSearchForm({
                       </span>
                     </div>
                     <span className="text-xs sm:text-sm font-extrabold text-slate-900 block leading-tight truncate">
-                      {format(dateRange[0].startDate, 'MMM d')} - {format(dateRange[0].endDate, 'MMM d, yyyy')}
+                      {format(dateRange[0].startDate, 'd MMMM yyyy')} - {format(dateRange[0].endDate, 'd MMMM yyyy')}
                     </span>
                   </div>
                 </div>
@@ -1393,7 +1393,7 @@ export default function HotelSearchForm({
                 <div>
                   <h3 className="font-extrabold text-base text-gray-900">Select Dates</h3>
                   <p className="text-xs text-gray-400">
-                    {calculateNights()} night stay ({format(dateRange[0].startDate, 'MMM d')} - {format(dateRange[0].endDate, 'MMM d, yyyy')})
+                    {calculateNights()} night stay ({format(dateRange[0].startDate, 'd MMMM yyyy')} - {format(dateRange[0].endDate, 'd MMMM yyyy')})
                   </p>
                 </div>
                 <button
@@ -2057,7 +2057,7 @@ export default function HotelSearchForm({
                 <div className="flex items-center gap-2">
                   <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
                   <span className="text-xs font-bold text-slate-900">
-                    {format(dateRange[0].startDate, 'MMM d, yyyy')} → {format(dateRange[0].endDate, 'MMM d, yyyy')}
+                    {format(dateRange[0].startDate, 'd MMMM yyyy')} → {format(dateRange[0].endDate, 'd MMMM yyyy')}
                   </span>
                 </div>
                 <span className="text-[10px] font-extrabold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full">

@@ -167,7 +167,8 @@ router.put(
   [
     body('fullname.firstname').optional().isLength({ min: 3 }).withMessage('First name must be at least 3 characters long'),
     body('fullname.lastname').optional().isLength({ min: 3 }).withMessage('Last name must be at least 3 characters long'),
-    body('phone').optional().isMobilePhone().withMessage('Invalid phone number')
+    body('email').optional().isEmail().withMessage('Please enter a valid email address'),
+    body('phone').optional({ checkFalsy: true }).matches(/^\+?[\d\s\-()]{7,20}$/).withMessage('Please enter a valid phone number')
   ],
   validateRequest,
   userController.updateUserProfile

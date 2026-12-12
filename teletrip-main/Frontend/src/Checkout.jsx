@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { UserDataContext, useCart, AuthModal } from './components/CartSystem';
 import { useCurrency } from './context/CurrencyContext';
 import { getApiBaseUrl, getApiUrl } from './utils/apiConfig';
+import { formatFullDate, formatFullDateTime } from './utils/dateFormat';
 import Header from './components/Header';
 import axios from 'axios';
 import { hotelApi } from './services/hotelApi';
@@ -127,24 +128,40 @@ const Checkout = () => {
       const siteToken = localStorage.getItem('telitrip_site_access_token');
       const headers = { 'Content-Type': 'application/json' };
       if (siteToken) headers['x-site-access-token'] = siteToken;
+      const firstItem = checkoutItems?.[0];
+      const baseAmount = initialTotal || totalAmount;
       const res = await fetch(`${getApiUrl()}/coupons/validate`, {
         method: 'POST',
         credentials: 'include',
         headers,
-        body: JSON.stringify({ code: promoCode.trim(), bookingAmount: totalAmount || initialTotal })
+        body: JSON.stringify({
+          code: promoCode.trim(),
+          bookingAmount: baseAmount,
+          destination: firstItem?.location || '',
+          city: firstItem?.city || firstItem?.destinationName || firstItem?.location || '',
+          hotelName: firstItem?.hotelName || firstItem?.name || '',
+          hotelCode: firstItem?.hotelCode || ''
+        })
       });
       const text = await res.text();
       let json = {};
       try { json = JSON.parse(text); } catch { /* non-json */ }
       if (res.ok && json.success && json.data) {
         const discount = Math.round(parseFloat(json.data.discountAmount) || 0);
+        const adjustedBase = Math.round(parseFloat(json.data.adjustedBaseAmount) || baseAmount);
+        const finalAmt = json.data.finalAmount !== undefined
+          ? Math.max(0, Math.round(parseFloat(json.data.finalAmount)))
+          : Math.max(0, adjustedBase - discount);
         setAppliedPromo({
           code: json.data.code || promoCode.trim().toUpperCase(),
           discountAmount: discount,
           discountType: json.data.discountType,
-          discountValue: json.data.discountValue
+          discountValue: json.data.discountValue,
+          priceIncreasePercentage: Number(json.data.priceIncreasePercentage) || 0,
+          adjustedBaseAmount: adjustedBase,
+          finalAmount: finalAmt
         });
-        setTotalAmount(Math.max(0, Math.round((totalAmount || initialTotal) - discount)));
+        setTotalAmount(finalAmt);
       } else {
         setPromoError(json.message || json.error || `Unable to validate promo code (${res.status})`);
       }
@@ -167,19 +184,13 @@ const Checkout = () => {
   const deadlineRaw = checkoutItems?.[0]?.cancellationDeadline || checkoutItems?.[0]?.cancellationPolicies?.[0]?.from || checkoutItems?.[0]?.cancellationPolicy?.from;
   let formattedDeadline = '';
   if (deadlineRaw) {
-    try {
-      const d = new Date(deadlineRaw);
-      if (!isNaN(d.getTime())) {
-        formattedDeadline = `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} at ${d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
-      }
-    } catch {
-      // ignore invalid date
-    }
+    formattedDeadline = formatFullDateTime(deadlineRaw);
   }
 
   // State management
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [bookingStage, setBookingStage] = useState(''); // 'validating' | 'creating' | 'redirecting' | 'confirming'
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('hblpay'); // 'hblpay' or 'pay_on_site' (Pay Later)
@@ -520,6 +531,7 @@ const Checkout = () => {
     }
 
     setIsProcessing(true);
+    setBookingStage('validating');
     setError('');
     setSuccess('');
 
@@ -629,6 +641,7 @@ const Checkout = () => {
       }
 
       // Step 2: Create booking record with fresh validated rateKey & PKR total
+      setBookingStage('creating');
       let bookingResponse;
 
       if (isTransfer) {
@@ -744,6 +757,7 @@ const Checkout = () => {
       }
 
       // Step 3: Initiate HBLPay payment
+      setBookingStage('redirecting');
       const paymentPayload = {
         userData: {
           firstName: billingInfo.firstName.trim(),
@@ -854,6 +868,7 @@ const Checkout = () => {
       setError(errorMessage);
     } finally {
       setIsProcessing(false);
+      setBookingStage('');
     }
   };
 
@@ -875,6 +890,7 @@ const handlePayOnSiteBooking = async () => {
   }
 
   setIsProcessing(true);
+  setBookingStage('validating');
   setError('');
   setSuccess('');
 
@@ -1108,6 +1124,7 @@ const handlePayOnSiteBooking = async () => {
         bookingId: `HOTELBEDS_${Date.now()}`
       };
 
+      setBookingStage('confirming');
       bookingResponse = await axios.post(
         `${baseUrl}/api/payments/pay-on-site`,
         payOnSitePayload,
@@ -1194,6 +1211,7 @@ const handlePayOnSiteBooking = async () => {
     setError(errorMessage);
   } finally {
     setIsProcessing(false);
+    setBookingStage('');
   }
 };
 
@@ -1561,6 +1579,13 @@ const handlePaymentSubmit = () => {
         </span>
       </div>
 
+      {isValidatingRates && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-800">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0" />
+          <span>Verifying latest supplier availability &amp; pricing...</span>
+        </div>
+      )}
+
       <div className="space-y-2.5 text-xs">
         <div className="flex justify-between items-center text-gray-600">
           <span>Base Fare</span>
@@ -1630,10 +1655,10 @@ const handlePaymentSubmit = () => {
             {appliedPromo && appliedPromo.discountAmount > 0 ? (
               <>
                 <div className="text-xs text-red-500 line-through font-bold">
-                  PKR {roundedTotal.toLocaleString()}
+                  PKR {Math.round(appliedPromo.adjustedBaseAmount || roundedTotal).toLocaleString()}
                 </div>
                 <div className="text-xl sm:text-2xl font-black text-blue-600 leading-tight">
-                  PKR {Math.max(0, Math.round(roundedTotal - appliedPromo.discountAmount)).toLocaleString()}
+                  PKR {Math.max(0, Math.round(appliedPromo.finalAmount ?? (roundedTotal - appliedPromo.discountAmount))).toLocaleString()}
                 </div>
               </>
             ) : (
@@ -1651,7 +1676,14 @@ const handlePaymentSubmit = () => {
           <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
           <div>
             <span className="font-bold block">Booking Notice:</span>
-            <span>{error || rateValidationError}</span>
+            <span>
+              {error || rateValidationError}
+              {String(error || '').toLowerCase().includes('contact') && (
+                <a href="/contact" className="underline font-bold text-red-800 ml-1">
+                  Contact Us
+                </a>
+              )}
+            </span>
           </div>
         </div>
       )}
@@ -1787,29 +1819,44 @@ const handlePaymentSubmit = () => {
           </div>
 
           {/* 1. Checkout Timer (Mobile Order 1 & Desktop Top Banner) */}
-          <div className="mb-6 p-4 bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-amber-500/15 bento-card border-0 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-2xs">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black shadow-sm shrink-0">
-                <AnimatedIcon name="time" animation="pulse" size={16} className="text-white" />
-              </div>
-              <div>
-                <div className="text-xs sm:text-sm font-extrabold text-amber-950 flex items-center gap-2">
-                  <span>Room & Confirmed Rate Held</span>
-                  <span className="font-mono text-xs px-2 py-0.5 rounded-md bg-amber-200/80 text-amber-900 font-black">
-                    {formatTimer(timeLeft)}
-                  </span>
+          {(() => {
+            const isExpiringSoon = timeLeft > 0 && timeLeft <= 120;
+            return (
+              <div className={`mb-6 p-4 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-2xs transition-colors ${
+                isExpiringSoon
+                  ? 'bg-red-50 border border-red-300 text-red-950'
+                  : 'bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-amber-500/15 bento-card border-0'
+              }`}>
+                <div className="flex items-center gap-3">
+                  <div className={`w-10 h-10 rounded-xl text-white flex items-center justify-center font-black shadow-sm shrink-0 ${
+                    isExpiringSoon ? 'bg-red-600 animate-pulse' : 'bg-amber-500'
+                  }`}>
+                    <AnimatedIcon name="time" animation="pulse" size={16} className="text-white" />
+                  </div>
+                  <div>
+                    <div className={`text-xs sm:text-sm font-extrabold flex items-center gap-2 ${isExpiringSoon ? 'text-red-900' : 'text-amber-950'}`}>
+                      <span>{isExpiringSoon ? 'Hurry! Hold Expiring Soon' : 'Room & Confirmed Rate Held'}</span>
+                      <span className={`font-mono text-xs px-2 py-0.5 rounded-md font-black ${
+                        isExpiringSoon ? 'bg-red-200 text-red-900' : 'bg-amber-200/80 text-amber-900'
+                      }`}>
+                        {formatTimer(timeLeft)}
+                      </span>
+                    </div>
+                    <p className={`text-[11px] ${isExpiringSoon ? 'text-red-800 font-semibold' : 'text-amber-800'}`}>
+                      {isExpiringSoon
+                        ? `Your hold expires in less than ${timeLeft <= 60 ? '1 minute' : '2 minutes'} — complete checkout now to keep this rate.`
+                        : 'This rate is reserved exclusively for you. Complete booking before timer expires to avoid repricing.'}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-[11px] text-amber-800">
-                  This rate is reserved exclusively for you. Complete booking before timer expires to avoid repricing.
-                </p>
-              </div>
-            </div>
 
-            <div className="flex items-center gap-1.5 text-[11px] text-emerald-800 bg-emerald-100/80 px-2.5 py-1 rounded-full font-bold shrink-0 border-0">
-              <AnimatedIcon name="shield" animation="pulse" size={13} className="text-emerald-700 shrink-0" />
-              <span>Instant Confirmation</span>
-            </div>
-          </div>
+                <div className="flex items-center gap-1.5 text-[11px] text-emerald-800 bg-emerald-100/80 px-2.5 py-1 rounded-full font-bold shrink-0 border-0">
+                  <AnimatedIcon name="shield" animation="pulse" size={13} className="text-emerald-700 shrink-0" />
+                  <span>Instant Confirmation</span>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Reordered Layout: Mobile Order [1.Timer, 2.Property, 3.Passenger, 4.Fare Breakdown, 5.Payment, 6.Guarantee] */}
           <div className="flex flex-col gap-6 lg:grid lg:grid-cols-12 lg:gap-8 items-start">
@@ -1844,7 +1891,7 @@ const handlePaymentSubmit = () => {
                           {item.location && <p className="text-xs text-gray-500 truncate">{item.location}</p>}
                           <div className="flex items-center gap-2 text-xs text-gray-700 font-semibold mt-1 flex-wrap">
                             <span>
-                              {checkInDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – {checkOutDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ({nights} {nights === 1 ? 'night' : 'nights'})
+                              {formatFullDate(item.checkIn || checkInDate)} – {formatFullDate(item.checkOut || checkOutDate)} ({nights} {nights === 1 ? 'night' : 'nights'})
                             </span>
                             {!isActivity && !isTransfer && item.roomName && (
                               <>
@@ -1951,6 +1998,64 @@ const handlePaymentSubmit = () => {
         onAuthSuccess={handleAuthSuccess}
         defaultTab="login"
       />
+
+      {isProcessing && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Processing booking"
+          className="fixed inset-0 z-[200] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full p-6 sm:p-8 text-center space-y-5">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center">
+              <Loader2 className="w-7 h-7 text-blue-600 animate-spin" />
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-base sm:text-lg font-extrabold text-slate-900">
+                {bookingStage === 'validating' && 'Verifying Live Rates...'}
+                {bookingStage === 'creating' && 'Creating Your Reservation...'}
+                {bookingStage === 'redirecting' && 'Redirecting to HBLPay Gateway...'}
+                {bookingStage === 'confirming' && 'Confirming Pay-on-Site Reservation...'}
+                {!bookingStage && 'Processing Your Booking...'}
+              </h3>
+              <p className="text-xs text-slate-500">
+                Please do not close or refresh this window while we finalize your booking.
+              </p>
+            </div>
+
+            <div className="space-y-2 text-left bg-slate-50 rounded-xl p-3.5 border border-slate-200/80 text-xs">
+              {[
+                { id: 'validating', label: 'Verify room availability & pricing' },
+                { id: 'creating', label: 'Lock reservation & reference number' },
+                {
+                  id: paymentMethod === 'hblpay' ? 'redirecting' : 'confirming',
+                  label: paymentMethod === 'hblpay' ? 'Launch secure HBLPay payment' : 'Confirm Pay-on-Site reservation'
+                }
+              ].map((step, idx) => {
+                const order = ['validating', 'creating', paymentMethod === 'hblpay' ? 'redirecting' : 'confirming'];
+                const currentIdx = Math.max(0, order.indexOf(bookingStage));
+                const isDone = idx < currentIdx;
+                const isActive = idx === currentIdx;
+                return (
+                  <div key={step.id} className="flex items-center gap-2.5">
+                    {isDone ? (
+                      <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : isActive ? (
+                      <Loader2 className="w-4 h-4 text-blue-600 animate-spin shrink-0" />
+                    ) : (
+                      <div className="w-4 h-4 rounded-full border-2 border-slate-300 shrink-0" />
+                    )}
+                    <span className={isDone ? 'text-emerald-700 font-semibold' : isActive ? 'text-slate-900 font-bold' : 'text-slate-400'}>
+                      {step.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };

@@ -42,7 +42,7 @@ const BookingVoucher = ({ booking, onClose }) => {
 
   const fmtShortDate = (d) => {
     if (!d) return 'N/A';
-    return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    return new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   };
 
   const handlePrint = () => {

@@ -65,7 +65,11 @@ const createCoupon = asyncErrorHandler(async (req, res) => {
     validFrom,
     validUntil,
     usageLimit,
-    applicableDestinations
+    applicableDestinations,
+    conditionScope,
+    applicableCities,
+    applicableHotels,
+    priceIncreasePercentage
   } = req.body;
 
   if (!code || discountValue === undefined || !validUntil) {
@@ -75,6 +79,11 @@ const createCoupon = asyncErrorHandler(async (req, res) => {
   const parsedDiscountValue = Number(discountValue);
   if (!Number.isFinite(parsedDiscountValue) || parsedDiscountValue <= 0) {
     return ApiResponse.badRequest(res, 'Discount value must be a finite positive number');
+  }
+
+  const parsedPriceIncrease = priceIncreasePercentage !== undefined ? Number(priceIncreasePercentage) : 0;
+  if (!Number.isFinite(parsedPriceIncrease) || parsedPriceIncrease < 0 || parsedPriceIncrease > 100) {
+    return ApiResponse.badRequest(res, 'Conditional price increase percentage must be between 0 and 100');
   }
 
   const parsedValidUntil = new Date(validUntil);
@@ -105,6 +114,10 @@ const createCoupon = asyncErrorHandler(async (req, res) => {
     validUntil: parsedValidUntil,
     usageLimit: usageLimit !== undefined ? Number(usageLimit) : 100,
     applicableDestinations: Array.isArray(applicableDestinations) ? applicableDestinations : [],
+    conditionScope: ['all', 'city', 'hotel', 'custom'].includes(conditionScope) ? conditionScope : 'all',
+    applicableCities: Array.isArray(applicableCities) ? applicableCities.map((c) => String(c).trim()).filter(Boolean) : [],
+    applicableHotels: Array.isArray(applicableHotels) ? applicableHotels.map((h) => String(h).trim()).filter(Boolean) : [],
+    priceIncreasePercentage: parsedPriceIncrease,
     createdBy: req.user?._id || req.user?.id
   });
 
@@ -136,7 +149,8 @@ const updateCoupon = asyncErrorHandler(async (req, res) => {
   const updatable = [
     'description', 'discountType', 'discountValue', 'minBookingAmount',
     'maxDiscountAmount', 'currency', 'validFrom', 'validUntil',
-    'usageLimit', 'applicableDestinations', 'isActive'
+    'usageLimit', 'applicableDestinations', 'isActive',
+    'conditionScope', 'applicableCities', 'applicableHotels', 'priceIncreasePercentage'
   ];
 
   for (const field of updatable) {
@@ -153,6 +167,12 @@ const updateCoupon = asyncErrorHandler(async (req, res) => {
           return ApiResponse.badRequest(res, 'Discount value must be a finite positive number');
         }
         existing[field] = val;
+      } else if (field === 'priceIncreasePercentage') {
+        const inc = Number(req.body[field]);
+        if (!Number.isFinite(inc) || inc < 0 || inc > 100) {
+          return ApiResponse.badRequest(res, 'Conditional price increase percentage must be between 0 and 100');
+        }
+        existing[field] = inc;
       } else {
         existing[field] = req.body[field];
       }
@@ -215,7 +235,7 @@ const toggleCoupon = asyncErrorHandler(async (req, res) => {
 
 // POST validate coupon (Storefront Checkout validation)
 const validateCoupon = asyncErrorHandler(async (req, res) => {
-  const { code, bookingAmount, destination } = req.body;
+  const { code, bookingAmount, destination, city, hotelName, hotelCode } = req.body;
 
   if (!code) {
     return ApiResponse.badRequest(res, 'Coupon code is required');
@@ -245,25 +265,52 @@ const validateCoupon = asyncErrorHandler(async (req, res) => {
     return ApiResponse.badRequest(res, 'This coupon has reached its maximum usage limit');
   }
 
+  // Conditional city / hotel / destination matching
+  const targetCities = [
+    ...(Array.isArray(coupon.applicableCities) ? coupon.applicableCities : []),
+    ...(Array.isArray(coupon.applicableDestinations) ? coupon.applicableDestinations : [])
+  ].map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+  const targetHotels = (Array.isArray(coupon.applicableHotels) ? coupon.applicableHotels : [])
+    .map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+
+  const hasConditionalTargets = coupon.conditionScope !== 'all' || targetCities.length > 0 || targetHotels.length > 0;
+  let conditionMatched = true;
+  if (hasConditionalTargets && (targetCities.length > 0 || targetHotels.length > 0)) {
+    const cityHaystack = [city, destination].filter(Boolean).join(' ').toLowerCase();
+    const hotelHaystack = [hotelName, hotelCode].filter(Boolean).join(' ').toLowerCase();
+    const matchesCity = targetCities.some((c) => cityHaystack.includes(c) || c.includes(cityHaystack && cityHaystack.split(',')[0].trim()));
+    const matchesHotel = targetHotels.some((h) => hotelHaystack.includes(h));
+    conditionMatched = matchesCity || matchesHotel;
+    if (!conditionMatched) {
+      return ApiResponse.badRequest(res, 'This promo code is not valid for the selected city or hotel.');
+    }
+  }
+
   const amount = Number(bookingAmount) || 0;
   if (coupon.minBookingAmount && amount < coupon.minBookingAmount) {
     return ApiResponse.badRequest(res, `Minimum booking amount of ${coupon.currency} ${coupon.minBookingAmount} required for this coupon`);
   }
 
-  // Calculate discount
+  // Apply conditional price increase percentage (mirrors Dummy Crossout Discount % logic)
+  const increasePct = Number(coupon.priceIncreasePercentage) || 0;
+  const adjustedBaseAmount = increasePct > 0
+    ? Math.round(amount * (1 + increasePct / 100) * 100) / 100
+    : amount;
+
+  // Calculate discount on adjusted base amount
   let discountAmount = 0;
   if (coupon.discountType === 'percentage') {
-    discountAmount = (amount * coupon.discountValue) / 100;
+    discountAmount = (adjustedBaseAmount * coupon.discountValue) / 100;
     if (coupon.maxDiscountAmount && discountAmount > coupon.maxDiscountAmount) {
       discountAmount = coupon.maxDiscountAmount;
     }
   } else {
     // fixed amount
-    discountAmount = Math.min(coupon.discountValue, amount);
+    discountAmount = Math.min(coupon.discountValue, adjustedBaseAmount);
   }
 
   discountAmount = Math.round(discountAmount * 100) / 100;
-  const finalAmount = Math.max(0, Math.round((amount - discountAmount) * 100) / 100);
+  const finalAmount = Math.max(0, Math.round((adjustedBaseAmount - discountAmount) * 100) / 100);
 
   return ApiResponse.success(res, {
     valid: true,
@@ -271,6 +318,8 @@ const validateCoupon = asyncErrorHandler(async (req, res) => {
     description: coupon.description,
     discountType: coupon.discountType,
     discountValue: coupon.discountValue,
+    priceIncreasePercentage: increasePct,
+    adjustedBaseAmount,
     discountAmount,
     originalAmount: amount,
     finalAmount,

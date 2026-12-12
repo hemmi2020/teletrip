@@ -218,6 +218,23 @@ module.exports.createBooking = asyncErrorHandler(async (req, res) => {
   // Get user ID from JWT token (already available in req.user)
   const userId = req.user._id;
 
+  // Enforce max 2 unpaid bookings per account for pay-on-site requests
+  const reqPayMethod = String(req.body.paymentMethod || '').toLowerCase();
+  if (reqPayMethod === 'pay_on_site' || reqPayMethod === 'pay-on-site') {
+    const unpaidBookingsCount = await bookingModel.countDocuments({
+      $or: [{ user: userId }, { userId }],
+      status: { $nin: ['cancelled', 'expired', 'refunded', 'completed'] },
+      'payment.status': { $nin: ['completed', 'paid'] }
+    });
+    if (unpaidBookingsCount >= 2) {
+      return ApiResponse.error(
+        res,
+        'You have reached the maximum limit of 2 unpaid bookings per account. Please complete payment for your existing bookings or contact us for assistance.',
+        400
+      );
+    }
+  }
+
   // Verify pricing against server Quote via PricingEngine when quoteId or rateKey quote exists
   let verifiedTotal = Number(totalAmount);
   let verifiedCurrency = (req.body.currency || 'PKR').toUpperCase();

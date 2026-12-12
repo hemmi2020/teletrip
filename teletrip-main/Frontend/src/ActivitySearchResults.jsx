@@ -700,6 +700,20 @@ const ActivitySearchResults = () => {
           <div className="lg:col-span-8 xl:col-span-9 space-y-4 min-w-0">
             <div className="flex items-center justify-between gap-2.5 py-1.5 px-0.5 sm:px-1 bg-slate-50/95 backdrop-blur-xs sticky top-20 z-30">
               <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowMobileFilters(true)}
+                  aria-label="Open filters"
+                  className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white rounded-xl shadow-xs cursor-pointer transition-colors"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Filters</span>
+                  {(selectedCategories.length + selectedDaytimes.length + selectedRecommended.length + selectedSuppliers.length + selectedVoucherTypes.length + selectedServices.length + (nameSearch ? 1 : 0) + (priceMin ? 1 : 0) + (priceMax ? 1 : 0)) > 0 && (
+                    <span className="bg-white text-blue-600 text-[10px] font-black rounded-full min-w-[18px] h-[18px] px-1 flex items-center justify-center">
+                      {selectedCategories.length + selectedDaytimes.length + selectedRecommended.length + selectedSuppliers.length + selectedVoucherTypes.length + selectedServices.length + (nameSearch ? 1 : 0) + (priceMin ? 1 : 0) + (priceMax ? 1 : 0)}
+                    </span>
+                  )}
+                </button>
                 <span className="text-xs font-bold text-slate-500 hidden sm:inline">Sort:</span>
                 <select value={sortOption} onChange={(e) => setSortOption(e.target.value)} className="px-3 py-1.5 text-xs font-bold bg-white border border-slate-200/90 rounded-xl text-slate-700 shadow-2xs hover:border-blue-500 cursor-pointer outline-none">
                   <option value="default">Recommended</option>
@@ -905,33 +919,11 @@ const ActivitySearchResults = () => {
         </div>
       </main>
 
-      {/* Floating Mobile Filter FAB (matches HotelSearchResults) */}
+      {/* Mobile Filters Sheet */}
       {(() => {
         const activeFilterCount = selectedCategories.length + selectedDaytimes.length + selectedRecommended.length + selectedSuppliers.length + selectedVoucherTypes.length + selectedServices.length + (nameSearch ? 1 : 0) + (priceMin ? 1 : 0) + (priceMax ? 1 : 0);
         return (
           <>
-            <button
-              type="button"
-              onClick={() => setShowMobileFilters(true)}
-              style={{
-                position: 'fixed', bottom: 'calc(76px + env(safe-area-inset-bottom, 12px))', right: 16, zIndex: 120,
-                alignItems: 'center', gap: 8,
-                background: 'linear-gradient(to right, #2563eb, #042770)', color: '#fff',
-                padding: '10px 18px', borderRadius: 99,
-                boxShadow: '0 4px 16px rgba(37,99,235,0.4)',
-                border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 13,
-              }}
-              className="lg:hidden flex items-center"
-            >
-              <SlidersHorizontal className="w-4 h-4" />
-              <span>Filters</span>
-              {activeFilterCount > 0 && (
-                <span className="bg-white text-blue-600 text-[11px] font-black rounded-full w-5 h-5 flex items-center justify-center">
-                  {activeFilterCount}
-                </span>
-              )}
-            </button>
-
             <MobileFilters
               isOpen={showMobileFilters}
               onClose={() => setShowMobileFilters(false)}
