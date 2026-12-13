@@ -771,6 +771,19 @@ const HotelSearchResults = () => {
     const baseFarePkr = rate.baseFarePkr ?? Math.round(totalFromAPI * 0.78);
     const taxesAndFeesPkr = rate.taxesAndFeesPkr ?? Math.max(0, Math.round(totalFromAPI) - baseFarePkr);
 
+    const rawHotelFacilities = (hotelContentData?.facilities?.length ? hotelContentData.facilities : hotel.facilities) || [];
+    const paidFacilities = rawHotelFacilities
+      .filter((f) => f && (f.indFee === true || f.fee === true))
+      .map((f) => ({
+        name: f.description?.content || (typeof f.description === 'string' ? f.description : '') || f.name || f.facilityName || 'Paid Facility',
+        amount: f.amount,
+        currency: f.currency,
+        indFee: true,
+      }));
+    const itemExcludedTaxes = rate.excludedTaxes?.length > 0
+      ? rate.excludedTaxes
+      : (rate.taxes?.taxes?.filter((t) => t && !t.included) || []);
+
     const cartItem = {
       type: 'hotel', // Add explicit type
       id: `${hotel.id}-${room.code}-${rate.rateKey || rate.net}`,
@@ -787,6 +800,9 @@ const HotelSearchResults = () => {
       promotions: rate.promotions || [], offers: rate.offers || [],
       thumbnail: hotel.thumbnail, allotment: rate.allotment,
       packaging: rate.packaging, taxes: rate.taxes,
+      excludedTaxes: itemExcludedTaxes,
+      rateComments: rate.rateComments || '',
+      paidFacilities,
       city: hotel.destinationName, zone: hotel.zoneName,
       category: hotel.categoryName, totalPrice: totalFromAPI, net: totalFromAPI, pricePkr: totalFromAPI,
       addedAt: new Date().toISOString(),
@@ -811,12 +827,25 @@ const HotelSearchResults = () => {
     const checkOut = searchParams.get("checkOut");
     const nights = Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24));
 
+    const rawHotelFacilities = (hotelContentData?.facilities?.length ? hotelContentData.facilities : hotel.facilities) || [];
+    const paidFacilities = rawHotelFacilities
+      .filter((f) => f && (f.indFee === true || f.fee === true))
+      .map((f) => ({
+        name: f.description?.content || (typeof f.description === 'string' ? f.description : '') || f.name || f.facilityName || 'Paid Facility',
+        amount: f.amount,
+        currency: f.currency,
+        indFee: true,
+      }));
+
     Object.entries(selections).forEach(([tabIdx, sel]) => {
       const config = roomConfigsList[parseInt(tabIdx)];
       const totalFromAPI = parseFloat(sel.rate.pricePkr || sel.rate.price || sel.rate.totalAmountPkr || sel.rate.sellingRate || sel.rate.net || 0);
       const pricePerNight = nights > 0 ? (totalFromAPI / nights) : totalFromAPI;
       const baseFarePkr = sel.rate.baseFarePkr ?? Math.round(totalFromAPI * 0.78);
       const taxesAndFeesPkr = sel.rate.taxesAndFeesPkr ?? Math.max(0, Math.round(totalFromAPI) - baseFarePkr);
+      const itemExcludedTaxes = sel.rate.excludedTaxes?.length > 0
+        ? sel.rate.excludedTaxes
+        : (sel.rate.taxes?.taxes?.filter((t) => t && !t.included) || []);
 
       addToCart({
         type: 'hotel', // Add explicit type
@@ -835,6 +864,9 @@ const HotelSearchResults = () => {
         promotions: sel.rate.promotions || [], offers: sel.rate.offers || [],
         thumbnail: hotel.thumbnail, allotment: sel.rate.allotment,
         packaging: sel.rate.packaging, taxes: sel.rate.taxes,
+        excludedTaxes: itemExcludedTaxes,
+        rateComments: sel.rate.rateComments || '',
+        paidFacilities,
         city: hotel.destinationName, zone: hotel.zoneName,
         category: hotel.categoryName, totalPrice: totalFromAPI, net: totalFromAPI, pricePkr: totalFromAPI,
         addedAt: new Date().toISOString(),

@@ -197,6 +197,7 @@ const Checkout = () => {
   const [serverQuoteId, setServerQuoteId] = useState(null);
   const [rateComments, setRateComments] = useState([]);
   const [excludedTaxes, setExcludedTaxes] = useState([]);
+  const [paidFacilities, setPaidFacilities] = useState([]);
   const [validatedRateKeys, setValidatedRateKeys] = useState({});
   const [rateValidationError, setRateValidationError] = useState(null);
   const [fareBreakdown, setFareBreakdown] = useState({ baseFarePkr: 0, taxesAndFeesPkr: 0 });
@@ -335,6 +336,46 @@ const Checkout = () => {
         (item) => item.type !== 'activity' && item.type !== 'transfer' && item.rateKey
       );
 
+      // Seed comments, excluded taxes, and paid facilities from cart items immediately
+      const seedComments = [];
+      const seedTaxes = [];
+      const seedFacilities = [];
+      checkoutItems.forEach((item) => {
+        if (Array.isArray(item.rateComments)) {
+          item.rateComments.forEach((c) => c && seedComments.push(c));
+        } else if (typeof item.rateComments === 'string' && item.rateComments.trim()) {
+          seedComments.push(item.rateComments.trim());
+        }
+        if (Array.isArray(item.excludedTaxes) && item.excludedTaxes.length > 0) {
+          seedTaxes.push(...item.excludedTaxes);
+        } else if (Array.isArray(item.taxes?.taxes)) {
+          seedTaxes.push(...item.taxes.taxes.filter((t) => t && !t.included));
+        }
+        if (Array.isArray(item.paidFacilities)) {
+          seedFacilities.push(...item.paidFacilities);
+        }
+        if (Array.isArray(item.hotelFacilities)) {
+          seedFacilities.push(
+            ...item.hotelFacilities.filter((f) => f && (f.indFee === true || f.fee === true))
+          );
+        }
+      });
+      const dedupeFacilities = (list = []) => {
+        const seen = new Set();
+        return list.filter((f) => {
+          const label = f?.name || f?.description?.content || (typeof f?.description === 'string' ? f.description : '') || f?.facilityName || '';
+          if (!label) return false;
+          const key = label.trim().toLowerCase();
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      };
+
+      if (seedComments.length > 0) setRateComments([...new Set(seedComments)]);
+      if (seedTaxes.length > 0) setExcludedTaxes(deduplicateTaxes(seedTaxes));
+      if (seedFacilities.length > 0) setPaidFacilities(dedupeFacilities(seedFacilities));
+
       if (hotelItems.length === 0) {
         setRateValidationError(null);
         setTotalAmount(nonHotelTotal);
@@ -342,11 +383,36 @@ const Checkout = () => {
         return;
       }
 
+      const authData = checkAuthentication();
+      const hasToken = Boolean(authData?.token || localStorage.getItem('token') || user?.email);
+      if (!hasToken) {
+        const hotelBaselineTotal = computeItemsTotal(hotelItems);
+        const hotelBaselineSplit = hotelItems.reduce(
+          (acc, item) => {
+            const split = computeItemFareSplit(item, serviceChargePercentage ?? 1);
+            return {
+              baseFarePkr: acc.baseFarePkr + split.baseFarePkr,
+              taxesAndFeesPkr: acc.taxesAndFeesPkr + split.taxesAndFeesPkr,
+            };
+          },
+          { baseFarePkr: 0, taxesAndFeesPkr: 0 }
+        );
+        setRateValidationError(null);
+        setTotalAmount(hotelBaselineTotal + nonHotelTotal);
+        setFareBreakdown({
+          baseFarePkr: hotelBaselineSplit.baseFarePkr + nonHotelSplit.baseFarePkr,
+          taxesAndFeesPkr: hotelBaselineSplit.taxesAndFeesPkr + nonHotelSplit.taxesAndFeesPkr,
+        });
+        setIsValidatingRates(false);
+        return;
+      }
+
       setIsValidatingRates(true);
       setRateValidationError(null);
       const keysMap = {};
-      const comments = [];
-      const taxes = [];
+      const comments = [...seedComments];
+      const taxes = [...seedTaxes];
+      const facilities = [...seedFacilities];
       let detectedPriceChange = false;
       let freshHotelTotal = 0;
       let hotelBaseFare = 0;
@@ -373,6 +439,11 @@ const Checkout = () => {
             } else if (freshRate.taxes?.taxes?.length > 0) {
               const unpaidTaxes = freshRate.taxes.taxes.filter((t) => !t.included);
               taxes.push(...unpaidTaxes);
+            }
+            if (Array.isArray(res?.data?.hotel?.facilities)) {
+              res.data.hotel.facilities
+                .filter((f) => f && (f.indFee === true || f.fee === true))
+                .forEach((f) => facilities.push(f));
             }
 
             const freshPkr = parseFloat(
@@ -408,13 +479,16 @@ const Checkout = () => {
             break;
           }
         } catch (err) {
+          const status = err?.response?.status;
+          const serverMsg = err?.response?.data?.error || err?.response?.data?.message;
           validationFailure =
-            err?.response?.data?.error ||
-            err?.response?.data?.message ||
-            (err?.response?.status === 409
-              ? 'This room rate expired or availability changed. Please search again for updated options.'
-              : err?.message) ||
-            `Unable to verify live room rate for room ${idx + 1}. Please search again.`;
+            status === 401
+              ? 'Please sign in to verify live room rates and complete your booking.'
+              : serverMsg ||
+                (status === 409
+                  ? 'This room rate expired or availability changed. Please search again for updated options.'
+                  : err?.message) ||
+                `Unable to verify live room rate for room ${idx + 1}. Please search again.`;
           break;
         }
       }
@@ -437,6 +511,7 @@ const Checkout = () => {
       setValidatedRateKeys(keysMap);
       if (comments.length > 0) setRateComments([...new Set(comments)]);
       if (taxes.length > 0) setExcludedTaxes(deduplicateTaxes(taxes));
+      if (facilities.length > 0) setPaidFacilities(dedupeFacilities(facilities));
       if (combinedTotal > 0) {
         setTotalAmount(combinedTotal);
       }
@@ -464,7 +539,7 @@ const Checkout = () => {
     return () => {
       cancelled = true;
     };
-  }, [checkoutItemsKey, holdExpired, serviceChargePercentage]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [checkoutItemsKey, holdExpired, serviceChargePercentage, user?.email]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Redirect if no items to checkout (never preempt hold-expiry UI or in-flight payment redirect)
   useEffect(() => {
@@ -1649,7 +1724,11 @@ const handlePaymentSubmit = () => {
             <span className="text-xs uppercase font-extrabold text-gray-500 block tracking-wider">
               Grand Total
             </span>
-            <span className="text-[10px] text-gray-400">All local taxes & fees included</span>
+            <span className="text-[10px] text-gray-400">
+              {excludedTaxes.length > 0
+                ? 'City/tourist taxes payable at hotel (see breakdown below)'
+                : 'Prepaid room charges · City/local taxes (if applicable) payable at hotel'}
+            </span>
           </div>
           <div className="text-right">
             {appliedPromo && appliedPromo.discountAmount > 0 ? (
@@ -1717,14 +1796,14 @@ const handlePaymentSubmit = () => {
       )}
 
       {/* Mandatory Excluded Taxes & Local Destination Fees */}
-      {excludedTaxes.length > 0 && (
+      {excludedTaxes.length > 0 ? (
         <div className="bg-orange-50 border border-orange-200 rounded-lg p-4 mb-4">
           <div className="flex items-center gap-2 mb-2">
             <AlertCircle className="w-4 h-4 text-orange-600" />
             <h4 className="text-sm font-semibold text-orange-900">Local Taxes & Destination Fees (Payable at Hotel)</h4>
           </div>
           <p className="text-xs text-orange-800 mb-2">
-            The following city tax / resort fee is not included in the pre-payment and must be paid directly to the hotel upon check-in:
+            The following city tax, municipal fee, or resort charge is excluded from your pre-payment and must be paid directly to the hotel upon check-in:
           </p>
           <ul className="space-y-1">
             {excludedTaxes.map((tax, tIdx) => {
@@ -1732,9 +1811,50 @@ const handlePaymentSubmit = () => {
               const cur = (tax.currency || 'AED').toUpperCase();
               const taxPkr = cur === 'PKR' ? rawAmt : (convert ? (convert(rawAmt, cur) || rawAmt) : rawAmt);
               return (
-                <li key={tIdx} className="text-xs text-orange-950 font-medium flex justify-between">
+                <li key={tIdx} className="text-xs text-orange-950 font-medium flex justify-between gap-2">
                   <span>{tax.subType || tax.type || 'City Tax / Tourist Fee'}:</span>
-                  <span>PKR {Math.round(taxPkr).toLocaleString()}</span>
+                  <span className="text-right">
+                    {cur !== 'PKR' && rawAmt > 0
+                      ? `${cur} ${rawAmt.toLocaleString()} (approx. PKR ${Math.round(taxPkr).toLocaleString()})`
+                      : `PKR ${Math.round(taxPkr).toLocaleString()}`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : checkoutItems.some((i) => i.type !== 'activity' && i.type !== 'transfer') && (
+        <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 mb-4">
+          <div className="flex items-center gap-2 mb-1.5">
+            <AlertCircle className="w-4 h-4 text-slate-600" />
+            <h4 className="text-sm font-semibold text-slate-900">City Taxes & Property Charges Notice</h4>
+          </div>
+          <p className="text-xs text-slate-700 leading-relaxed">
+            Your booking covers the prepaid accommodation charges. Any local municipal taxes, city/tourism levies, security deposits, or optional resort fees mandated by local regulations or hotel policies are not included and remain payable directly at the property upon check-in/check-out.
+          </p>
+        </div>
+      )}
+
+      {/* Paid Facilities Disclosure (Bedsonline indFee compliance) */}
+      {paidFacilities.length > 0 && (
+        <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-4 mb-4">
+          <div className="flex items-center gap-2 mb-1.5">
+            <AlertCircle className="w-4 h-4 text-amber-600" />
+            <h4 className="text-sm font-semibold text-amber-900">Facilities with Additional Charges (Payable at Property)</h4>
+          </div>
+          <p className="text-xs text-amber-800 mb-2">
+            The following property facilities or services may incur additional fees payable directly at the hotel:
+          </p>
+          <ul className="space-y-1">
+            {paidFacilities.map((fac, fIdx) => {
+              const label = fac?.name || fac?.description?.content || (typeof fac?.description === 'string' ? fac.description : '') || fac?.facilityName || 'Paid Facility';
+              const hasAmt = fac?.amount !== undefined && fac?.amount !== null && parseFloat(fac.amount) > 0;
+              return (
+                <li key={fIdx} className="text-xs text-amber-950 font-medium flex justify-between gap-2">
+                  <span>• {label}</span>
+                  {hasAmt && (
+                    <span>{fac.currency ? `${fac.currency} ` : ''}{parseFloat(fac.amount).toLocaleString()}</span>
+                  )}
                 </li>
               );
             })}

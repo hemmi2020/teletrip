@@ -781,7 +781,8 @@ export const HotelDetailModal = ({
 
                     const roomImg = hasRoomPhotos ? roomImages[0] : fallbackRoomImg;
                     const photosToOpen = hasRoomPhotos ? roomImages : (roomAlbumImages.length > 0 ? roomAlbumImages : allImages);
-                    const initialAlbum = hasRoomPhotos ? 'General View' : 'General View';
+                    const roomOnlyAlbumName = hasRoomPhotos ? 'Room Photos' : 'Hotel Rooms';
+                    const roomOnlyAlbums = { [roomOnlyAlbumName]: photosToOpen };
                     const galleryTitle = hasRoomPhotos 
                       ? `${room.name} (${roomImages.length} Photos)` 
                       : `${room.name} - Hotel Rooms (${photosToOpen.length} Photos)`;
@@ -814,7 +815,7 @@ export const HotelDetailModal = ({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (openGallery) {
-                                    openGallery(0, photosToOpen, galleryTitle, imageAlbums, initialAlbum);
+                                    openGallery(0, photosToOpen, galleryTitle, roomOnlyAlbums, roomOnlyAlbumName);
                                   }
                                 }}
                                 title={hasRoomPhotos ? `Click to view ${roomImages.length} room photos` : `Click to view hotel room photos`}
@@ -859,7 +860,7 @@ export const HotelDetailModal = ({
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      openGallery(0, photosToOpen, galleryTitle, imageAlbums, initialAlbum);
+                                      openGallery(0, photosToOpen, galleryTitle, roomOnlyAlbums, roomOnlyAlbumName);
                                     }}
                                     className="hidden sm:inline-flex items-center gap-1 text-[10px] font-medium text-blue-600 hover:underline cursor-pointer"
                                   >
@@ -1102,56 +1103,6 @@ export const HotelDetailModal = ({
                   </div>
                 )}
               </div>
-
-              {/* Inline Action Bar inside Rooms tab when a room is selected (or multi-room) */}
-              {((isMultiRoom && Object.keys(roomSelections || {}).length > 0) || (!isMultiRoom && Boolean(selectedSingleRate?.rate))) && (
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3">
-                  <div>
-                    <span className="text-xs font-bold text-emerald-700 block">
-                      {isMultiRoom
-                        ? `Selected ${Object.keys(roomSelections || {}).length} of ${roomConfigs.length} rooms`
-                        : `✓ Selected: ${selectedSingleRate.room.name}`}
-                    </span>
-                    <span className="text-lg font-black text-blue-700">
-                      PKR {(isMultiRoom ? multiRoomTotal : getRatePkr(selectedSingleRate.rate)).toLocaleString()}
-                    </span>
-                  </div>
-                  {isMultiRoom ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (onMultiRoomAddToCart) {
-                          onMultiRoomAddToCart(hotel, roomSelections, roomConfigs);
-                        }
-                      }}
-                      disabled={!allRoomsSelected}
-                      className={`px-5 py-2.5 rounded-xl text-xs font-bold shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer ${
-                        allRoomsSelected
-                          ? 'bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white'
-                          : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                      }`}
-                    >
-                      <ShoppingCart className="w-4 h-4" />
-                      Add All {roomConfigs.length} Rooms
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (onAddToCart) {
-                          onAddToCart(hotel, selectedSingleRate.room, selectedSingleRate.rate);
-                        }
-                      }}
-                      className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] text-white text-xs font-bold shadow-md hover:shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <ShoppingCart className="w-4 h-4" />
-                      Add to Cart
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
@@ -1553,8 +1504,13 @@ export const HotelDetailModal = ({
         </div>
         </div>
 
-        {/* ── STICKY BOTTOM DOCK (Shown on non-Rooms tabs so user can return to Rooms tab) ── */}
-        {activeTab !== 'rooms' && ((isMultiRoom && Object.keys(roomSelections || {}).length > 0 && multiRoomTotal > 0) || (!isMultiRoom && Boolean(selectedSingleRate?.rate))) && (() => {
+        {/* ── STICKY BOTTOM DOCK (Hidden on Rooms tab until a room is selected; always shown on other tabs) ── */}
+        {(() => {
+          const hasSelectedRoom = isMultiRoom
+            ? Object.keys(roomSelections || {}).length > 0
+            : Boolean(selectedSingleRate?.rate);
+          const showBottomBar = activeTab !== 'rooms' || hasSelectedRoom;
+          if (!showBottomBar || !hasSelectedRoom || (isMultiRoom && multiRoomTotal <= 0)) return null;
           const singleTotal = selectedSingleRate?.rate ? getRatePkr(selectedSingleRate.rate) : startingPrice;
           const summaryTotal = isMultiRoom ? multiRoomTotal : singleTotal;
           const summaryCrossout = dummyDiscountPercentage > 0 ? getCrossoutPrice(summaryTotal, hotel) : null;
@@ -1579,7 +1535,7 @@ export const HotelDetailModal = ({
             </div>
           );
         })()}
-        {activeTab !== 'rooms' && (
+        {(activeTab !== 'rooms' || (isMultiRoom ? Object.keys(roomSelections || {}).length > 0 : Boolean(selectedSingleRate?.rate))) && (
         <div className="flex-shrink-0 p-3 px-4 sm:p-4 sm:px-6 bg-white border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
           {isMultiRoom ? (
             <>

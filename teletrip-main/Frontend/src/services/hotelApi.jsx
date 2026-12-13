@@ -19,15 +19,26 @@ const getAuthHeaders = () => {
 export const hotelApi = {
   // Search hotels
   searchHotels: async (searchParams) => {
-    const response = await axios.post(`${API_URL}/hotels/search`, searchParams);
+    const response = await axios.post(`${API_URL}/hotels/search`, searchParams, {
+      headers: getAuthHeaders(),
+      withCredentials: true,
+    });
     return response.data;
   },
 
   // Check rate before booking
   checkRate: async (rateKey) => {
-    const response = await axios.post(`${API_URL}/hotels/checkrate`, {
-      rooms: [{ rateKey }]
-    });
+    const response = await axios.post(
+      `${API_URL}/hotels/checkrate`,
+      { rooms: [{ rateKey }] },
+      {
+        headers: {
+          ...getAuthHeaders(),
+          'Content-Type': 'application/json',
+        },
+        withCredentials: true,
+      }
+    );
     return response.data;
   },
 
@@ -96,7 +107,10 @@ export const hotelApi = {
 
   // Get hotel details
   getHotelDetails: async (hotelCode) => {
-    const response = await axios.get(`${API_URL}/hotels/details/${hotelCode}`);
+    const response = await axios.get(`${API_URL}/hotels/details/${hotelCode}`, {
+      headers: getAuthHeaders(),
+      withCredentials: true,
+    });
     return response.data;
   }
 };
