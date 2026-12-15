@@ -270,6 +270,18 @@ router.put('/bookings/:bookingId/status',
   adminDashboardController.updateBookingStatus
 );
 
+/**
+ * @route   POST /api/v1/admin/bookings/:bookingId/send-hcn
+ * @desc    Save HCN and email it personally to the customer
+ * @access  Private (Admin only)
+ */
+router.post('/bookings/:bookingId/send-hcn',
+  ...requireAdmin,
+  [param('bookingId').isMongoId().withMessage('Valid booking ID is required')],
+  validateRequest,
+  adminDashboardController.sendBookingHcnEmail
+);
+
 // ========== HOTEL MANAGEMENT ==========
 /**
  * @route   GET /api/v1/admin/hotels

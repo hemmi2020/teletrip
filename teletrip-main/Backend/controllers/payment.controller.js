@@ -1455,6 +1455,9 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
     ) {
       return ApiResponse.error(res, 'This booking is already paid', 400);
     }
+    if (['cancelled', 'refunded', 'expired'].includes(bookingRecord.status)) {
+      return ApiResponse.error(res, `This booking cannot be paid (status: ${bookingRecord.status})`, 400);
+    }
   } catch (error) {
     console.error('❌ Error finding booking:', error.message);
     return ApiResponse.error(res, 'Database error while finding booking: ' + error.message, 500);
@@ -1475,6 +1478,39 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
 
   const paymentAmount = serverVerified.amountPkr;
   const currency = serverVerified.currency || 'PKR';
+
+  // Sync updated rateKeys & verified retail amount on existing reserved booking before payment
+  try {
+    const bookingUpdate = {
+      'pricing.totalAmount': paymentAmount,
+      'pricing.basePrice': paymentAmount,
+      'pricing.currency': currency,
+      updatedAt: new Date()
+    };
+    const hbRooms = bookingData?.hotelbedsBookingRequest?.rooms;
+    if (Array.isArray(hbRooms) && hbRooms.length > 0 && Array.isArray(bookingRecord.hotelBooking?.rooms)) {
+      const updatedRooms = bookingRecord.hotelBooking.rooms.map((rm, rIdx) => {
+        const plainRoom = typeof rm.toObject === 'function' ? rm.toObject() : { ...rm };
+        const matchedReqRoom = hbRooms[rIdx];
+        const matchedItem = bookingData.items?.[rIdx];
+        return {
+          ...plainRoom,
+          rateKey: matchedReqRoom?.rateKey || matchedItem?.rateKey || plainRoom.rateKey,
+          ...(matchedItem?.rateComments ? { rateComments: matchedItem.rateComments } : {})
+        };
+      });
+      bookingUpdate['hotelBooking.rooms'] = updatedRooms;
+    }
+    if (req.body?.currencyConversion) {
+      bookingUpdate.currencyConversion = {
+        ...bookingRecord.currencyConversion,
+        totalPKR: paymentAmount
+      };
+    }
+    await bookingModel.findByIdAndUpdate(bookingRecord._id, bookingUpdate);
+  } catch (syncErr) {
+    console.warn('⚠️ Non-fatal error syncing updated rateKeys on booking before HBLPay:', syncErr.message);
+  }
 
   try {
     const finalOrderId = orderId || generateOrderId();
@@ -1791,13 +1827,34 @@ module.exports.verifyPayment = asyncErrorHandler(async (req, res) => {
       return ApiResponse.error(res, 'Payment not found', 404);
     }
 
+    let booking = null;
+    if (payment.status === 'completed' && payment.bookingId) {
+      booking = await bookingModel.findById(payment.bookingId).lean();
+      if (booking) {
+        // Mask wholesale supplier net fields on customer verification payload
+        if (booking.hotelBooking) {
+          delete booking.hotelBooking.totalNet;
+          if (Array.isArray(booking.hotelBooking.rooms)) {
+            booking.hotelBooking.rooms = booking.hotelBooking.rooms.map(({ netPrice, ...rest }) => rest);
+          }
+        }
+        if (booking.backup?.hotelbedsBookingData?.booking) {
+          delete booking.backup.hotelbedsBookingData.booking.totalNet;
+        }
+      }
+    }
+
     return ApiResponse.success(res, {
       paymentId: payment.paymentId,
+      orderId: payment.orderId || null,
+      bookingId: payment.bookingId || null,
+      paymentMethod: payment.paymentMethod || 'HBLPay',
       status: payment.status,
       amount: payment.amount,
       currency: payment.currency,
       paidAt: payment.paidAt,
-      createdAt: payment.createdAt
+      createdAt: payment.createdAt,
+      booking
     }, 'Payment status retrieved');
 
   } catch (error) {
@@ -2197,6 +2254,9 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     ) {
       return ApiResponse.error(res, 'This booking is already paid', 400);
     }
+    if (['cancelled', 'refunded', 'expired'].includes(bookingRecord.status)) {
+      return ApiResponse.error(res, `This booking cannot be paid (status: ${bookingRecord.status})`, 400);
+    }
     if (['confirmed', 'cancelled', 'expired', 'refunded', 'completed'].includes(bookingRecord.status)) {
       return ApiResponse.error(res, `Cannot create Pay on Site payment for ${bookingRecord.status} booking`, 400);
     }
@@ -2435,6 +2495,7 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
           builtRooms.push({
             roomName: item.roomName || item.name || `Room ${idx + 1}`,
             roomCode: item.roomCode || null,
+            rateKey: hbRoom?.rateKey || item.rateKey || null,
             boardName: item.boardName || item.board || 'Room Only',
             rateComments: item.rateComments || null,
             adults,
@@ -2459,6 +2520,7 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
             builtRooms.push({
               roomName: hbRoom.name || `Room ${idx + 1}`,
               roomCode: hbRoom.code || null,
+              rateKey: hbRoom.rateKey || req.body.rateKey || null,
               boardName: 'Room Only',
               rateComments: null,
               adults,

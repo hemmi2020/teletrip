@@ -4,6 +4,7 @@ import { UserDataContext, useCart } from './CartSystem';
 import { getApiUrl } from '../utils/apiConfig';
 import Header from './Header';
 import Footer from './Footer';
+import BookingVoucher from './BookingVoucher';
 import {
   CheckCircle,
   XCircle,
@@ -29,6 +30,7 @@ const PaymentSuccess = () => {
   const { clearCart } = useCart();
   
   const [paymentData, setPaymentData] = useState({});
+  const [verifiedBooking, setVerifiedBooking] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [copied, setCopied] = useState(false);
 
@@ -154,12 +156,30 @@ const PaymentSuccess = () => {
       if (verifiedRecord && verifiedRecord.status === 'completed') {
         const serverAmount = verifiedRecord.amount ?? storedPayment?.amount ?? 0;
         const serverCurrency = verifiedRecord.currency || 'PKR';
+        let bookingObj = verifiedRecord.booking || null;
+
+        if (!bookingObj && verifiedRecord.bookingId) {
+          try {
+            const bRes = await fetch(`${apiUrl}/bookings/${encodeURIComponent(verifiedRecord.bookingId)}`, { headers });
+            const bJson = await bRes.json().catch(() => ({}));
+            if (bRes.ok && bJson?.success && bJson?.data) {
+              bookingObj = bJson.data;
+            }
+          } catch {
+            // Non-fatal fallback: receipt summary still renders
+          }
+        }
+
+        if (!cancelled) {
+          setVerifiedBooking(bookingObj);
+        }
+
         setPaymentData({
           isSuccess: true,
           status: 'completed',
           responseCode: responseCode || '0',
-          responseMessage: 'Payment verified and confirmed!',
-          orderRefNumber: verifiedRecord.orderId || verifiedRecord.orderRefNumber || orderRef || verifiedRecord.paymentId,
+          responseMessage: 'Payment verified and booking confirmed! Your Telitrip voucher is ready below.',
+          orderRefNumber: bookingObj?.bookingReference || verifiedRecord.orderId || verifiedRecord.orderRefNumber || orderRef || verifiedRecord.paymentId,
           paymentType: verifiedRecord.paymentMethod || searchParams.get('PAYMENT_TYPE') || 'Credit/Debit Card',
           cardMasked: searchParams.get('CARD_NUM_MASKED') || searchParams.get('card') || null,
           transactionId: verifiedRecord.transactionId || verifiedRecord.paymentId || paymentId || sessionId,
@@ -254,43 +274,52 @@ Response Code: ${paymentData.responseCode || 'N/A'}
     );
   }
 
-  // Determine display elements based on status
+  // Determine display elements based on status (static Tailwind classes)
   const isSuccess = paymentData.isSuccess;
   const isFailed = !isSuccess && (paymentData.status === 'failed' || paymentData.status === 'cancelled' || paymentData.status === 'expired');
-  const statusColor = isSuccess ? 'green' : (isFailed ? 'red' : 'yellow');
   const StatusIcon = isSuccess ? CheckCircle : (isFailed ? XCircle : AlertCircle);
-  const statusTitle = isSuccess ? 'Payment Successful!' :
+  const iconWrapClass = isSuccess ? 'bg-emerald-100' : isFailed ? 'bg-red-100' : 'bg-amber-100';
+  const iconClass = isSuccess ? 'text-emerald-600' : isFailed ? 'text-red-600' : 'text-amber-600';
+  const headerBarClass = isSuccess ? 'bg-emerald-50 border-emerald-200' : isFailed ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200';
+  const badgeClass = isSuccess ? 'bg-emerald-100 text-emerald-800' : isFailed ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800';
+  const statusTitle = isSuccess ? 'Payment & Booking Confirmed!' :
                      isFailed ? 'Payment Failed' :
                      paymentData.status === 'verification_required' ? 'Verification Required' :
                      'Payment Verification Pending';
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-slate-50">
       <Header />
       
-      <div className="container mx-auto px-4 py-8 pt-24">
+      <div className="container mx-auto px-4 py-8 pt-24 space-y-6">
         {/* Status Header */}
-        <div className="text-center mb-8">
-          <div className={`inline-flex items-center justify-center w-16 h-16 bg-${statusColor}-100 rounded-full mb-4`}>
-            <StatusIcon className={`w-8 h-8 text-${statusColor}-600`} />
+        <div className="text-center mb-4">
+          <div className={`inline-flex items-center justify-center w-14 h-14 ${iconWrapClass} rounded-2xl mb-3`}>
+            <StatusIcon className={`w-7 h-7 ${iconClass}`} />
           </div>
-          <h1 className={`text-3xl font-bold text-gray-900 mb-2`}>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mb-1.5">
             {statusTitle}
           </h1>
-          <p className="text-gray-600 max-w-2xl mx-auto">
+          <p className="text-sm text-slate-600 max-w-2xl mx-auto">
             {paymentData.responseMessage}
           </p>
         </div>
 
-        {/* Payment Details Card */}
-        <div className="max-w-2xl mx-auto bg-white rounded-lg shadow-lg overflow-hidden mb-6">
+        {/* Full Telitrip Editorial Voucher when paid & booking loaded */}
+        {isSuccess && verifiedBooking && (
+          <BookingVoucher booking={verifiedBooking} embedded={true} />
+        )}
+
+        {/* Payment Details Card (shown always for failed/pending, or compact transaction card when paid without booking record) */}
+        {(!isSuccess || !verifiedBooking) && (
+        <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
           {/* Header */}
-          <div className={`px-6 py-4 bg-${statusColor}-50 border-b`}>
+          <div className={`px-6 py-4 border-b ${headerBarClass}`}>
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-gray-900">
+              <h2 className="text-base font-bold text-slate-900">
                 Transaction Details
               </h2>
-              <span className={`px-3 py-1 rounded-full text-sm font-medium bg-${statusColor}-100 text-${statusColor}-800`}>
+              <span className={`px-3 py-1 rounded-full text-xs font-bold ${badgeClass}`}>
                 Code: {paymentData.responseCode || 'N/A'}
               </span>
             </div>
@@ -377,14 +406,15 @@ Response Code: ${paymentData.responseCode || 'N/A'}
             </div>
           </div>
         </div>
+        )}
 
         {/* Action Buttons */}
-        <div className="max-w-2xl mx-auto flex flex-col sm:flex-row gap-4">
+        <div className="max-w-4xl mx-auto flex flex-col sm:flex-row gap-3 pt-2">
           <button
             onClick={handleGoHome}
-            className={`flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-${statusColor}-600 text-white rounded-lg hover:bg-${statusColor}-700 transition-colors`}
+            className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-slate-900 text-white rounded-xl hover:bg-slate-800 transition-colors text-sm font-bold cursor-pointer"
           >
-            <Home className="w-5 h-5" />
+            <Home className="w-4 h-4" />
             <span>Go to Home</span>
           </button>
 
@@ -392,27 +422,29 @@ Response Code: ${paymentData.responseCode || 'N/A'}
             <>
               <button
                 onClick={handleGoToDashboard}
-                className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-bold cursor-pointer"
               >
-                <Receipt className="w-5 h-5" />
+                <Receipt className="w-4 h-4" />
                 <span>View My Bookings</span>
               </button>
-              <button
-                onClick={handleDownloadReceipt}
-                className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors"
-              >
-                <Download className="w-5 h-5" />
-                <span>Download Receipt</span>
-              </button>
+              {!verifiedBooking && (
+                <button
+                  onClick={handleDownloadReceipt}
+                  className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-slate-600 text-white rounded-xl hover:bg-slate-700 transition-colors text-sm font-bold cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Receipt</span>
+                </button>
+              )}
             </>
           )}
 
           {!isSuccess && (
             <button
               onClick={handleRetry}
-              className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+              className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-bold cursor-pointer"
             >
-              <RefreshCw className="w-5 h-5" />
+              <RefreshCw className="w-4 h-4" />
               <span>Return to Checkout</span>
             </button>
           )}

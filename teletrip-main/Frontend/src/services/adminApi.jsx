@@ -212,6 +212,22 @@ export const AdminDashboardAPI = {
     }
   },
 
+  sendBookingHcnEmail: async (bookingId, { hcn, customMessage, recipientEmail }) => {
+    try {
+      const response = await adminApi.post(`/api/admin/bookings/${bookingId}/send-hcn`, {
+        hcn,
+        customMessage,
+        recipientEmail
+      });
+      return { success: true, data: response.data.data, message: response.data.message };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || error.response?.data?.error || 'Failed to send HCN email'
+      };
+    }
+  },
+
   // ========== HOTEL MANAGEMENT ==========
   getAllHotels: async (filters = {}) => {
     try {

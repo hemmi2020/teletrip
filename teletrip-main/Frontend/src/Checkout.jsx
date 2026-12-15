@@ -5,6 +5,7 @@ import { useCurrency } from './context/CurrencyContext';
 import { getApiBaseUrl, getApiUrl } from './utils/apiConfig';
 import { formatFullDate, formatFullDateTime } from './utils/dateFormat';
 import Header from './components/Header';
+import BookingVoucher from './components/BookingVoucher';
 import axios from 'axios';
 import { hotelApi } from './services/hotelApi';
 import { 
@@ -71,11 +72,68 @@ const Checkout = () => {
   const { convert, serviceChargePercentage } = useCurrency();
   const bookingRedirectingRef = useRef(false);
 
-  // Get cart data from navigation state or use current cart
-  const rawCheckoutItems = useMemo(
-    () => location.state?.cartItems || cartItems || [],
-    [location.state, cartItems]
+  const existingBookingId = useMemo(
+    () => new URLSearchParams(location.search).get('bookingId'),
+    [location.search]
   );
+  const [existingBooking, setExistingBooking] = useState(null);
+  const [loadingExistingBooking, setLoadingExistingBooking] = useState(Boolean(existingBookingId));
+  const [existingBookingError, setExistingBookingError] = useState('');
+  const [showExistingVoucher, setShowExistingVoucher] = useState(false);
+
+  // Get cart data from navigation state, existing bookingId, or current cart
+  const rawCheckoutItems = useMemo(() => {
+    if (existingBookingId) {
+      if (!existingBooking) return [];
+      const hb = existingBooking.hotelBooking || {};
+      const rooms = Array.isArray(hb.rooms) && hb.rooms.length > 0 ? hb.rooms : [];
+      const totalRetail = parseFloat(
+        existingBooking.currencyConversion?.totalPKR ||
+          existingBooking.pricing?.totalAmount ||
+          existingBooking.totalAmount ||
+          0
+      );
+      const perRoomPrice = rooms.length > 0 ? Math.round(totalRetail / rooms.length) : totalRetail;
+
+      if (rooms.length > 0) {
+        return rooms.map((rm, rIdx) => ({
+          type: existingBooking.bookingType || 'hotel',
+          id: `${existingBooking._id}-room-${rIdx}`,
+          hotelName: hb.hotelName || existingBooking.hotelName || 'Reserved Hotel',
+          roomName: rm.roomName || rm.name || 'Reserved Room',
+          rateKey: rm.rateKey || null,
+          boardName: rm.boardName || 'Room Only',
+          rateClass: rm.rateClass || 'NOR',
+          adults: rm.adults || 2,
+          children: rm.children || 0,
+          childAges: rm.childAges || [],
+          checkIn: hb.checkIn || existingBooking.checkInDate,
+          checkOut: hb.checkOut || existingBooking.checkOutDate,
+          nights: hb.nights || 1,
+          location: hb.hotelAddress?.city || hb.destinationName || '',
+          taxes: rm.taxes,
+          rateComments: rm.rateComments || '',
+          paidFacilities: hb.paidFacilities || [],
+          thumbnail: hb.images?.[0],
+          pricePkr: perRoomPrice,
+          totalPrice: perRoomPrice,
+          currency: 'PKR',
+        }));
+      }
+
+      return [{
+        type: existingBooking.bookingType || 'hotel',
+        id: existingBooking._id,
+        hotelName: hb.hotelName || existingBooking.transferBooking?.transfers?.[0]?.vehicle || 'Reserved Booking',
+        checkIn: hb.checkIn || existingBooking.transferBooking?.transfers?.[0]?.pickupDate || existingBooking.checkInDate,
+        checkOut: hb.checkOut || existingBooking.transferBooking?.transfers?.[0]?.pickupDate || existingBooking.checkOutDate,
+        pricePkr: totalRetail,
+        totalPrice: totalRetail,
+        currency: 'PKR',
+      }];
+    }
+    return location.state?.cartItems || cartItems || [];
+  }, [existingBookingId, existingBooking, location.state, cartItems]);
 
   // Normalize any non-PKR legacy items locally without backend currency/convert calls
   const checkoutItems = useMemo(() => {
@@ -206,7 +264,77 @@ const Checkout = () => {
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [agreeNRF, setAgreeNRF] = useState(false);
   const [isHoldExpired, setIsHoldExpired] = useState(false);
-  const holdExpired = isHoldExpired || Boolean(cartHoldExpired);
+  const holdExpired = existingBookingId ? false : (isHoldExpired || Boolean(cartHoldExpired));
+
+  // Fetch existing reserved booking when /checkout?bookingId=... is used
+  useEffect(() => {
+    if (!existingBookingId) {
+      setExistingBooking(null);
+      setLoadingExistingBooking(false);
+      setExistingBookingError('');
+      return;
+    }
+
+    let cancelled = false;
+    const loadExistingBooking = async () => {
+      const token = localStorage.getItem('token');
+      if (!token) {
+        if (!cancelled) {
+          setLoadingExistingBooking(false);
+          setExistingBookingError('Please sign in to complete payment for your reserved booking.');
+          setShowAuthModal(true);
+        }
+        return;
+      }
+
+      setLoadingExistingBooking(true);
+      setExistingBookingError('');
+      try {
+        const res = await fetch(`${getApiUrl()}/bookings/${encodeURIComponent(existingBookingId)}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok || !json?.success || !json?.data) {
+          throw new Error(json?.message || json?.error || 'Unable to load reserved booking.');
+        }
+
+        const loaded = json.data;
+        if (cancelled) return;
+
+        setExistingBooking(loaded);
+        setPaymentMethod('hblpay');
+
+        const guest = loaded.guestInfo?.primaryGuest || {};
+        setBillingInfo((prev) => ({
+          ...prev,
+          firstName: guest.firstName || loaded.user?.fullname?.firstname || prev.firstName,
+          lastName: guest.lastName || loaded.user?.fullname?.lastname || prev.lastName,
+          email: guest.email || loaded.user?.email || prev.email,
+          phone: guest.phone || loaded.user?.phone || prev.phone,
+          address: guest.address || prev.address || '123 Main Street',
+          city: loaded.hotelBooking?.hotelAddress?.city || prev.city || 'Karachi',
+          specialRequests: loaded.hotelBooking?.specialRequests || prev.specialRequests,
+        }));
+
+        if (['cancelled', 'refunded', 'expired'].includes(loaded.status)) {
+          setExistingBookingError(`This booking cannot be paid because its status is "${loaded.status}".`);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setExistingBookingError(err?.message || 'Unable to load booking details.');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingExistingBooking(false);
+        }
+      }
+    };
+
+    loadExistingBooking();
+    return () => {
+      cancelled = true;
+    };
+  }, [existingBookingId, user?.email]);
 
   // Inventory hold countdown timer synced with CartProvider holdExpiresAt
   const [timeLeft, setTimeLeft] = useState(() =>
@@ -215,10 +343,10 @@ const Checkout = () => {
 
   // Ensure direct/state-navigated checkouts always have an active hold timestamp
   useEffect(() => {
-    if (checkoutItems.length > 0 && !holdExpiresAt && !cartHoldExpired && !isHoldExpired && resetHold) {
+    if (!existingBookingId && checkoutItems.length > 0 && !holdExpiresAt && !cartHoldExpired && !isHoldExpired && resetHold) {
       resetHold();
     }
-  }, [checkoutItems.length, holdExpiresAt, cartHoldExpired, isHoldExpired, resetHold]);
+  }, [existingBookingId, checkoutItems.length, holdExpiresAt, cartHoldExpired, isHoldExpired, resetHold]);
 
   useEffect(() => {
     if (!holdExpiresAt) {
@@ -541,9 +669,11 @@ const Checkout = () => {
     };
   }, [checkoutItemsKey, holdExpired, serviceChargePercentage, user?.email]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Redirect if no items to checkout (never preempt hold-expiry UI or in-flight payment redirect)
+  // Redirect if no items to checkout (never preempt hold-expiry UI, existing-booking load, or payment redirect)
   useEffect(() => {
     if (
+      !existingBookingId &&
+      !loadingExistingBooking &&
       !holdExpired &&
       !isProcessing &&
       !success &&
@@ -552,7 +682,7 @@ const Checkout = () => {
     ) {
       navigate('/home');
     }
-  }, [checkoutItems, holdExpired, isProcessing, success, navigate]);
+  }, [existingBookingId, loadingExistingBooking, checkoutItems, holdExpired, isProcessing, success, navigate]);
 
   const handleInputChange = (field, value) => {
     setBillingInfo(prev => ({
@@ -715,117 +845,120 @@ const Checkout = () => {
         };
       }
 
-      // Step 2: Create booking record with fresh validated rateKey & PKR total
+      // Step 2: Reuse existing bookingId when completing reserved booking, otherwise create a new booking record
       setBookingStage('creating');
       let bookingResponse;
+      let bookingId = existingBooking?._id || null;
 
-      if (isTransfer) {
-        const transferBookingPayload = {
-          holder: {
-            name: `${billingInfo.firstName} ${billingInfo.lastName}`,
-            surname: billingInfo.lastName,
-            email: billingInfo.email,
-            phone: billingInfo.phone
-          },
-          transfers: checkoutItems.map(item => ({
-            rateKey: item.rateKey,
-            transferDetails: [{
-              type: 'PICKUP',
-              date: item.pickupDate || item.checkIn,
-              time: item.pickupTime || item.flightTime || '10:00',
-              pickupInformation: {
-                from: { code: item.fromCode, type: item.fromType },
-                to: { code: item.toCode, type: item.toType }
-              },
-              passengers: Array(item.adults || 1).fill({ name: billingInfo.firstName, surname: billingInfo.lastName, type: 'ADULT' })
-            }]
-          })),
-          clientReference: `TRANSFER_${Date.now()}`
-        };
+      if (!bookingId) {
+        if (isTransfer) {
+          const transferBookingPayload = {
+            holder: {
+              name: `${billingInfo.firstName} ${billingInfo.lastName}`,
+              surname: billingInfo.lastName,
+              email: billingInfo.email,
+              phone: billingInfo.phone
+            },
+            transfers: checkoutItems.map(item => ({
+              rateKey: item.rateKey,
+              transferDetails: [{
+                type: 'PICKUP',
+                date: item.pickupDate || item.checkIn,
+                time: item.pickupTime || item.flightTime || '10:00',
+                pickupInformation: {
+                  from: { code: item.fromCode, type: item.fromType },
+                  to: { code: item.toCode, type: item.toType }
+                },
+                passengers: Array(item.adults || 1).fill({ name: billingInfo.firstName, surname: billingInfo.lastName, type: 'ADULT' })
+              }]
+            })),
+            clientReference: `TRANSFER_${Date.now()}`
+          };
 
-        bookingResponse = await axios.post(
-          `${baseUrl}/api/transfers/bookings`,
-          transferBookingPayload,
-          {
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('token')}`,
-              'Content-Type': 'application/json'
+          bookingResponse = await axios.post(
+            `${baseUrl}/api/transfers/bookings`,
+            transferBookingPayload,
+            {
+              headers: {
+                'Authorization': `Bearer ${localStorage.getItem('token')}`,
+                'Content-Type': 'application/json'
+              }
             }
-          }
-        );
-      } else if (isActivity) {
-        const activityBookingPayload = {
-          holder: {
-            name: `${billingInfo.firstName} ${billingInfo.lastName}`,
-            email: billingInfo.email,
-            phone: billingInfo.phone
-          },
-          activities: checkoutItems.map(item => ({
-            code: item.activityCode || item.code,
-            modality: item.modalityCode,
-            modalityName: item.modalityName,
-            name: item.name,
-            date: item.checkIn,
-            selectedTime: item.selectedTime,
-            duration: item.duration,
-            paxes: Array(item.guests || item.adults || 1).fill({ age: 30 }),
-            price: parseFloat(item.pricePkr ?? item.totalPrice ?? item.price ?? 0),
-            currency: 'PKR'
-          })),
-          clientReference: `CLIENT_${Date.now()}`
-        };
+          );
+        } else if (isActivity) {
+          const activityBookingPayload = {
+            holder: {
+              name: `${billingInfo.firstName} ${billingInfo.lastName}`,
+              email: billingInfo.email,
+              phone: billingInfo.phone
+            },
+            activities: checkoutItems.map(item => ({
+              code: item.activityCode || item.code,
+              modality: item.modalityCode,
+              modalityName: item.modalityName,
+              name: item.name,
+              date: item.checkIn,
+              selectedTime: item.selectedTime,
+              duration: item.duration,
+              paxes: Array(item.guests || item.adults || 1).fill({ age: 30 }),
+              price: parseFloat(item.pricePkr ?? item.totalPrice ?? item.price ?? 0),
+              currency: 'PKR'
+            })),
+            clientReference: `CLIENT_${Date.now()}`
+          };
 
-        bookingResponse = await axios.post(
-          `${baseUrl}/api/bookings/activity`,
-          activityBookingPayload,
-          {
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('token')}`,
-              'Content-Type': 'application/json'
+          bookingResponse = await axios.post(
+            `${baseUrl}/api/bookings/activity`,
+            activityBookingPayload,
+            {
+              headers: {
+                'Authorization': `Bearer ${localStorage.getItem('token')}`,
+                'Content-Type': 'application/json'
+              }
             }
-          }
-        );
-      } else {
-        const hotelBookingPayload = {
-          hotelName: firstItem?.hotelName || 'Hotel Booking',
-          roomName: firstItem?.roomName || 'Standard Room',
-          location: firstItem?.location || 'Karachi, Pakistan',
-          checkIn: firstItem?.checkIn || new Date().toISOString(),
-          checkOut: firstItem?.checkOut || new Date(Date.now() + 86400000).toISOString(),
-          guests: firstItem?.guests || firstItem?.adults || 1,
-          totalAmount: verifiedAmount,
-          currency: 'PKR',
-          boardType: firstItem?.boardName || 'Room Only',
-          rateClass: firstItem?.rateClass || 'NOR',
-          rateKey: freshPrimaryRateKey,
-          quoteId: activeQuoteId,
-          specialRequests: billingInfo?.specialRequests || ''
-        };
+          );
+        } else {
+          const hotelBookingPayload = {
+            hotelName: firstItem?.hotelName || 'Hotel Booking',
+            roomName: firstItem?.roomName || 'Standard Room',
+            location: firstItem?.location || 'Karachi, Pakistan',
+            checkIn: firstItem?.checkIn || new Date().toISOString(),
+            checkOut: firstItem?.checkOut || new Date(Date.now() + 86400000).toISOString(),
+            guests: firstItem?.guests || firstItem?.adults || 1,
+            totalAmount: verifiedAmount,
+            currency: 'PKR',
+            boardType: firstItem?.boardName || 'Room Only',
+            rateClass: firstItem?.rateClass || 'NOR',
+            rateKey: freshPrimaryRateKey,
+            quoteId: activeQuoteId,
+            specialRequests: billingInfo?.specialRequests || ''
+          };
 
-        bookingResponse = await axios.post(
-          `${baseUrl}/api/bookings/create`,
-          hotelBookingPayload,
-          {
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('token')}`,
-              'Content-Type': 'application/json'
+          bookingResponse = await axios.post(
+            `${baseUrl}/api/bookings/create`,
+            hotelBookingPayload,
+            {
+              headers: {
+                'Authorization': `Bearer ${localStorage.getItem('token')}`,
+                'Content-Type': 'application/json'
+              }
             }
-          }
-        );
+          );
+        }
+
+        // Prefer Mongo _id before string booking references (required by HBLPay isMongoId validation)
+        bookingId =
+          bookingResponse?.data?.data?.booking?._id ||
+          bookingResponse?.data?.data?._id ||
+          bookingResponse?.data?._id ||
+          bookingResponse?.data?.booking?._id ||
+          bookingResponse?.data?.booking?.reference ||
+          bookingResponse?.data?.data?.booking?.reference ||
+          bookingResponse?.data?.data?.id ||
+          bookingResponse?.data?.data?.bookingId ||
+          bookingResponse?.data?.id ||
+          bookingResponse?.data?.bookingId;
       }
-
-      // Prefer Mongo _id before string booking references (required by HBLPay isMongoId validation)
-      const bookingId =
-        bookingResponse.data?.data?.booking?._id ||
-        bookingResponse.data?.data?._id ||
-        bookingResponse.data?._id ||
-        bookingResponse.data?.booking?._id ||
-        bookingResponse.data?.booking?.reference ||
-        bookingResponse.data?.data?.booking?.reference ||
-        bookingResponse.data?.data?.id ||
-        bookingResponse.data?.data?.bookingId ||
-        bookingResponse.data?.id ||
-        bookingResponse.data?.bookingId;
 
       if (!bookingId) {
         throw new Error('No booking ID returned from booking creation');
@@ -1482,8 +1615,8 @@ const handlePaymentSubmit = () => {
         </div>
       </button>
 
-      {/* Option 2: Book Now & Pay Later (Only available for Free Cancellation bookings) */}
-      {hasFreeCancellation ? (
+      {/* Option 2: Book Now & Pay Later (Only available for Free Cancellation new bookings) */}
+      {!existingBookingId && (hasFreeCancellation ? (
         <button
           type="button"
           onClick={() => setPaymentMethod('pay_on_site')}
@@ -1513,7 +1646,7 @@ const handlePaymentSubmit = () => {
           <span className="font-bold text-slate-700 block mb-0.5">Pay Later unavailable for this booking:</span>
           <span>This rate is Non-Refundable (NRF). Immediate card payment is required by Bedsonline supplier policies to confirm this reservation.</span>
         </div>
-      )}
+      ))}
 
       {/* Book Now & Pay Later Terms & Cancellation Warning (Point 13) */}
       {paymentMethod === 'pay_on_site' && hasFreeCancellation && (
@@ -1679,45 +1812,47 @@ const handlePaymentSubmit = () => {
           </span>
         </div>
 
-        {/* Promo Code Input */}
-        <div className="pt-2 border-t border-gray-100">
-          {appliedPromo ? (
-            <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-xs">
-              <div>
-                <span className="font-bold text-emerald-800">Promo {appliedPromo.code} applied</span>
-                <span className="text-emerald-600 ml-2">-PKR {appliedPromo.discountAmount.toLocaleString()}</span>
-              </div>
-              <button
-                type="button"
-                onClick={handleRemovePromo}
-                className="text-red-600 hover:text-red-700 font-semibold"
-              >
-                Remove
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={promoCode}
-                  onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                  placeholder="Enter promo code"
-                  className="flex-1 px-3 py-1.5 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 uppercase"
-                />
+        {/* Promo Code Input (new bookings only) */}
+        {!existingBookingId && (
+          <div className="pt-2 border-t border-gray-100">
+            {appliedPromo ? (
+              <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-xs">
+                <div>
+                  <span className="font-bold text-emerald-800">Promo {appliedPromo.code} applied</span>
+                  <span className="text-emerald-600 ml-2">-PKR {appliedPromo.discountAmount.toLocaleString()}</span>
+                </div>
                 <button
                   type="button"
-                  onClick={handleApplyPromo}
-                  disabled={promoLoading || !promoCode.trim()}
-                  className="px-3 py-1.5 bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold rounded-lg disabled:opacity-50"
+                  onClick={handleRemovePromo}
+                  className="text-red-600 hover:text-red-700 font-semibold"
                 >
-                  {promoLoading ? 'Applying...' : 'Apply'}
+                  Remove
                 </button>
               </div>
-              {promoError && <p className="text-[11px] text-red-600">{promoError}</p>}
-            </div>
-          )}
-        </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={promoCode}
+                    onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                    placeholder="Enter promo code"
+                    className="flex-1 px-3 py-1.5 text-xs border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleApplyPromo}
+                    disabled={promoLoading || !promoCode.trim()}
+                    className="px-3 py-1.5 bg-gray-900 hover:bg-gray-800 text-white text-xs font-bold rounded-lg disabled:opacity-50"
+                  >
+                    {promoLoading ? 'Applying...' : 'Apply'}
+                  </button>
+                </div>
+                {promoError && <p className="text-[11px] text-red-600">{promoError}</p>}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="pt-3 border-t border-gray-100 flex justify-between items-end">
           <div>
@@ -1753,16 +1888,27 @@ const handlePaymentSubmit = () => {
       {(error || rateValidationError) && (
         <div className="p-3 bg-red-50 border border-red-300 rounded-xl text-xs text-red-700 flex items-start gap-2">
           <AlertCircle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-          <div>
-            <span className="font-bold block">Booking Notice:</span>
-            <span>
-              {error || rateValidationError}
-              {String(error || '').toLowerCase().includes('contact') && (
-                <a href="/contact" className="underline font-bold text-red-800 ml-1">
-                  Contact Us
-                </a>
-              )}
-            </span>
+          <div className="space-y-1.5">
+            <div>
+              <span className="font-bold block">Booking Notice:</span>
+              <span>
+                {error || rateValidationError}
+                {String(error || '').toLowerCase().includes('contact') && (
+                  <a href="/contact" className="underline font-bold text-red-800 ml-1">
+                    Contact Us
+                  </a>
+                )}
+              </span>
+            </div>
+            {rateValidationError && existingBookingId && (
+              <button
+                type="button"
+                onClick={() => navigate('/home')}
+                className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold cursor-pointer"
+              >
+                Search Stays Again
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1883,6 +2029,101 @@ const handlePaymentSubmit = () => {
     );
   };
 
+  if (existingBookingId && loadingExistingBooking) {
+    return (
+      <>
+        <Header />
+        <div className="pt-24 min-h-screen bg-slate-50 flex items-center justify-center px-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center max-w-md w-full space-y-3 shadow-xs">
+            <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto" />
+            <h2 className="text-base font-bold text-slate-900">Loading Reserved Booking...</h2>
+            <p className="text-xs text-slate-500">Fetching reservation details and preparing live rate check.</p>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  if (existingBookingId && existingBooking && (
+    existingBooking.payment?.status === 'completed' ||
+    existingBooking.paymentStatus === 'paid' ||
+    existingBooking.status === 'confirmed'
+  )) {
+    return (
+      <>
+        <Header />
+        <div className="pt-24 min-h-screen bg-slate-50 py-10 px-4">
+          <div className="max-w-4xl mx-auto space-y-6">
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-6 text-center space-y-3">
+              <CheckCircle className="w-10 h-10 text-emerald-600 mx-auto" />
+              <h1 className="text-xl font-extrabold text-slate-900">Booking Already Paid &amp; Confirmed</h1>
+              <p className="text-xs sm:text-sm text-slate-600">
+                Reference <strong>{existingBooking.bookingReference}</strong> has already been completed. Your Telitrip voucher is ready below.
+              </p>
+              <div className="flex justify-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowExistingVoucher(true)}
+                  className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Open Voucher Modal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/account')}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  View My Bookings
+                </button>
+              </div>
+            </div>
+            <BookingVoucher booking={existingBooking} embedded={true} />
+          </div>
+        </div>
+        {showExistingVoucher && <BookingVoucher booking={existingBooking} onClose={() => setShowExistingVoucher(false)} />}
+      </>
+    );
+  }
+
+  if (existingBookingId && existingBookingError) {
+    return (
+      <>
+        <Header />
+        <div className="pt-24 min-h-screen bg-slate-50 flex items-center justify-center px-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center max-w-md w-full space-y-4 shadow-xs">
+            <AlertCircle className="w-10 h-10 text-amber-600 mx-auto" />
+            <h1 className="text-lg font-extrabold text-slate-900">Reserved Booking Unavailable</h1>
+            <p className="text-xs sm:text-sm text-slate-600">{existingBookingError}</p>
+            <div className="flex flex-col gap-2">
+              {!user && (
+                <button
+                  type="button"
+                  onClick={() => setShowAuthModal(true)}
+                  className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Sign In
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => navigate('/home')}
+                className="w-full py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Search Stays Again
+              </button>
+            </div>
+          </div>
+        </div>
+        <AuthModal
+          isOpen={showAuthModal}
+          onClose={() => setShowAuthModal(false)}
+          onAuthSuccess={handleAuthSuccess}
+          defaultTab="login"
+        />
+      </>
+    );
+  }
+
   if (holdExpired || !checkoutItems || checkoutItems.length === 0) {
     return (
       <>
@@ -1934,12 +2175,18 @@ const handlePaymentSubmit = () => {
       <div className="pt-20 min-h-screen bg-gray-50">
         <div className="max-w-7xl mx-auto px-4 py-8">
           <div className="mb-6">
-            <h1 className="text-2xl sm:text-3xl font-black text-gray-900">Secure Checkout</h1>
-            <p className="text-xs sm:text-sm text-gray-500 mt-1">Complete your booking with transparent live PKR rates</p>
+            <h1 className="text-2xl sm:text-3xl font-black text-gray-900">
+              {existingBookingId ? 'Complete Reserved Booking' : 'Secure Checkout'}
+            </h1>
+            <p className="text-xs sm:text-sm text-gray-500 mt-1">
+              {existingBooking
+                ? `Reference: ${existingBooking.bookingReference} · Verifying live room availability & rates with supplier`
+                : 'Complete your booking with transparent live PKR rates'}
+            </p>
           </div>
 
-          {/* 1. Checkout Timer (Mobile Order 1 & Desktop Top Banner) */}
-          {(() => {
+          {/* 1. Checkout Timer (new bookings only; hidden in existing-booking payment mode) */}
+          {!existingBookingId && (() => {
             const isExpiringSoon = timeLeft > 0 && timeLeft <= 120;
             return (
               <div className={`mb-6 p-4 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 shadow-2xs transition-colors ${

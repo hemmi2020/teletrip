@@ -124,6 +124,17 @@ const bookingSchema = new mongoose.Schema({
     rating: Number,
     specialRequests: String,
     confirmationNumber: String,
+    hotelConfirmationNumber: { type: String, default: null },
+    hcnSentAt: { type: Date, default: null },
+    hcnSentBy: { type: mongoose.Schema.Types.ObjectId, ref: 'admin', default: null },
+    hcnEmailHistory: [{
+      hcn: String,
+      sentTo: String,
+      subject: String,
+      message: String,
+      sentAt: { type: Date, default: Date.now },
+      sentBy: { type: mongoose.Schema.Types.ObjectId, ref: 'admin' }
+    }],
     paidFacilities: [{
       code: Number,
       groupCode: Number,

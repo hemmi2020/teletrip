@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription 
 } from '../ui/sheet';
@@ -18,13 +18,61 @@ export const BookingDetailSheet = ({
   onOpenChange, 
   onStatusTransition, 
   onOpenVoucher,
+  onHcnSent,
   showToast 
 }) => {
+  const DEFAULT_HCN_MESSAGE = 'Please show this Hotel Confirmation Number (HCN) at the hotel reception upon arrival to fast-track your check-in and ensure smooth entry.';
   const [showRawJson, setShowRawJson] = useState(false);
   const [transitioning, setTransitioning] = useState(false);
   const [adminNote, setAdminNote] = useState('');
   const [simulatingCancellation, setSimulatingCancellation] = useState(false);
   const [simulationResult, setSimulationResult] = useState(null);
+  const [hcnInput, setHcnInput] = useState('');
+  const [hcnRecipient, setHcnRecipient] = useState('');
+  const [hcnMessage, setHcnMessage] = useState(DEFAULT_HCN_MESSAGE);
+  const [sendingHcn, setSendingHcn] = useState(false);
+
+  useEffect(() => {
+    if (!booking) return;
+    setHcnInput(booking.hotelBooking?.hotelConfirmationNumber || '');
+    setHcnRecipient(
+      booking.guestInfo?.primaryGuest?.email ||
+      booking.holder?.email ||
+      booking.user?.email ||
+      ''
+    );
+    setHcnMessage(DEFAULT_HCN_MESSAGE);
+  }, [booking?._id, booking?.hotelBooking?.hotelConfirmationNumber]);
+
+  const handleSendHcn = async (e) => {
+    e?.preventDefault();
+    if (!hcnInput.trim()) {
+      showToast?.('Please enter a Hotel Confirmation Number (HCN)', 'error');
+      return;
+    }
+    if (!hcnRecipient.trim()) {
+      showToast?.('Recipient email address is required', 'error');
+      return;
+    }
+    setSendingHcn(true);
+    try {
+      const res = await AdminDashboardAPI.sendBookingHcnEmail(booking._id, {
+        hcn: hcnInput.trim(),
+        customMessage: hcnMessage.trim(),
+        recipientEmail: hcnRecipient.trim(),
+      });
+      if (res.success) {
+        showToast?.(res.message || `HCN email sent to ${hcnRecipient.trim()}`, 'success');
+        onHcnSent?.(res.data?.booking);
+      } else {
+        showToast?.(res.error || 'Failed to send HCN email', 'error');
+      }
+    } catch (err) {
+      showToast?.(err?.message || 'Failed to send HCN email', 'error');
+    } finally {
+      setSendingHcn(false);
+    }
+  };
 
   if (!booking) return null;
 
@@ -230,6 +278,89 @@ export const BookingDetailSheet = ({
               </div>
             </div>
           </div>
+
+          {/* Hotel Confirmation Number (HCN) Personal Client Email */}
+          <form onSubmit={handleSendHcn} className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
+                  <Send className="w-3.5 h-3.5 text-blue-600" />
+                  Personal Hotel Confirmation Number (HCN) Email
+                </h4>
+                <p className="text-[11px] text-blue-700 mt-0.5">
+                  HCN is omitted from the public voucher and emailed personally to the client for fast-track hotel entry.
+                </p>
+              </div>
+              {booking.hotelBooking?.hcnSentAt && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  <CheckCircle2 className="w-3 h-3" />
+                  Sent {new Date(booking.hotelBooking.hcnSentAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  HCN (Hotel Confirmation Number) *
+                </label>
+                <input
+                  type="text"
+                  value={hcnInput}
+                  onChange={(e) => setHcnInput(e.target.value)}
+                  placeholder="e.g. HTL-982341"
+                  className="w-full px-3 py-2 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Client Email *
+                </label>
+                <input
+                  type="email"
+                  value={hcnRecipient}
+                  onChange={(e) => setHcnRecipient(e.target.value)}
+                  placeholder="client@example.com"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Personal Fast-Track Email Message
+              </label>
+              <textarea
+                rows={2}
+                value={hcnMessage}
+                onChange={(e) => setHcnMessage(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              {booking.hotelBooking?.hotelConfirmationNumber ? (
+                <span className="text-[11px] text-slate-600">
+                  Saved HCN: <strong className="font-mono text-slate-900">{booking.hotelBooking.hotelConfirmationNumber}</strong>
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-500">No HCN saved yet</span>
+              )}
+              <Button
+                type="submit"
+                size="sm"
+                disabled={sendingHcn}
+                className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5 mr-1.5" />
+                {sendingHcn
+                  ? 'Sending Email...'
+                  : booking.hotelBooking?.hcnSentAt
+                    ? 'Update & Resend HCN Email'
+                    : 'Send HCN Email'}
+              </Button>
+            </div>
+          </form>
 
           {/* Cancellation Rules */}
           {cancellationPolicies.length > 0 && (

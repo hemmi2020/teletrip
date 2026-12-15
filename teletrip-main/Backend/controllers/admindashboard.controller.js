@@ -10,6 +10,7 @@ const SyncJob = require('../models/syncJob.model');
 const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const notificationService = require('../services/notification.service');
+const emailService = require('../services/email.service');
 const exportService = require('../services/export.service');
 const { escapeRegex, buildSafeSort, pickAllowedFields } = require('../utils/querySanitizer.util');
 const { runHotelContentSync, getLatestSyncStatus, getSyncJobs } = require('../services/hotelSync.service');
@@ -802,6 +803,99 @@ const updateBookingStatus = asyncErrorHandler(async (req, res) => {
   }
 
   return ApiResponse.success(res, booking, 'Booking status updated successfully');
+});
+
+const sendBookingHcnEmail = asyncErrorHandler(async (req, res) => {
+  const { bookingId } = req.params;
+  const hcn = String(req.body?.hcn || '').trim();
+  const customMessage = typeof req.body?.customMessage === 'string' ? req.body.customMessage.trim() : '';
+
+  if (!hcn) {
+    return ApiResponse.error(res, 'Hotel Confirmation Number (HCN) is required', 400);
+  }
+
+  const bookingFilter = mongoose.Types.ObjectId.isValid(bookingId)
+    ? { _id: bookingId }
+    : { $or: [{ bookingId }, { bookingReference: bookingId }] };
+
+  const booking = await Booking.findOne(bookingFilter).populate([
+    { path: 'user', select: 'fullname email phone' }
+  ]);
+
+  if (!booking) {
+    return ApiResponse.error(res, 'Booking not found', 404);
+  }
+
+  const recipientEmail = (
+    req.body?.recipientEmail ||
+    booking.guestInfo?.primaryGuest?.email ||
+    booking.holder?.email ||
+    booking.user?.email ||
+    ''
+  ).trim();
+
+  if (!recipientEmail) {
+    return ApiResponse.error(res, 'Customer email address not found for this booking', 400);
+  }
+
+  const guestName = booking.guestInfo?.primaryGuest
+    ? `${booking.guestInfo.primaryGuest.firstName || ''} ${booking.guestInfo.primaryGuest.lastName || ''}`.trim()
+    : (booking.user
+      ? `${booking.user.fullname?.firstname || ''} ${booking.user.fullname?.lastname || ''}`.trim()
+      : 'Valued Guest');
+
+  const hotelName = booking.hotelBooking?.hotelName ||
+    booking.hotelBooking?.hotel?.name ||
+    booking.hotelName ||
+    'Hotel Reservation';
+
+  const roomName = booking.hotelBooking?.rooms
+    ?.map(r => r.roomName || r.name)
+    .filter(Boolean)
+    .join(', ') || booking.roomType || 'Standard Room';
+
+  const emailResult = await emailService.sendHcnEmail({
+    to: recipientEmail,
+    guestName: guestName || 'Valued Guest',
+    bookingReference: booking.bookingReference || booking.bookingId,
+    hotelName,
+    checkIn: booking.hotelBooking?.checkIn || booking.checkIn,
+    checkOut: booking.hotelBooking?.checkOut || booking.checkOut,
+    roomName,
+    hcn,
+    customMessage
+  });
+
+  if (!emailResult?.success) {
+    return ApiResponse.error(res, emailResult?.error || 'Failed to send HCN email to client', 502);
+  }
+
+  if (!booking.hotelBooking) booking.hotelBooking = {};
+  const sentAt = new Date();
+  const actorId = req.admin?._id || req.user?._id || null;
+  booking.hotelBooking.hotelConfirmationNumber = hcn;
+  booking.hotelBooking.hcnSentAt = sentAt;
+  booking.hotelBooking.hcnSentBy = actorId;
+  if (!Array.isArray(booking.hotelBooking.hcnEmailHistory)) {
+    booking.hotelBooking.hcnEmailHistory = [];
+  }
+  booking.hotelBooking.hcnEmailHistory.push({
+    hcn,
+    sentTo: recipientEmail,
+    subject: `Your Hotel Confirmation Number (HCN) — ${hotelName} (${booking.bookingReference || booking.bookingId})`,
+    message: customMessage || 'Standard fast-track check-in message',
+    sentAt,
+    sentBy: actorId
+  });
+  await booking.save();
+
+  return ApiResponse.success(res, {
+    hcn,
+    hcnSentAt: sentAt,
+    sentTo: recipientEmail,
+    messageId: emailResult.messageId,
+    booking
+  }, `HCN email sent to ${recipientEmail}`);
 });
 
 // ========== HOTEL MANAGEMENT ==========
@@ -2191,6 +2285,7 @@ module.exports = {
   getAllBookings,
   getBookingDetails,
   updateBookingStatus,
+  sendBookingHcnEmail,
   getAllHotels,
   getHotelDetails,
   createHotel,

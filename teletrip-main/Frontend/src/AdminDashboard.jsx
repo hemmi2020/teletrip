@@ -1288,6 +1288,7 @@ const AdminDashboard = () => {
           loading={loading}
           onViewBooking={(b) => setInspectBooking(b)}
           onOpenVoucher={(b) => setVoucherBooking(b)}
+          onSendHcn={(b) => setInspectBooking(b)}
           activeSubFilter={subFilter}
           onSubFilterChange={setSubFilter}
           onRefresh={() => loadData()}
@@ -1444,6 +1445,10 @@ const AdminDashboard = () => {
         }}
         onStatusTransition={handleBookingTransition}
         onOpenVoucher={(b) => setVoucherBooking(b)}
+        onHcnSent={(updatedBooking) => {
+          if (updatedBooking) setInspectBooking(updatedBooking);
+          loadData();
+        }}
         showToast={showToast}
       />
 

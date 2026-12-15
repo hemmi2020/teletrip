@@ -403,6 +403,83 @@ class EmailService {
 
     return stats;
   }
+
+  /**
+   * Sends a personal Hotel Confirmation Number (HCN) email to the client for fast-track check-in.
+   */
+  async sendHcnEmail({ to, guestName, bookingReference, hotelName, checkIn, checkOut, roomName, hcn, customMessage }) {
+    const safeGuest = escapeHtml(guestName || 'Valued Guest');
+    const safeRef = escapeHtml(bookingReference || 'N/A');
+    const safeHotel = escapeHtml(hotelName || 'Your Hotel');
+    const safeRoom = escapeHtml(roomName || 'Confirmed Room');
+    const safeHcn = escapeHtml(hcn || '');
+    const fmtDate = (d) => {
+      if (!d) return 'N/A';
+      const parsed = new Date(d);
+      if (isNaN(parsed.getTime())) return String(d);
+      return parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+    };
+    const safeCheckIn = escapeHtml(fmtDate(checkIn));
+    const safeCheckOut = escapeHtml(fmtDate(checkOut));
+    const defaultMsg = 'Please show this Hotel Confirmation Number (HCN) at the hotel reception upon arrival to fast-track your check-in and ensure smooth entry.';
+    const safeMsg = escapeHtml((customMessage && customMessage.trim()) || defaultMsg).replace(/\n/g, '<br/>');
+
+    const subject = `Your Hotel Confirmation Number (HCN) — ${hotelName || 'Booking'} (${bookingReference || 'Telitrip'})`;
+    const html = `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+  <div style="max-width:600px;margin:24px auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#0f172a 0%,#1d4ed8 100%);padding:28px 32px;color:#ffffff;">
+      <div style="font-size:12px;letter-spacing:0.14em;text-transform:uppercase;opacity:0.8;font-weight:700;">Telitrip Concierge</div>
+      <h1 style="margin:6px 0 0;font-size:22px;font-weight:700;letter-spacing:-0.02em;">Your Hotel Confirmation Number (HCN)</h1>
+    </div>
+    <div style="padding:28px 32px;">
+      <p style="margin:0 0 16px;font-size:15px;line-height:1.6;">Dear ${safeGuest},</p>
+      <p style="margin:0 0 22px;font-size:14px;line-height:1.65;color:#334155;">${safeMsg}</p>
+
+      <div style="background:#eff6ff;border:2px solid #2563eb;border-radius:14px;padding:20px;text-align:center;margin-bottom:24px;">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.14em;color:#1d4ed8;">Hotel Confirmation Number (HCN)</div>
+        <div style="font-size:28px;font-weight:800;letter-spacing:0.06em;color:#0f172a;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-top:6px;">${safeHcn}</div>
+        <div style="font-size:12px;color:#475569;margin-top:6px;">Present this number at the hotel front desk at check-in</div>
+      </div>
+
+      <table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+        <tr style="border-bottom:1px solid #f1f5f9;">
+          <td style="padding:10px 14px;color:#64748b;width:40%;">Telitrip Reference</td>
+          <td style="padding:10px 14px;font-weight:700;color:#0f172a;text-align:right;font-family:ui-monospace,monospace;">${safeRef}</td>
+        </tr>
+        <tr style="border-bottom:1px solid #f1f5f9;">
+          <td style="padding:10px 14px;color:#64748b;">Hotel</td>
+          <td style="padding:10px 14px;font-weight:600;color:#0f172a;text-align:right;">${safeHotel}</td>
+        </tr>
+        <tr style="border-bottom:1px solid #f1f5f9;">
+          <td style="padding:10px 14px;color:#64748b;">Room</td>
+          <td style="padding:10px 14px;font-weight:600;color:#0f172a;text-align:right;">${safeRoom}</td>
+        </tr>
+        <tr style="border-bottom:1px solid #f1f5f9;">
+          <td style="padding:10px 14px;color:#64748b;">Check-in</td>
+          <td style="padding:10px 14px;font-weight:600;color:#0f172a;text-align:right;">${safeCheckIn}</td>
+        </tr>
+        <tr>
+          <td style="padding:10px 14px;color:#64748b;">Check-out</td>
+          <td style="padding:10px 14px;font-weight:600;color:#0f172a;text-align:right;">${safeCheckOut}</td>
+        </tr>
+      </table>
+
+      <p style="margin:22px 0 0;font-size:12px;color:#64748b;line-height:1.6;">
+        Need help? Reply to this email or contact Telitrip 24/7 Support at <a href="mailto:customer@telitrip.com" style="color:#2563eb;text-decoration:none;">customer@telitrip.com</a> or WhatsApp +92 300 0347881.
+      </p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+    const text = `Dear ${guestName || 'Valued Guest'},\n\n${(customMessage && customMessage.trim()) || defaultMsg}\n\nHotel Confirmation Number (HCN): ${hcn}\nTelitrip Reference: ${bookingReference || 'N/A'}\nHotel: ${hotelName || 'Your Hotel'}\nRoom: ${roomName || 'Confirmed Room'}\nCheck-in: ${fmtDate(checkIn)}\nCheck-out: ${fmtDate(checkOut)}\n\nSupport: customer@telitrip.com | +92 300 0347881`;
+
+    return this.sendEmail({ to, subject, html, text });
+  }
 }
 
 const emailServiceInstance = new EmailService();
