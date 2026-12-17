@@ -45,6 +45,20 @@ const emailLogSchema = new mongoose.Schema({
         bulkJobId: {
             type: String
         },
+        bookingId: {
+            type: String,
+            index: true
+        },
+        retryCount: {
+            type: Number,
+            default: 0
+        },
+        provider: {
+            type: String
+        },
+        rawHtml: {
+            type: String
+        },
         variables: {
             type: mongoose.Schema.Types.Mixed
         },
@@ -66,6 +80,7 @@ emailLogSchema.plugin(mongoosePaginate);
 
 emailLogSchema.index({ createdAt: -1 });
 emailLogSchema.index({ status: 1, createdAt: -1 });
+emailLogSchema.index({ templateSlug: 1, 'metadata.bookingId': 1 });
 
 const EmailLog = mongoose.model('EmailLog', emailLogSchema);
 module.exports = EmailLog;

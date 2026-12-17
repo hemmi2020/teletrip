@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Search, Filter, Edit, Copy, Trash2, Send, Plus, RefreshCw,
-  ChevronLeft, ChevronRight, Loader2, ToggleLeft, ToggleRight, Database
+  ChevronLeft, ChevronRight, Loader2, ToggleLeft, ToggleRight, Database, RotateCcw
 } from 'lucide-react';
 import { EmailManagementAPI } from '../../services/emailApi';
 import TemplateEditor from './TemplateEditor';
@@ -27,7 +27,7 @@ const TemplateList = ({ showToast }) => {
   const [totalDocs, setTotalDocs] = useState(0);
   const [editingTemplateId, setEditingTemplateId] = useState(null);
   const [seeding, setSeeding] = useState(false);
-  const limit = 10;
+  const limit = 25;
 
   const loadTemplates = useCallback(async () => {
     setLoading(true);
@@ -265,6 +265,24 @@ const TemplateList = ({ showToast }) => {
                         >
                           <Send className="w-4 h-4" />
                         </button>
+                        {tpl.isDefault && (
+                          <button
+                            onClick={async () => {
+                              if (!window.confirm(`Reset "${tpl.name}" back to the Telitrip default template?`)) return;
+                              const res = await EmailManagementAPI.resetTemplate(tpl._id);
+                              if (res.success) {
+                                showToast?.('Template restored to default', 'success');
+                                loadTemplates();
+                              } else {
+                                showToast?.(res.error || 'Reset failed', 'error');
+                              }
+                            }}
+                            className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition"
+                            title="Reset to Default"
+                          >
+                            <RotateCcw className="w-4 h-4" />
+                          </button>
+                        )}
                         <button
                           onClick={() => handleDelete(tpl)}
                           className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition"

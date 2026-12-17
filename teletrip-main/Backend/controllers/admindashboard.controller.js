@@ -1206,6 +1206,28 @@ const processRefund = asyncErrorHandler(async (req, res) => {
     refundAmount
   });
 
+  // Notify customer about processed refund
+  setImmediate(() => {
+    (async () => {
+      const populatedPayment = await Payment.findById(payment._id)
+        .populate('userId', 'fullname email')
+        .populate('bookingId', 'bookingReference guestInfo');
+      const email =
+        populatedPayment?.userId?.email ||
+        populatedPayment?.billing?.email ||
+        populatedPayment?.bookingId?.guestInfo?.primaryGuest?.email;
+      if (email) {
+        await notificationService.sendRefundConfirmation(email, {
+          userName: populatedPayment?.userId?.fullname?.firstname || populatedPayment?.billing?.firstName || 'Customer',
+          bookingReference: populatedPayment?.bookingId?.bookingReference || payment.orderId || payment.paymentId,
+          paymentId: payment.paymentId,
+          refundAmount,
+          reason
+        });
+      }
+    })().catch(err => console.warn('⚠️ Refund email warning:', err.message));
+  });
+
   return ApiResponse.success(res, payment, 'Refund processed successfully');
 });
 
@@ -1825,18 +1847,18 @@ const markPayOnSiteAsPaid = asyncErrorHandler(async (req, res) => {
 
     console.log('✅ Payment marked as paid successfully');
 
-    // Send confirmation email
+    // Send paid confirmation email (hotel voucher summary / transfer / activity)
     try {
       const booking = await Booking.findById(payment.bookingId).populate('user');
-      if (booking && booking.user) {
-        await notificationService.sendPaymentConfirmation({
-          user: booking.user,
-          booking,
-          payment: {
-            ...payment.toObject(),
-            status: 'completed'
-          }
-        });
+      const recipient = booking?.user?.email || booking?.guestInfo?.primaryGuest?.email || payment?.billing?.email;
+      if (booking && recipient) {
+        if (booking.bookingType === 'transfer') {
+          await notificationService.sendTransferConfirmation(recipient, booking);
+        } else if (booking.bookingType === 'activity') {
+          await notificationService.sendActivityConfirmation(recipient, booking);
+        } else {
+          await notificationService.sendPaidHotelConfirmation(recipient, booking, payment);
+        }
       }
     } catch (emailError) {
       console.warn('⚠️ Failed to send confirmation email:', emailError.message);

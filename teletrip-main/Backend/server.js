@@ -2,6 +2,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const app = require('./app');
 const { corsOriginValidator } = require('./config/cors.config');
+const { startEmailLifecycleScheduler } = require('./services/emailScheduler.service');
 
 const port = process.env.PORT || 3000;
 
@@ -36,4 +37,5 @@ app.set('io', io);
 server.listen(port, () => {
   console.log(`Server is running on port ${port}`);
   console.log(`[Socket] Socket.IO ready on port ${port}`);
+  startEmailLifecycleScheduler();
 });

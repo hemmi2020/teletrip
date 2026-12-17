@@ -118,12 +118,21 @@ export const EmailManagementAPI = {
     }
   },
 
-  seedTemplates: async () => {
+  seedTemplates: async (force = false) => {
     try {
-      const response = await emailApi.post(`${BASE}/templates/seed`);
+      const response = await emailApi.post(`${BASE}/templates/seed${force ? '?force=true' : ''}`);
       return { success: true, data: response.data.data };
     } catch (error) {
       return { success: false, error: error.response?.data?.message || 'Failed to seed templates' };
+    }
+  },
+
+  resetTemplate: async (id) => {
+    try {
+      const response = await emailApi.post(`${BASE}/templates/${id}/reset`);
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return { success: false, error: error.response?.data?.message || 'Failed to reset template' };
     }
   },
 
@@ -147,6 +156,34 @@ export const EmailManagementAPI = {
       return { success: true, data: response.data.data };
     } catch (error) {
       return { success: false, error: error.response?.data?.message || 'Failed to load email logs' };
+    }
+  },
+
+  retryFailedEmail: async (logId) => {
+    try {
+      const response = await emailApi.post(`${BASE}/logs/${logId}/retry`);
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return { success: false, error: error.response?.data?.message || 'Failed to resend email' };
+    }
+  },
+
+  // ========== DELIVERABILITY & STATS ==========
+  getDeliverabilityHealth: async () => {
+    try {
+      const response = await emailApi.get(`${BASE}/deliverability`);
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return { success: false, error: error.response?.data?.message || 'Failed to inspect email deliverability' };
+    }
+  },
+
+  testSmtp: async (to) => {
+    try {
+      const response = await emailApi.post(`${BASE}/test-smtp`, { to });
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return { success: false, error: error.response?.data?.message || error.response?.data?.data?.send?.error || 'SMTP test failed' };
     }
   },
 

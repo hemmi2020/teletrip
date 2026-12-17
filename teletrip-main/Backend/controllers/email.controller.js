@@ -321,13 +321,54 @@ const sendTestEmail = asyncErrorHandler(async (req, res) => {
  * Trigger seed operation, return count of created/skipped templates.
  */
 const seedDefaultTemplates = asyncErrorHandler(async (req, res) => {
-  const result = await seedEmailTemplates();
+  const overwrite = req.query.force === 'true' || req.body?.overwrite === true;
+  const result = await seedEmailTemplates({ overwriteExisting: overwrite });
 
   return ApiResponse.success(res, {
     created: result.created,
     skipped: result.skipped,
-    total: result.created + result.skipped
-  }, `Seed complete: ${result.created} created, ${result.skipped} skipped`);
+    updated: result.updated || 0,
+    total: result.created + result.skipped + (result.updated || 0)
+  }, `Seed complete: ${result.created} created, ${result.skipped} skipped${result.updated ? `, ${result.updated} updated` : ''}`);
+});
+
+const resetTemplateToDefault = asyncErrorHandler(async (req, res) => {
+  const { id } = req.params;
+  const template = await EmailTemplate.findById(id);
+  if (!template) {
+    return ApiResponse.notFound(res, 'Template not found');
+  }
+
+  const { defaultTemplateDefinitions } = require('../templates/email.templates');
+  const def = defaultTemplateDefinitions.find(d => d.slug === template.slug);
+  if (!def) {
+    return ApiResponse.badRequest(res, 'No default system definition found for this template');
+  }
+
+  template.name = def.name;
+  template.subject = def.subject;
+  template.htmlContent = def.htmlContent;
+  template.textContent = def.textContent;
+  template.variables = def.variables;
+  template.sampleData = def.sampleData;
+  template.lastEditedBy = req.user?.id || template.lastEditedBy;
+  await template.save();
+
+  return ApiResponse.success(res, template, 'Template restored to Telitrip default');
+});
+
+const retryFailedEmail = asyncErrorHandler(async (req, res) => {
+  const { id } = req.params;
+  const result = await emailService.retryEmailLog(id);
+  if (!result.success) {
+    return ApiResponse.error(res, result.error || 'Failed to resend email', 502);
+  }
+  return ApiResponse.success(res, result.log, 'Email resent successfully');
+});
+
+const getDeliverabilityHealth = asyncErrorHandler(async (req, res) => {
+  const health = await emailService.getDeliverabilityHealth();
+  return ApiResponse.success(res, health, 'Email deliverability health retrieved');
 });
 
 // ========== EMAIL LOGS & STATS (Task 7.3) ==========
@@ -526,6 +567,9 @@ module.exports = {
   previewTemplate,
   sendTestEmail,
   seedDefaultTemplates,
+  resetTemplateToDefault,
+  retryFailedEmail,
+  getDeliverabilityHealth,
   getEmailLogs,
   getEmailStats,
   sendBulkEmail

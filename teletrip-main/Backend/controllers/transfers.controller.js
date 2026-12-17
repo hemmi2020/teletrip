@@ -1,5 +1,6 @@
 const transfersService = require('../services/hotelbedsTransfersService');
 const { validationResult } = require('express-validator');
+const notificationService = require('../services/notification.service');
 
 exports.searchTransfers = async (req, res) => {
   console.log('\n========== TRANSFERS SEARCH REQUEST ==========');
@@ -136,6 +137,13 @@ exports.cancelBooking = async (req, res) => {
     const { reason } = req.body || {};
     const isAdmin = req.user?.role === 'admin' || req.user?.role === 'super_admin';
     const result = await transfersService.cancelBooking(reference, req.user?._id, reason, isAdmin);
+    setImmediate(() => {
+      const recipientEmail = result?.booking?.guestInfo?.primaryGuest?.email || req.user?.email;
+      Promise.all([
+        notificationService.sendTransferCancellation(recipientEmail, result?.booking || result),
+        notificationService.sendAdminCancellationAlert(result?.booking || result)
+      ]).catch(err => console.warn('⚠️ Transfer cancellation email warning:', err.message));
+    });
     res.json({ success: true, data: result, message: 'Booking cancelled' });
   } catch (error) {
     const status = error.status || error.response?.status || 500;

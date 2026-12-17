@@ -667,7 +667,50 @@ async function resolveVerifiedPaymentAmount({ quoteId, rateKey, items, bookingRe
   };
 }
 
+async function dispatchPostConfirmationEmails(result, payment) {
+  if (!result || result.alreadyProcessed || !result.booking) return;
+  const confirmedBooking = result.booking;
+  const recipientEmail =
+    notificationService.resolveBookingRecipientEmail?.(
+      confirmedBooking,
+      payment?.billing || payment?.userDetails
+    ) ||
+    payment?.billing?.email ||
+    payment?.userDetails?.email;
+
+  try {
+    if (result.bookingStatus === 'confirmed') {
+      if (recipientEmail) {
+        if (confirmedBooking.bookingType === 'transfer') {
+          await notificationService.sendTransferConfirmation(recipientEmail, confirmedBooking);
+        } else if (confirmedBooking.bookingType === 'activity') {
+          await notificationService.sendActivityConfirmation(recipientEmail, confirmedBooking);
+        } else {
+          await notificationService.sendPaidHotelConfirmation(recipientEmail, confirmedBooking, payment);
+        }
+      }
+      await notificationService.sendAdminNewBookingAlert(confirmedBooking);
+    } else if (result.bookingStatus === 'on_hold') {
+      await notificationService.sendAdminUrgentOnHoldAlert(
+        confirmedBooking,
+        payment,
+        result.hotelbedsError || 'Confirmation requires manual intervention'
+      );
+    }
+  } catch (err) {
+    console.warn('⚠️ [EMAIL] Post-confirmation email dispatch warning:', err.message);
+  }
+}
+
 async function finalizeConfirmedPayment(payment, gatewayInfo = {}) {
+  const result = await executePaymentFinalization(payment, gatewayInfo);
+  setImmediate(() => {
+    dispatchPostConfirmationEmails(result, payment).catch(() => {});
+  });
+  return result;
+}
+
+async function executePaymentFinalization(payment, gatewayInfo = {}) {
   const {
     transactionId,
     responseCode,
@@ -972,6 +1015,21 @@ module.exports.handlePaymentSuccess = asyncErrorHandler(async (req, res) => {
         await bookingModel.findByIdAndUpdate(payment.bookingId, {
           'payment.status': 'failed',
           updatedAt: new Date()
+        });
+      }
+
+      const failEmail = payment?.billing?.email || payment?.userDetails?.email;
+      if (failEmail) {
+        const failRetryUrl = `${process.env.FRONTEND_URL || 'https://telitrip.com'}/checkout${payment.bookingId ? `?bookingId=${encodeURIComponent(String(payment.bookingId))}` : ''}`;
+        setImmediate(() => {
+          notificationService.sendPaymentFailureNotification(failEmail, {
+            userName: payment?.billing?.firstName || payment?.userDetails?.firstName || 'Customer',
+            bookingReference: orderRefNumber || String(payment.bookingId || ''),
+            amount: `PKR ${Math.round(parseFloat(payment.amount || 0)).toLocaleString()}`,
+            paymentMethod: payment.paymentMethod || 'HBLPay',
+            errorMessage: decryptedResponse.RESPONSE_MESSAGE || 'Payment failed',
+            retryUrl: failRetryUrl
+          }).catch(() => {});
         });
       }
 
@@ -1782,6 +1840,21 @@ module.exports.handleWebhook = asyncErrorHandler(async (req, res) => {
         await bookingModel.findByIdAndUpdate(payment.bookingId, {
           'payment.status': 'failed',
           updatedAt: new Date()
+        });
+      }
+
+      const failEmail = payment?.billing?.email || payment?.userDetails?.email;
+      if (failEmail) {
+        const failRetryUrl = `${process.env.FRONTEND_URL || 'https://telitrip.com'}/checkout${payment.bookingId ? `?bookingId=${encodeURIComponent(String(payment.bookingId))}` : ''}`;
+        setImmediate(() => {
+          notificationService.sendPaymentFailureNotification(failEmail, {
+            userName: payment?.billing?.firstName || payment?.userDetails?.firstName || 'Customer',
+            bookingReference: payment?.orderId || String(payment.bookingId || ''),
+            amount: `PKR ${Math.round(parseFloat(payment.amount || 0)).toLocaleString()}`,
+            paymentMethod: payment.paymentMethod || 'HBLPay',
+            errorMessage: RESPONSE_MESSAGE || normalizedStatus || 'Payment declined',
+            retryUrl: failRetryUrl
+          }).catch(() => {});
         });
       }
       return ApiResponse.success(res, { received: true, status: 'failed' }, 'Webhook failure recorded');
@@ -2678,6 +2751,13 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
 
     await payment.save();
     console.log('💾 Pay on Site payment record created:', paymentId);
+
+    setImmediate(() => {
+      Promise.all([
+        notificationService.sendReservedBookingNotification(userData.email, newBooking, payment),
+        notificationService.sendAdminNewBookingAlert(newBooking)
+      ]).catch(err => console.warn('⚠️ Pay-later reservation email warning:', err.message));
+    });
 
     const checkInDate = bookingData.checkIn ? new Date(bookingData.checkIn) : null;
     const checkOutDate = bookingData.checkOut ? new Date(bookingData.checkOut) : null;

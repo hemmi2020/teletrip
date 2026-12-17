@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
-import { FileText, Send, ScrollText, BarChart3 } from 'lucide-react';
+import { FileText, Send, ScrollText, BarChart3, ShieldCheck } from 'lucide-react';
 import TemplateList from './TemplateList';
 import BulkEmailComposer from './BulkEmailComposer';
 import EmailLogsViewer from './EmailLogsViewer';
 import EmailStatsCards from './EmailStatsCards';
+import DeliverabilityPanel from './DeliverabilityPanel';
 
 const SUB_TABS = [
   { id: 'templates', label: 'Templates', icon: FileText },
   { id: 'bulk', label: 'Bulk Email', icon: Send },
   { id: 'logs', label: 'Logs', icon: ScrollText },
   { id: 'stats', label: 'Stats', icon: BarChart3 },
+  { id: 'deliverability', label: 'Deliverability', icon: ShieldCheck },
 ];
 
 const EmailManagementTab = ({ showToast }) => {
@@ -25,6 +27,8 @@ const EmailManagementTab = ({ showToast }) => {
         return <EmailLogsViewer showToast={showToast} />;
       case 'stats':
         return <EmailStatsCards showToast={showToast} />;
+      case 'deliverability':
+        return <DeliverabilityPanel showToast={showToast} />;
       default:
         return null;
     }

@@ -969,15 +969,28 @@ module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
     }
   }
 
+  const bookingObj = {
+    ...booking.toObject(),
+    userDetails: req.user,
+    cancellation: { fee: cancellationFee, refundAmount }
+  };
+
   try {
     await notificationService.sendBookingNotification(
-      userId, 
-      'bookingCancellation', 
-      { ...booking.toObject(), userDetails: req.user }
+      userId,
+      'bookingCancellation',
+      bookingObj
     );
   } catch (notificationError) {
     console.log('Notification failed:', notificationError.message);
   }
+
+  setImmediate(() => {
+    Promise.all([
+      notificationService.sendBookingCancellation(req.user?.email, bookingObj),
+      notificationService.sendAdminCancellationAlert(bookingObj)
+    ]).catch(err => console.warn('⚠️ Cancellation email warning:', err.message));
+  });
 
   return ApiResponse.success(res, {
     booking,

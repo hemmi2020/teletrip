@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Search, Filter, ChevronLeft, ChevronRight, Loader2, RefreshCw, Calendar
+  Search, Filter, ChevronLeft, ChevronRight, Loader2, RefreshCw, Calendar, RotateCcw
 } from 'lucide-react';
 import { EmailManagementAPI } from '../../services/emailApi';
 
@@ -33,6 +33,19 @@ const EmailLogsViewer = ({ showToast }) => {
   const [recipientSearch, setRecipientSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
+  const [retryingId, setRetryingId] = useState(null);
+
+  const handleRetryLog = async (log) => {
+    setRetryingId(log._id);
+    const res = await EmailManagementAPI.retryFailedEmail(log._id);
+    if (res.success) {
+      showToast?.(`Email resent to ${log.recipient}`, 'success');
+      loadLogs();
+    } else {
+      showToast?.(res.error || 'Retry failed', 'error');
+    }
+    setRetryingId(null);
+  };
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
@@ -151,6 +164,7 @@ const EmailLogsViewer = ({ showToast }) => {
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Sent Date</th>
+                  <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
@@ -166,7 +180,10 @@ const EmailLogsViewer = ({ showToast }) => {
                       </div>
                     </td>
                     <td className="px-6 py-4 text-sm text-gray-700 max-w-[250px] truncate">
-                      {log.subject}
+                      <span>{log.subject}</span>
+                      {log.status === 'failed' && log.error && (
+                        <p className="text-[11px] text-red-600 truncate" title={log.error}>{log.error}</p>
+                      )}
                     </td>
                     <td className="px-6 py-4">
                       <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${statusColors[log.status] || 'bg-gray-100 text-gray-800'}`}>
@@ -184,6 +201,19 @@ const EmailLogsViewer = ({ showToast }) => {
                         : log.createdAt
                           ? new Date(log.createdAt).toLocaleString()
                           : '—'}
+                    </td>
+                    <td className="px-6 py-4 text-right whitespace-nowrap">
+                      {log.status === 'failed' && (
+                        <button
+                          type="button"
+                          onClick={() => handleRetryLog(log)}
+                          disabled={retryingId === log._id}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          <RotateCcw className={`w-3 h-3 ${retryingId === log._id ? 'animate-spin' : ''}`} />
+                          <span>{retryingId === log._id ? 'Retrying...' : 'Retry'}</span>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

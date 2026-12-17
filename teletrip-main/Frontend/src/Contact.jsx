@@ -1,18 +1,38 @@
 import React, { useState } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
-import { Mail, Phone, MapPin, Send, MessageSquare, Clock } from 'lucide-react';
+import { Mail, Phone, MapPin, Send, MessageSquare, AlertCircle } from 'lucide-react';
+import { getApiUrl } from './utils/apiConfig';
 
 const Contact = () => {
-  const [form, setForm] = useState({ name: '', email: '', subject: '', message: '' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', subject: '', message: '' });
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    // TODO: integrate with backend
-    setSent(true);
-    setTimeout(() => setSent(false), 4000);
-    setForm({ name: '', email: '', subject: '', message: '' });
+    setSending(true);
+    setErrorMsg('');
+    setSent(false);
+    try {
+      const res = await fetch(`${getApiUrl()}/contact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form)
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        throw new Error(json.message || json.error || 'Failed to send your message.');
+      }
+      setSent(true);
+      setForm({ name: '', email: '', phone: '', subject: '', message: '' });
+      setTimeout(() => setSent(false), 6000);
+    } catch (err) {
+      setErrorMsg(err?.message || 'Unable to send message right now.');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -42,8 +62,8 @@ const Contact = () => {
           {/* Info cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-16">
             {[
-              { Icon: Mail, title: 'Email Us', detail: 'support@telitrip.com', sub: 'We reply within 24 hours', color: '#2563eb' },
-              { Icon: Phone, title: 'Call Us', detail: '+92 300 1234567', sub: 'Mon–Fri, 9am–6pm PKT', color: '#059669' },
+              { Icon: Mail, title: 'Email Us', detail: 'customer@telitrip.com', sub: 'We reply within 24 hours', color: '#2563eb' },
+              { Icon: Phone, title: 'WhatsApp & Call', detail: '+92 300 0347881', sub: '24/7 Booking Assistance', color: '#059669' },
               { Icon: MapPin, title: 'Visit Us', detail: 'Islamabad, Pakistan', sub: 'By appointment only', color: '#7c3aed' },
             ].map(({ Icon, title, detail, sub, color }, i) => (
               <div key={i} className="bento-card p-6 rounded-3xl bg-white hover:shadow-xl transition-all duration-300 text-center">
@@ -66,7 +86,12 @@ const Contact = () => {
 
             {sent && (
               <div className="mb-6 p-4 rounded-xl bg-green-50 text-green-700 text-sm font-medium flex items-center gap-2">
-                <Send className="w-4 h-4" /> Message sent! We'll get back to you soon.
+                <Send className="w-4 h-4" /> Message sent! We have emailed you a confirmation and will reply soon.
+              </div>
+            )}
+            {errorMsg && (
+              <div className="mb-6 p-4 rounded-xl bg-red-50 text-red-700 text-sm font-medium flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" /> {errorMsg}
               </div>
             )}
 
@@ -85,11 +110,19 @@ const Contact = () => {
                     placeholder="john@example.com" />
                 </div>
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Subject</label>
-                <input type="text" required value={form.subject} onChange={e => setForm(f => ({ ...f, subject: e.target.value }))}
-                  className="w-full px-4 py-3 bg-gray-100/70 rounded-xl text-sm outline-none border-0 ring-0 transition-all"
-                  placeholder="How can we help?" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Phone (Optional)</label>
+                  <input type="tel" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
+                    className="w-full px-4 py-3 bg-gray-100/70 rounded-xl text-sm outline-none border-0 ring-0 transition-all"
+                    placeholder="+92 300 0347881" />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1.5">Subject</label>
+                  <input type="text" required value={form.subject} onChange={e => setForm(f => ({ ...f, subject: e.target.value }))}
+                    className="w-full px-4 py-3 bg-gray-100/70 rounded-xl text-sm outline-none border-0 ring-0 transition-all"
+                    placeholder="How can we help?" />
+                </div>
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Message</label>
@@ -97,10 +130,10 @@ const Contact = () => {
                   className="w-full px-4 py-3 bg-gray-100/70 rounded-xl text-sm outline-none border-0 ring-0 transition-all resize-none"
                   placeholder="Tell us more about your inquiry..." />
               </div>
-              <button type="submit"
-                className="w-full sm:w-auto px-8 py-3 bg-blue-600 text-white rounded-xl text-sm font-semibold hover:bg-blue-700 transition-colors inline-flex items-center justify-center gap-2"
+              <button type="submit" disabled={sending}
+                className="w-full sm:w-auto px-8 py-3 bg-blue-600 text-white rounded-xl text-sm font-semibold hover:bg-blue-700 transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                 style={{ minHeight: 'unset' }}>
-                <Send className="w-4 h-4" /> Send Message
+                <Send className="w-4 h-4" /> {sending ? 'Sending...' : 'Send Message'}
               </button>
             </form>
           </div>

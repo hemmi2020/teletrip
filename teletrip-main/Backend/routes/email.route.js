@@ -257,6 +257,13 @@ router.post('/templates/:id/test',
   emailController.sendTestEmail
 );
 
+router.post('/templates/:id/reset',
+  ...requireAdmin,
+  templateIdValidation,
+  validateRequest,
+  emailController.resetTemplateToDefault
+);
+
 // ========== BULK EMAIL ==========
 
 /**
@@ -283,6 +290,18 @@ router.get('/logs',
   logsQueryValidation,
   validateRequest,
   emailController.getEmailLogs
+);
+
+router.post('/logs/:id/retry',
+  ...requireAdmin,
+  templateIdValidation,
+  validateRequest,
+  emailController.retryFailedEmail
+);
+
+router.get('/deliverability',
+  ...requireAdmin,
+  emailController.getDeliverabilityHealth
 );
 
 /**
