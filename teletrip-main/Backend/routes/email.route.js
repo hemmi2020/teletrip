@@ -330,34 +330,51 @@ router.post('/test-smtp', ...requireAdmin, async (req, res) => {
 
   results.config = {
     source: emailService.configSource,
+    provider: emailService.provider,
     host: emailService.smtpHost,
     port: String(emailService.smtpPort),
     user: emailService.smtpUser,
     passSet: Boolean(emailService.smtpPass),
+    apiKeySet: Boolean(emailService.apiKey),
     fromName: emailService.fromName,
     fromEmail: emailService.fromEmail,
     replyToEmail: emailService.replyToEmail
   };
 
-  try {
-    await emailService.transporter.verify();
-    results.connection = { success: true, message: `SMTP connection OK (${emailService.configSource.toUpperCase()})` };
-  } catch (err) {
-    results.connection = { success: false, error: err.message, code: err.code };
+  if (emailService.provider === 'resend' || emailService.provider === 'sendgrid') {
+    if (!emailService.apiKey) {
+      results.connection = { success: false, error: `${emailService.provider.toUpperCase()} API key is missing` };
+    } else {
+      results.connection = { success: true, message: `${emailService.provider.toUpperCase()} HTTPS API ready` };
+    }
+  } else {
+    try {
+      await emailService.transporter.verify();
+      results.connection = { success: true, message: `SMTP connection OK (${emailService.configSource.toUpperCase()})` };
+    } catch (err) {
+      const hint = /timeout|ETIMEDOUT/i.test(err.message || '')
+        ? ' (Render/cloud hosts often block outbound SMTP ports 465/587 — try port 587 or switch Provider to Resend HTTPS API)'
+        : '';
+      results.connection = { success: false, error: `${err.message}${hint}`, code: err.code };
+    }
   }
 
   const testEmail = req.body.to || process.env.ADMIN_EMAIL || req.user.email || emailService.fromEmail;
-  const sendRes = await emailService.sendEmail({
-    to: testEmail,
-    subject: 'Telitrip SMTP Test (CMS Config Verified)',
-    text: `If you received this, your ${emailService.configSource.toUpperCase()} email configuration (${emailService.smtpHost}:${emailService.smtpPort}) is working correctly.`,
-    html: `<p>If you received this, your <strong>${emailService.configSource.toUpperCase()}</strong> email configuration (<code>${emailService.smtpHost}:${emailService.smtpPort}</code>) is working correctly.</p>`
-  });
+  if (results.connection?.success) {
+    const sendRes = await emailService.sendEmail({
+      to: testEmail,
+      subject: `Telitrip Email Test (${emailService.provider.toUpperCase()})`,
+      text: `Your ${emailService.configSource.toUpperCase()} ${emailService.provider.toUpperCase()} email configuration is working correctly.`,
+      html: `<p>Your <strong>${emailService.configSource.toUpperCase()} ${emailService.provider.toUpperCase()}</strong> email configuration is working correctly.</p>`
+    });
 
-  if (sendRes.success) {
-    results.send = { success: true, messageId: sendRes.messageId, to: testEmail };
+    if (sendRes.success) {
+      results.send = { success: true, messageId: sendRes.messageId, provider: sendRes.provider, to: testEmail };
+    } else {
+      results.send = { success: false, error: sendRes.error, to: testEmail };
+    }
   } else {
-    results.send = { success: false, error: sendRes.error, to: testEmail };
+    results.send = { success: false, error: results.connection?.error || 'Connection check failed', to: testEmail };
   }
 
   const statusCode = results.connection?.success && results.send?.success ? 200 : 500;

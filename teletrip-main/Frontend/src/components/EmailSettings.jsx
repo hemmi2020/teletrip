@@ -5,6 +5,8 @@ import { getApiUrl } from '../utils/apiConfig';
 
 const EmailSettings = ({ showToast }) => {
   const [settings, setSettings] = useState({
+    email_provider: 'smtp',
+    api_key: '',
     smtp_host: '',
     smtp_port: 587,
     smtp_user: '',
@@ -35,6 +37,8 @@ const EmailSettings = ({ showToast }) => {
       if (response.data.success) {
         const data = response.data.data || {};
         setSettings(prev => ({
+          email_provider: data.email_provider || prev.email_provider || 'smtp',
+          api_key: data.api_key || prev.api_key || '',
           smtp_host: data.smtp_host || prev.smtp_host,
           smtp_port: data.smtp_port || prev.smtp_port,
           smtp_user: data.smtp_user || prev.smtp_user,
@@ -139,8 +143,51 @@ const EmailSettings = ({ showToast }) => {
           </div>
         )}
 
-        {/* SMTP Configuration */}
+        {/* Email Transport Provider & Credentials */}
         <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-2">
+                Delivery Provider
+              </label>
+              <select
+                value={settings.email_provider}
+                onChange={(e) => setSettings({ ...settings, email_provider: e.target.value })}
+                className="w-full px-4 py-3 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              >
+                <option value="smtp">Custom SMTP Server</option>
+                <option value="resend">Resend HTTPS API (Recommended for Render)</option>
+                <option value="sendgrid">SendGrid HTTPS API (Port 443)</option>
+              </select>
+            </div>
+
+            {settings.email_provider !== 'smtp' && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  {settings.email_provider === 'resend' ? 'Resend API Key' : 'SendGrid API Key'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={settings.api_key}
+                    onChange={(e) => setSettings({ ...settings, api_key: e.target.value })}
+                    className="w-full px-4 py-3 pr-12 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    placeholder={settings.email_provider === 'resend' ? 're_xxxxxxxxx' : 'SG.xxxxxxxxx'}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                  >
+                    {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {settings.email_provider === 'smtp' && (
+            <>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -203,6 +250,8 @@ const EmailSettings = ({ showToast }) => {
               </div>
             </div>
           </div>
+            </>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

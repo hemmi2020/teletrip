@@ -1902,7 +1902,18 @@ const getEmailSettings = asyncErrorHandler(async (req, res) => {
  * Update email settings (upsert each key)
  */
 const updateEmailSettings = asyncErrorHandler(async (req, res) => {
-  const allowedKeys = ['smtp_host', 'smtp_port', 'smtp_user', 'smtp_password', 'sender_name', 'sender_email', 'reply_to_email', 'enable_tls'];
+  const allowedKeys = [
+    'email_provider',
+    'api_key',
+    'smtp_host',
+    'smtp_port',
+    'smtp_user',
+    'smtp_password',
+    'sender_name',
+    'sender_email',
+    'reply_to_email',
+    'enable_tls'
+  ];
   const updates = req.body;
 
   const results = [];

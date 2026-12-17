@@ -92,6 +92,8 @@ class EmailService {
   _resolveConfig(cmsMap = {}) {
     const clean = (val) => (typeof val === 'string' ? val.trim() : val);
     const hasCms = Boolean(
+      clean(cmsMap.email_provider) ||
+      clean(cmsMap.api_key) ||
       clean(cmsMap.smtp_host) ||
       clean(cmsMap.smtp_user) ||
       clean(cmsMap.smtp_password) ||
@@ -99,6 +101,8 @@ class EmailService {
       clean(cmsMap.sender_name)
     );
 
+    const provider = String(clean(cmsMap.email_provider) || process.env.EMAIL_PROVIDER || 'smtp').toLowerCase();
+    const apiKey = clean(cmsMap.api_key) || (provider === 'resend' ? process.env.RESEND_API_KEY : provider === 'sendgrid' ? process.env.SENDGRID_API_KEY : '') || '';
     const smtpHost = clean(cmsMap.smtp_host) || process.env.SMTP_HOST || 's11145.sgp1.stableserver.net';
     const rawPort = clean(cmsMap.smtp_port) || process.env.SMTP_PORT || '465';
     const smtpPort = parseInt(rawPort, 10) || 465;
@@ -110,6 +114,8 @@ class EmailService {
     const enableTls = cmsMap.enable_tls !== undefined ? Boolean(cmsMap.enable_tls) : true;
 
     return {
+      provider,
+      apiKey,
       smtpHost,
       smtpPort,
       smtpUser,
@@ -124,8 +130,10 @@ class EmailService {
 
   _applyConfig(cfg) {
     const passHash = cfg.smtpPass ? crypto.createHash('sha256').update(cfg.smtpPass).digest('hex').slice(0, 12) : 'none';
-    const nextSignature = `${cfg.smtpHost}|${cfg.smtpPort}|${cfg.smtpUser}|${passHash}|${cfg.enableTls}`;
+    const nextSignature = `${cfg.provider}|${cfg.smtpHost}|${cfg.smtpPort}|${cfg.smtpUser}|${passHash}|${cfg.enableTls}`;
 
+    this.provider = cfg.provider;
+    this.apiKey = cfg.apiKey;
     this.smtpHost = cfg.smtpHost;
     this.smtpPort = cfg.smtpPort;
     this.smtpUser = cfg.smtpUser;
@@ -149,6 +157,7 @@ class EmailService {
         port: cfg.smtpPort,
         secure: cfg.smtpPort === 465,
         ...(cfg.smtpPort !== 465 && cfg.enableTls ? { requireTLS: true } : {}),
+        family: 4,
         pool: true,
         maxConnections: parseInt(process.env.SMTP_MAX_CONNECTIONS || '5', 10),
         maxMessages: parseInt(process.env.SMTP_MAX_MESSAGES || '100', 10),
@@ -197,6 +206,7 @@ class EmailService {
     await this.loadSettingsFromCms(true);
     return {
       source: this.configSource,
+      provider: this.provider,
       host: this.smtpHost,
       port: this.smtpPort,
       user: this.smtpUser,
@@ -213,11 +223,12 @@ class EmailService {
   async sendViaHttpApi({ to, subject, html, text, replyTo }) {
     const fetchFn = typeof fetch !== 'undefined' ? fetch : require('node-fetch');
 
-    if (this.provider === 'resend' && process.env.RESEND_API_KEY) {
+    const resendKey = this.apiKey || process.env.RESEND_API_KEY;
+    if (this.provider === 'resend' && resendKey) {
       const response = await fetchFn('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          Authorization: `Bearer ${resendKey}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -236,12 +247,13 @@ class EmailService {
       return { messageId: json.id || `<resend-${Date.now()}@telitrip.com>`, provider: 'resend' };
     }
 
-    if (this.provider === 'sendgrid' && process.env.SENDGRID_API_KEY) {
+    const sendgridKey = this.apiKey || process.env.SENDGRID_API_KEY;
+    if (this.provider === 'sendgrid' && sendgridKey) {
       const toList = (Array.isArray(to) ? to : [to]).map(email => ({ email }));
       const response = await fetchFn('https://api.sendgrid.com/v3/mail/send', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${process.env.SENDGRID_API_KEY}`,
+          Authorization: `Bearer ${sendgridKey}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -280,8 +292,10 @@ class EmailService {
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        if ((this.provider === 'resend' && process.env.RESEND_API_KEY) ||
-            (this.provider === 'sendgrid' && process.env.SENDGRID_API_KEY)) {
+        const resendKey = this.apiKey || process.env.RESEND_API_KEY;
+        const sendgridKey = this.apiKey || process.env.SENDGRID_API_KEY;
+        if ((this.provider === 'resend' && resendKey) ||
+            (this.provider === 'sendgrid' && sendgridKey)) {
           const apiResult = await this.sendViaHttpApi({
             to,
             subject,
@@ -649,13 +663,15 @@ class EmailService {
 
     try {
       if (this.provider === 'resend') {
-        health.transport = process.env.RESEND_API_KEY
-          ? { ok: true, message: 'Resend API key configured' }
-          : { ok: false, message: 'RESEND_API_KEY is missing' };
+        const key = this.apiKey || process.env.RESEND_API_KEY;
+        health.transport = key
+          ? { ok: true, message: `Resend HTTPS API configured (source: ${this.configSource.toUpperCase()})` }
+          : { ok: false, message: 'Resend API key is missing' };
       } else if (this.provider === 'sendgrid') {
-        health.transport = process.env.SENDGRID_API_KEY
-          ? { ok: true, message: 'SendGrid API key configured' }
-          : { ok: false, message: 'SENDGRID_API_KEY is missing' };
+        const key = this.apiKey || process.env.SENDGRID_API_KEY;
+        health.transport = key
+          ? { ok: true, message: `SendGrid HTTPS API configured (source: ${this.configSource.toUpperCase()})` }
+          : { ok: false, message: 'SendGrid API key is missing' };
       } else {
         await this.transporter.verify();
         health.transport = {
