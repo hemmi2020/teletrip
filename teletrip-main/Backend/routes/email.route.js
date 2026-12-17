@@ -325,41 +325,41 @@ router.get('/stats',
 router.post('/test-smtp', ...requireAdmin, async (req, res) => {
   const emailService = require('../services/email.service');
   const results = { connection: null, send: null, config: {} };
-  
-  // Show config (without password)
+
+  await emailService.reloadFromCms();
+
   results.config = {
-    host: process.env.SMTP_HOST || 's11145.sgp1.stableserver.net',
-    port: process.env.SMTP_PORT || '465',
-    user: process.env.SMTP_USER || 'customer@telitrip.com',
-    passSet: !!process.env.SMTP_PASS,
-    passLength: process.env.SMTP_PASS ? process.env.SMTP_PASS.length : 0,
-    fromName: process.env.FROM_NAME || 'Telitrip',
-    fromEmail: process.env.FROM_EMAIL || 'customer@telitrip.com'
+    source: emailService.configSource,
+    host: emailService.smtpHost,
+    port: String(emailService.smtpPort),
+    user: emailService.smtpUser,
+    passSet: Boolean(emailService.smtpPass),
+    fromName: emailService.fromName,
+    fromEmail: emailService.fromEmail,
+    replyToEmail: emailService.replyToEmail
   };
-  
-  // Test 1: Verify SMTP connection
+
   try {
     await emailService.transporter.verify();
-    results.connection = { success: true, message: 'SMTP connection OK' };
+    results.connection = { success: true, message: `SMTP connection OK (${emailService.configSource.toUpperCase()})` };
   } catch (err) {
     results.connection = { success: false, error: err.message, code: err.code };
   }
-  
-  // Test 2: Try sending a test email to the admin
-  const testEmail = req.body.to || process.env.ADMIN_EMAIL || req.user.email;
-  try {
-    const info = await emailService.transporter.sendMail({
-      from: `"Telitrip Test" <${process.env.FROM_EMAIL || process.env.SMTP_USER || 'customer@telitrip.com'}>`,
-      to: testEmail,
-      subject: 'Telitrip SMTP Test',
-      text: 'If you received this, SMTP is working correctly.',
-      html: '<p>If you received this, <strong>SMTP is working correctly</strong>.</p>'
-    });
-    results.send = { success: true, messageId: info.messageId, accepted: info.accepted, to: testEmail };
-  } catch (err) {
-    results.send = { success: false, error: err.message, code: err.code, command: err.command, to: testEmail };
+
+  const testEmail = req.body.to || process.env.ADMIN_EMAIL || req.user.email || emailService.fromEmail;
+  const sendRes = await emailService.sendEmail({
+    to: testEmail,
+    subject: 'Telitrip SMTP Test (CMS Config Verified)',
+    text: `If you received this, your ${emailService.configSource.toUpperCase()} email configuration (${emailService.smtpHost}:${emailService.smtpPort}) is working correctly.`,
+    html: `<p>If you received this, your <strong>${emailService.configSource.toUpperCase()}</strong> email configuration (<code>${emailService.smtpHost}:${emailService.smtpPort}</code>) is working correctly.</p>`
+  });
+
+  if (sendRes.success) {
+    results.send = { success: true, messageId: sendRes.messageId, to: testEmail };
+  } else {
+    results.send = { success: false, error: sendRes.error, to: testEmail };
   }
-  
+
   const statusCode = results.connection?.success && results.send?.success ? 200 : 500;
   return res.status(statusCode).json({ success: statusCode === 200, data: results });
 });

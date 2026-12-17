@@ -1902,7 +1902,7 @@ const getEmailSettings = asyncErrorHandler(async (req, res) => {
  * Update email settings (upsert each key)
  */
 const updateEmailSettings = asyncErrorHandler(async (req, res) => {
-  const allowedKeys = ['smtp_host', 'smtp_port', 'smtp_user', 'smtp_password', 'sender_name', 'sender_email', 'enable_tls'];
+  const allowedKeys = ['smtp_host', 'smtp_port', 'smtp_user', 'smtp_password', 'sender_name', 'sender_email', 'reply_to_email', 'enable_tls'];
   const updates = req.body;
 
   const results = [];
@@ -1923,7 +1923,10 @@ const updateEmailSettings = asyncErrorHandler(async (req, res) => {
     }
   }
 
-  return ApiResponse.success(res, { updated: results.length }, 'Email settings updated successfully');
+  // Reload live EmailService transport immediately with updated CMS configuration
+  const activeConfig = await emailService.reloadFromCms();
+
+  return ApiResponse.success(res, { updated: results.length, activeConfig }, 'Email settings updated and applied');
 });
 
 // ========== HOTEL CONTENT SYNC (Hotelbeds 90% mapping) ==========

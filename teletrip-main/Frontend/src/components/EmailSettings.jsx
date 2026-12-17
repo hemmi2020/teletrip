@@ -84,18 +84,29 @@ const EmailSettings = ({ showToast }) => {
 
     try {
       const token = localStorage.getItem('adminToken');
-      // First save, then test by sending a test email via the existing test endpoint
       await axios.put(
         `${getApiUrl()}/admin/settings/email`,
         settings,
         { headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } }
       );
 
-      setMessage({ type: 'success', text: 'Settings saved. SMTP connection configured — send a test email from Templates to verify delivery.' });
-      if (showToast) showToast('Settings saved successfully. Use template test send to verify SMTP.', 'success');
+      const testRes = await axios.post(
+        `${getApiUrl()}/v1/admin/email/test-smtp`,
+        { to: settings.sender_email || undefined },
+        { headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } }
+      );
+
+      const sentTo = testRes.data?.data?.send?.to || settings.sender_email || 'your admin email';
+      const successMsg = `SMTP connection verified and test email sent to ${sentTo}!`;
+      setMessage({ type: 'success', text: successMsg });
+      if (showToast) showToast(successMsg, 'success');
       setTimeout(() => setMessage({ type: '', text: '' }), 5000);
     } catch (error) {
-      const errorMsg = error.response?.data?.message || 'Failed to test connection';
+      const errorMsg =
+        error.response?.data?.data?.connection?.error ||
+        error.response?.data?.data?.send?.error ||
+        error.response?.data?.message ||
+        'Failed to test SMTP connection';
       setMessage({ type: 'error', text: errorMsg });
       if (showToast) showToast(errorMsg, 'error');
     } finally {

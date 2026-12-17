@@ -4,6 +4,7 @@ const dns = require('dns').promises;
 const EmailTemplate = require('../models/emailTemplate.model');
 const EmailLog = require('../models/emailLog.model');
 const User = require('../models/user.model');
+const SystemSettings = require('../models/systemsetting.model');
 const defaultTemplates = require('../templates/email.templates');
 const sanitizeHtml = require('../utils/htmlSanitizer.util');
 
@@ -68,36 +69,16 @@ function isTransientSmtpError(err) {
 
 class EmailService {
   constructor() {
-    const smtpPort = parseInt(process.env.SMTP_PORT || '465', 10);
-    const smtpHost = process.env.SMTP_HOST || 's11145.sgp1.stableserver.net';
-    const smtpUser = process.env.SMTP_USER || 'customer@telitrip.com';
-
-    this.fromName = process.env.FROM_NAME || 'Telitrip';
-    this.fromEmail = process.env.FROM_EMAIL || smtpUser;
-    this.replyToEmail = process.env.REPLY_TO_EMAIL || this.fromEmail;
+    this._cmsCache = null;
+    this._cmsCacheAt = 0;
+    this._activeSignature = '';
+    this.configSource = 'env';
     this.provider = (process.env.EMAIL_PROVIDER || 'smtp').toLowerCase();
 
-    console.log(`[EMAIL] Initializing pooled transport: provider=${this.provider}, host=${smtpHost}, port=${smtpPort}, from=${this.fromEmail}`);
+    const initialConfig = this._resolveConfig({});
+    this._applyConfig(initialConfig);
 
-    this.transporter = nodemailer.createTransport({
-      host: smtpHost,
-      port: smtpPort,
-      secure: smtpPort === 465,
-      pool: true,
-      maxConnections: parseInt(process.env.SMTP_MAX_CONNECTIONS || '5', 10),
-      maxMessages: parseInt(process.env.SMTP_MAX_MESSAGES || '100', 10),
-      auth: {
-        user: smtpUser,
-        pass: process.env.SMTP_PASS,
-      },
-      tls: {
-        rejectUnauthorized: process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false',
-        minVersion: 'TLSv1.2'
-      },
-      connectionTimeout: 15000,
-      greetingTimeout: 15000,
-      socketTimeout: 25000
-    });
+    console.log(`[EMAIL] Initializing pooled transport: provider=${this.provider}, host=${this.smtpHost}, port=${this.smtpPort}, from=${this.fromEmail}`);
 
     if (process.env.NODE_ENV !== 'test') {
       this.transporter.verify()
@@ -106,6 +87,123 @@ class EmailService {
           console.error('[EMAIL] SMTP connection verification warning:', err.message, '| Code:', err.code);
         });
     }
+  }
+
+  _resolveConfig(cmsMap = {}) {
+    const clean = (val) => (typeof val === 'string' ? val.trim() : val);
+    const hasCms = Boolean(
+      clean(cmsMap.smtp_host) ||
+      clean(cmsMap.smtp_user) ||
+      clean(cmsMap.smtp_password) ||
+      clean(cmsMap.sender_email) ||
+      clean(cmsMap.sender_name)
+    );
+
+    const smtpHost = clean(cmsMap.smtp_host) || process.env.SMTP_HOST || 's11145.sgp1.stableserver.net';
+    const rawPort = clean(cmsMap.smtp_port) || process.env.SMTP_PORT || '465';
+    const smtpPort = parseInt(rawPort, 10) || 465;
+    const smtpUser = clean(cmsMap.smtp_user) || process.env.SMTP_USER || 'customer@telitrip.com';
+    const smtpPass = clean(cmsMap.smtp_password) || process.env.SMTP_PASS || '';
+    const fromName = clean(cmsMap.sender_name) || process.env.FROM_NAME || 'Telitrip';
+    const fromEmail = clean(cmsMap.sender_email) || process.env.FROM_EMAIL || smtpUser;
+    const replyToEmail = clean(cmsMap.reply_to_email) || process.env.REPLY_TO_EMAIL || fromEmail;
+    const enableTls = cmsMap.enable_tls !== undefined ? Boolean(cmsMap.enable_tls) : true;
+
+    return {
+      smtpHost,
+      smtpPort,
+      smtpUser,
+      smtpPass,
+      fromName,
+      fromEmail,
+      replyToEmail,
+      enableTls,
+      source: hasCms ? 'cms' : 'env'
+    };
+  }
+
+  _applyConfig(cfg) {
+    const passHash = cfg.smtpPass ? crypto.createHash('sha256').update(cfg.smtpPass).digest('hex').slice(0, 12) : 'none';
+    const nextSignature = `${cfg.smtpHost}|${cfg.smtpPort}|${cfg.smtpUser}|${passHash}|${cfg.enableTls}`;
+
+    this.smtpHost = cfg.smtpHost;
+    this.smtpPort = cfg.smtpPort;
+    this.smtpUser = cfg.smtpUser;
+    this.smtpPass = cfg.smtpPass;
+    this.fromName = cfg.fromName;
+    this.fromEmail = cfg.fromEmail;
+    this.replyToEmail = cfg.replyToEmail;
+    this.enableTls = cfg.enableTls;
+    this.configSource = cfg.source;
+
+    if (nextSignature !== this._activeSignature || !this.transporter) {
+      if (this.transporter && typeof this.transporter.close === 'function') {
+        try {
+          this.transporter.close();
+        } catch {
+          // ignore close errors
+        }
+      }
+      this.transporter = nodemailer.createTransport({
+        host: cfg.smtpHost,
+        port: cfg.smtpPort,
+        secure: cfg.smtpPort === 465,
+        ...(cfg.smtpPort !== 465 && cfg.enableTls ? { requireTLS: true } : {}),
+        pool: true,
+        maxConnections: parseInt(process.env.SMTP_MAX_CONNECTIONS || '5', 10),
+        maxMessages: parseInt(process.env.SMTP_MAX_MESSAGES || '100', 10),
+        auth: {
+          user: cfg.smtpUser,
+          pass: cfg.smtpPass,
+        },
+        tls: {
+          rejectUnauthorized: process.env.SMTP_TLS_REJECT_UNAUTHORIZED !== 'false',
+          minVersion: 'TLSv1.2'
+        },
+        connectionTimeout: 15000,
+        greetingTimeout: 15000,
+        socketTimeout: 25000
+      });
+      this._activeSignature = nextSignature;
+    }
+  }
+
+  async loadSettingsFromCms(force = false) {
+    if (process.env.NODE_ENV === 'test') {
+      return;
+    }
+    const cacheAgeMs = Date.now() - (this._cmsCacheAt || 0);
+    if (!force && this._cmsCache && cacheAgeMs < 60000) {
+      return;
+    }
+    try {
+      const docs = await SystemSettings.find({ category: 'email', isActive: { $ne: false } }).lean();
+      const cmsMap = {};
+      for (const d of docs) {
+        if (d?.key) cmsMap[d.key] = d.value;
+      }
+      this._cmsCache = cmsMap;
+      this._cmsCacheAt = Date.now();
+      this._applyConfig(this._resolveConfig(cmsMap));
+    } catch (err) {
+      // Fall back to current env/cached config cleanly if DB query fails
+      console.warn('[EMAIL] Could not load CMS email settings, using active config:', err.message);
+    }
+  }
+
+  async reloadFromCms() {
+    this._cmsCache = null;
+    this._cmsCacheAt = 0;
+    await this.loadSettingsFromCms(true);
+    return {
+      source: this.configSource,
+      host: this.smtpHost,
+      port: this.smtpPort,
+      user: this.smtpUser,
+      fromName: this.fromName,
+      fromEmail: this.fromEmail,
+      replyToEmail: this.replyToEmail
+    };
   }
 
   getFromHeader() {
@@ -171,6 +269,7 @@ class EmailService {
   }
 
   async sendEmail({ to, subject, html, text, replyTo, headers, logMeta }) {
+    await this.loadSettingsFromCms();
     const cleanHtml = html ? sanitizeHtml(html) : undefined;
     const plainText = (text && text.trim()) || (cleanHtml ? htmlToPlainText(cleanHtml) : subject || '');
     const domain = (this.fromEmail.split('@')[1] || 'telitrip.com').trim();
@@ -527,9 +626,13 @@ class EmailService {
   }
 
   async getDeliverabilityHealth() {
+    await this.loadSettingsFromCms(true);
     const domain = (this.fromEmail.split('@')[1] || 'telitrip.com').trim();
     const health = {
       provider: this.provider,
+      configSource: this.configSource,
+      smtpHost: this.smtpHost,
+      smtpPort: this.smtpPort,
       fromName: this.fromName,
       fromEmail: this.fromEmail,
       replyToEmail: this.replyToEmail,
@@ -557,7 +660,7 @@ class EmailService {
         await this.transporter.verify();
         health.transport = {
           ok: true,
-          message: `SMTP connected (${process.env.SMTP_HOST || 's11145.sgp1.stableserver.net'}:${process.env.SMTP_PORT || '465'})`
+          message: `SMTP connected (${this.smtpHost}:${this.smtpPort}, source: ${this.configSource.toUpperCase()})`
         };
       }
     } catch (err) {
