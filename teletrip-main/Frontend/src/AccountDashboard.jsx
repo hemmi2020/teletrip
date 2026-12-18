@@ -48,6 +48,7 @@ import BookingVoucher from './components/BookingVoucher';
 import logo from './images/Telitrip-Logo.png';
 import { DashboardAPIService, handleApiError, formatCurrency } from './services/dashboardApi';
 import { formatFullDate } from './utils/dateFormat';
+import { getApiUrl } from './utils/apiConfig';
 
 const safeFormatDate = (d) => {
   if (!d) return 'N/A';
