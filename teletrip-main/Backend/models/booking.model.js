@@ -481,11 +481,11 @@ const bookingSchema = new mongoose.Schema({
     receipt: String,
     tickets: [String],
     insurance: String,
-    additionalDocuments: [{
+    additionalDocuments: [new mongoose.Schema({
       name: String,
       url: String,
-      type: String
-    }]
+      type: { type: String }
+    }, { _id: false })]
   },
   
   // Travel dates
@@ -545,27 +545,27 @@ const bookingSchema = new mongoose.Schema({
   expiresAt: Date,
 
   // Booking Management Fields
-  messages: [{
+  messages: [new mongoose.Schema({
     id: Number,
     sender: String,
     message: String,
-    type: String,
+    type: { type: String },
     timestamp: Date
-  }],
+  }, { _id: false })],
   notes: [{
     id: Number,
     text: String,
     author: String,
     timestamp: Date
   }],
-  timeline: [{
+  timeline: [new mongoose.Schema({
     id: Number,
     event: String,
     description: String,
     timestamp: Date,
-    type: String,
+    type: { type: String },
     icon: String
-  }]
+  }, { _id: false })]
 
 }, {
   timestamps: true, // This creates createdAt and updatedAt fields with indexes

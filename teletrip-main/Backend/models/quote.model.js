@@ -1,5 +1,17 @@
 const mongoose = require('mongoose');
 
+const excludedTaxSchema = new mongoose.Schema(
+  {
+    amount: { type: String },
+    currency: { type: String },
+    included: { type: Boolean, default: false },
+    type: { type: String },
+    subType: { type: String },
+    description: { type: String },
+  },
+  { _id: false }
+);
+
 const quoteSchema = new mongoose.Schema({
   quoteId: { 
     type: String, 
@@ -43,13 +55,7 @@ const quoteSchema = new mongoose.Schema({
     type: Number, 
     default: 0 
   },
-  excludedTaxes: [{
-    amount: String,
-    currency: String,
-    included: { type: Boolean, default: false },
-    type: String,
-    description: String
-  }],
+  excludedTaxes: [excludedTaxSchema],
   cancellationPolicies: [{
     amountPkr: Number,
     from: String

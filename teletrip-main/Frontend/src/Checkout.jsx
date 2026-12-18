@@ -6,6 +6,7 @@ import { getApiBaseUrl, getApiUrl } from './utils/apiConfig';
 import { formatFullDate, formatFullDateTime } from './utils/dateFormat';
 import Header from './components/Header';
 import BookingVoucher from './components/BookingVoucher';
+import CheckoutErrorModal from './components/CheckoutErrorModal';
 import axios from 'axios';
 import { hotelApi } from './services/hotelApi';
 import { 
@@ -54,6 +55,15 @@ const deduplicateTaxes = (taxesList = []) => {
     seen.add(key);
     return true;
   });
+};
+
+const extractApiErrorMessage = (err, fallback) => {
+  const data = err?.response?.data;
+  if (Array.isArray(data?.errors) && data.errors.length > 0) {
+    const msgs = [...new Set(data.errors.map((e) => e?.msg || e?.message).filter(Boolean))];
+    if (msgs.length > 0) return msgs.join(' ');
+  }
+  return data?.error || data?.message || err?.message || fallback;
 };
 
 const Checkout = () => {
@@ -250,6 +260,7 @@ const Checkout = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [bookingStage, setBookingStage] = useState(''); // 'validating' | 'creating' | 'redirecting' | 'confirming'
   const [error, setError] = useState('');
+  const [errorModalMessage, setErrorModalMessage] = useState('');
   const [success, setSuccess] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('hblpay'); // 'hblpay' or 'pay_on_site' (Pay Later)
   const [serverQuoteId, setServerQuoteId] = useState(null);
@@ -738,6 +749,7 @@ const Checkout = () => {
     setIsProcessing(true);
     setBookingStage('validating');
     setError('');
+    setErrorModalMessage('');
     setSuccess('');
 
     try {
@@ -1058,19 +1070,15 @@ const Checkout = () => {
 
     } catch (error) {
       console.error('Checkout error:', error);
-      let errorMessage = 'Payment processing failed. Please try again.';
+      let errorMessage = extractApiErrorMessage(error, 'Payment processing failed. Please try again.');
 
       if (error.response?.status === 401) {
         errorMessage = 'Your session has expired. Please login again.';
         localStorage.removeItem('token');
         localStorage.removeItem('userData');
         setShowAuthModal(true);
-      } else if (error.response?.data?.error) {
-        errorMessage = error.response.data.error;
-      } else if (error.response?.data?.message) {
-        errorMessage = error.response.data.message;
-      } else if (error.message) {
-        errorMessage = error.message;
+      } else {
+        setErrorModalMessage(errorMessage);
       }
 
       setError(errorMessage);
@@ -1100,6 +1108,7 @@ const handlePayOnSiteBooking = async () => {
   setIsProcessing(true);
   setBookingStage('validating');
   setError('');
+  setErrorModalMessage('');
   setSuccess('');
 
   try {
@@ -1401,19 +1410,15 @@ const handlePayOnSiteBooking = async () => {
   } catch (error) {
     console.error('Pay on Site error:', error);
 
-    let errorMessage = 'Booking failed. Please try again.';
+    let errorMessage = extractApiErrorMessage(error, 'Booking failed. Please try again.');
 
     if (error.response?.status === 401) {
       errorMessage = 'Session expired. Please login again.';
       localStorage.removeItem('token');
       localStorage.removeItem('userData');
       setShowAuthModal(true);
-    } else if (error.response?.data?.error) {
-      errorMessage = error.response.data.error;
-    } else if (error.response?.data?.message) {
-      errorMessage = error.response.data.message;
-    } else if (error.message) {
-      errorMessage = error.message;
+    } else {
+      setErrorModalMessage(errorMessage);
     }
 
     setError(errorMessage);
@@ -2358,6 +2363,30 @@ const handlePaymentSubmit = () => {
           </div>
         </div>
       )}
+
+      <CheckoutErrorModal
+        isOpen={Boolean(errorModalMessage)}
+        message={errorModalMessage}
+        paymentMethod={paymentMethod}
+        onClose={() => setErrorModalMessage('')}
+        onSwitchToOnlinePayment={() => {
+          setPaymentMethod('hblpay');
+          setError('');
+          setErrorModalMessage('');
+        }}
+        onViewBookings={() => {
+          setErrorModalMessage('');
+          navigate('/bookings');
+        }}
+        onSearchAgain={() => {
+          setErrorModalMessage('');
+          navigate('/home');
+        }}
+        onContactSupport={() => {
+          setErrorModalMessage('');
+          navigate('/contact');
+        }}
+      />
 
       <AuthModal
         isOpen={showAuthModal}
