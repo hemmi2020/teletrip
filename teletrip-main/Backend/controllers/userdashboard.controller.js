@@ -143,18 +143,36 @@ const getDashboardOverview = asyncErrorHandler(async (req, res) => {
 
 
 // ========== USER PROFILE MANAGEMENT ==========
+function sanitizeUserProfile(userDoc) {
+  if (!userDoc) return null;
+  const userResponse = typeof userDoc.toJSON === 'function' ? userDoc.toJSON() : { ...userDoc };
+  userResponse.hasPassword = Boolean(userDoc.password && typeof userDoc.password === 'string' && userDoc.password.length > 0);
+  delete userResponse.password;
+  delete userResponse.refreshTokens;
+  delete userResponse.passwordResetToken;
+  delete userResponse.passwordResetExpires;
+  delete userResponse.emailVerificationToken;
+  delete userResponse.emailVerificationExpires;
+  delete userResponse.phoneVerificationCode;
+  delete userResponse.phoneVerificationExpires;
+  delete userResponse.twoFactorSecret;
+  delete userResponse.twoFactorBackupCodes;
+  delete userResponse.failedLoginAttempts;
+  delete userResponse.accountLockedUntil;
+  return userResponse;
+}
+
 const getProfile = asyncErrorHandler(async (req, res) => {
   try {
     const userId = req.user._id || req.user.id;
     const user = await User.findById(userId)
-      .select('-password -refreshTokens');
-      // ❌ REMOVED: .populate('preferences.favoriteHotels', 'name location images rating');
+      .select('-refreshTokens');
     
     if (!user) {
       return ApiResponse.error(res, 'User not found', 404);
     }
 
-    // ✅ ADDED: Safely fetch favorite hotels if they exist
+    // Safely fetch favorite hotels if they exist
     let favoriteHotels = [];
     if (user.preferences?.favoriteHotels?.length > 0) {
       try {
@@ -163,24 +181,10 @@ const getProfile = asyncErrorHandler(async (req, res) => {
         }).select('name location images rating');
       } catch (populateError) {
         console.warn('Could not fetch favorite hotels:', populateError.message);
-        // Continue without favorite hotels data
       }
     }
 
-    // Add favorite hotels data to response (strip sensitive tokens/secrets)
-    const userResponse = user.toJSON ? user.toJSON() : { ...user };
-    delete userResponse.password;
-    delete userResponse.refreshTokens;
-    delete userResponse.passwordResetToken;
-    delete userResponse.passwordResetExpires;
-    delete userResponse.emailVerificationToken;
-    delete userResponse.emailVerificationExpires;
-    delete userResponse.phoneVerificationCode;
-    delete userResponse.phoneVerificationExpires;
-    delete userResponse.twoFactorSecret;
-    delete userResponse.twoFactorBackupCodes;
-    delete userResponse.failedLoginAttempts;
-    delete userResponse.accountLockedUntil;
+    const userResponse = sanitizeUserProfile(user);
     if (userResponse.preferences) {
       userResponse.preferences.favoriteHotelsData = favoriteHotels;
     }
@@ -201,16 +205,53 @@ function normalizePhoneDigits(phone) {
 
 const updateProfile = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id || req.user.id;
-  const { firstName, lastName, email, phone, dateOfBirth, gender, nationality, address } = req.body;
-
-  const updates = {
-    'fullname.firstname': firstName,
-    'fullname.lastname': lastName,
+  const {
+    firstName: rawFirstName,
+    lastName: rawLastName,
+    fullname,
+    email,
+    phone,
     dateOfBirth,
     gender,
     nationality,
-    address
-  };
+    address,
+    emergencyContact
+  } = req.body;
+
+  const firstName = rawFirstName ?? fullname?.firstname;
+  const lastName = rawLastName ?? fullname?.lastname;
+
+  const updates = {};
+  if (firstName !== undefined && String(firstName).trim() !== '') {
+    updates['fullname.firstname'] = String(firstName).trim();
+  }
+  if (lastName !== undefined && String(lastName).trim() !== '') {
+    updates['fullname.lastname'] = String(lastName).trim();
+  }
+  if (dateOfBirth !== undefined) {
+    updates.dateOfBirth = dateOfBirth ? dateOfBirth : null;
+  }
+  if (gender !== undefined && gender !== '') {
+    updates.gender = gender;
+  }
+  if (nationality !== undefined) {
+    updates.nationality = String(nationality || '').trim();
+  }
+
+  if (address && typeof address === 'object') {
+    updates['address.street'] = String(address.street || '').trim();
+    updates['address.city'] = String(address.city || '').trim();
+    updates['address.state'] = String(address.state || '').trim();
+    updates['address.country'] = String(address.country || '').trim();
+    updates['address.postalCode'] = String(address.postalCode ?? address.zipCode ?? '').trim();
+  }
+
+  if (emergencyContact && typeof emergencyContact === 'object') {
+    updates['emergencyContact.name'] = String(emergencyContact.name || '').trim();
+    updates['emergencyContact.relationship'] = String(emergencyContact.relationship || '').trim();
+    updates['emergencyContact.phone'] = String(emergencyContact.phone || '').trim();
+    updates['emergencyContact.email'] = String(emergencyContact.email || '').trim();
+  }
 
   if (email !== undefined && email !== null && String(email).trim() !== '') {
     const normalizedEmail = String(email).trim().toLowerCase();
@@ -247,20 +288,17 @@ const updateProfile = asyncErrorHandler(async (req, res) => {
     }
   }
 
-  // Remove undefined values
-  Object.keys(updates).forEach(key => updates[key] === undefined && delete updates[key]);
-
   const user = await User.findByIdAndUpdate(
     userId,
     { $set: updates },
     { new: true, runValidators: true }
-  ).select('-password');
+  ).select('-refreshTokens');
 
   if (!user) {
     return ApiResponse.error(res, 'User not found', 404);
   }
 
-  return ApiResponse.success(res, user, 'Profile updated successfully');
+  return ApiResponse.success(res, sanitizeUserProfile(user), 'Profile updated successfully');
 });
 
 const updatePassword = asyncErrorHandler(async (req, res) => {
@@ -1051,6 +1089,17 @@ const markNotificationAsRead = asyncErrorHandler(async (req, res) => {
   return ApiResponse.success(res, null, 'Notification marked as read');
 });
 
+const markAllNotificationsAsRead = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
+
+  await Notification.updateMany(
+    { userId, isRead: { $ne: true } },
+    { $set: { isRead: true, readAt: new Date() } }
+  );
+
+  return ApiResponse.success(res, null, 'All notifications marked as read');
+});
+
 // ========== REVIEWS & RATINGS ==========
 const getMyReviews = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id || req.user.id;
@@ -1322,6 +1371,62 @@ const getPendingPayments = asyncErrorHandler(async (req, res) => {
   }
 });
 
+const exportUserData = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
+
+  const [userDoc, bookingsList, paymentsList, ticketsList] = await Promise.all([
+    User.findById(userId).select('-refreshTokens'),
+    Booking.find({ user: userId }).sort({ createdAt: -1 }).lean(),
+    Payment.find({ userId }).sort({ createdAt: -1 }).lean(),
+    SupportTicket.find({ userId }).sort({ createdAt: -1 }).lean()
+  ]);
+
+  if (!userDoc) {
+    return ApiResponse.error(res, 'User not found', 404);
+  }
+
+  const exportPayload = {
+    exportedAt: new Date().toISOString(),
+    profile: sanitizeUserProfile(userDoc),
+    preferences: userDoc.preferences || {},
+    bookings: bookingsList.map(transformBookingData),
+    payments: paymentsList.map(transformPaymentData),
+    supportTickets: ticketsList
+  };
+
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Content-Disposition', `attachment; filename="telitrip-account-data-${Date.now()}.json"`);
+  return res.status(200).send(JSON.stringify(exportPayload, null, 2));
+});
+
+const deleteAccount = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
+  const { password } = req.body || {};
+
+  const user = await User.findById(userId).select('+password');
+  if (!user) {
+    return ApiResponse.error(res, 'User not found', 404);
+  }
+
+  if (user.password && typeof user.password === 'string' && user.password.length > 0) {
+    if (!password) {
+      return ApiResponse.error(res, 'Password is required to delete your account', 400);
+    }
+    const isValid = await user.comparePassword(password);
+    if (!isValid) {
+      return ApiResponse.error(res, 'Incorrect password', 400);
+    }
+  }
+
+  user.isDeleted = true;
+  user.status = 'inactive';
+  user.deletedAt = new Date();
+  user.deletionReason = 'Customer self-service account deletion';
+  await user.save({ validateBeforeSave: false });
+
+  return ApiResponse.success(res, null, 'Account deactivated and scheduled for deletion');
+});
+
 module.exports = {
   getDashboardOverview,
   getProfile,
@@ -1344,10 +1449,13 @@ module.exports = {
   updatePreferences,
   getNotifications,
   markNotificationAsRead,
+  markAllNotificationsAsRead,
   getMyReviews,
   createReview,
   createSupportTicket,
   getMySupportTickets,
   getTravelInsights,
+  exportUserData,
+  deleteAccount,
   testQueries
 };

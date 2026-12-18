@@ -82,35 +82,48 @@ export class DashboardAPIService {
   }
 
   static async updateProfile(profileData) {
-  try {
-    const response = await apiClient.put('/api/user/profile', { // Remove v1 from URL
-      fullname: {
-        firstname: profileData.firstName,
-        lastname: profileData.lastName
-      },
-      email: profileData.email,
-      phone: profileData.phone,
-      dateOfBirth: profileData.dateOfBirth,
-      gender: profileData.gender,
-      nationality: profileData.nationality,
-      address: profileData.address
-    });
-    
-    return {
-      success: true,
-      data: response.data.data,
-      message: response.data.message
-    };
-  } catch (error) {
-    console.error('Update profile error:', error);
-    return {
-      success: false,
-      error: error.response?.data?.message || 'Failed to update profile',
-      status: error.response?.status,
-      validationErrors: error.response?.data?.errors
-    };
+    try {
+      const normalizedAddress = profileData.address
+        ? {
+            street: profileData.address.street || '',
+            city: profileData.address.city || '',
+            state: profileData.address.state || '',
+            country: profileData.address.country || '',
+            postalCode: profileData.address.postalCode ?? profileData.address.zipCode ?? ''
+          }
+        : undefined;
+
+      const response = await apiClient.put('/api/user/profile', {
+        firstName: profileData.firstName,
+        lastName: profileData.lastName,
+        fullname: {
+          firstname: profileData.firstName,
+          lastname: profileData.lastName
+        },
+        email: profileData.email,
+        phone: profileData.phone,
+        dateOfBirth: profileData.dateOfBirth,
+        gender: profileData.gender,
+        nationality: profileData.nationality,
+        address: normalizedAddress,
+        emergencyContact: profileData.emergencyContact
+      });
+
+      return {
+        success: true,
+        data: response.data.data,
+        message: response.data.message
+      };
+    } catch (error) {
+      console.error('Update profile error:', error);
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Failed to update profile',
+        status: error.response?.status,
+        validationErrors: error.response?.data?.errors
+      };
+    }
   }
-}
 
   static async updatePassword(passwordData) {
     try {
@@ -223,7 +236,7 @@ export class DashboardAPIService {
 
   static async cancelBooking(bookingId, reason) {
     try {
-      const response = await apiClient.put(`/users/bookings/${bookingId}/cancel`, { reason });
+      const response = await apiClient.put(`/api/user/bookings/${bookingId}/cancel`, { reason });
       return {
         success: true,
         data: response.data.data,
@@ -312,7 +325,7 @@ export class DashboardAPIService {
         limit: params.limit || 10
       }).toString();
 
-      const response = await apiClient.get(`/api/user/favorites?${queryString}`);
+      const response = await apiClient.get(`/api/user/hotels/favorites?${queryString}`);
       return {
         success: true,
         data: response.data.data,
@@ -330,7 +343,7 @@ export class DashboardAPIService {
 
   static async addToFavorites(hotelId) {
     try {
-      const response = await apiClient.post(`/api/user/favorites/${hotelId}`);
+      const response = await apiClient.post(`/api/user/hotels/${hotelId}/favorite`);
       return {
         success: true,
         data: response.data.data,
@@ -348,7 +361,7 @@ export class DashboardAPIService {
 
   static async removeFromFavorites(hotelId) {
     try {
-      const response = await apiClient.delete(`/api/user/favorites/${hotelId}`);
+      const response = await apiClient.delete(`/api/user/hotels/${hotelId}/favorite`);
       return {
         success: true,
         data: response.data.data,
@@ -576,16 +589,17 @@ export class DashboardAPIService {
       const response = await apiClient.get('/api/user/data/export', {
         responseType: 'blob'
       });
-      
-      // Create download link
-      const url = window.URL.createObjectURL(new Blob([response.data]));
+
+      const blob = new Blob([response.data], { type: 'application/json' });
+      const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `user-data-${Date.now()}.json`);
+      link.setAttribute('download', `telitrip-account-data-${Date.now()}.json`);
       document.body.appendChild(link);
       link.click();
       link.remove();
-      
+      window.URL.revokeObjectURL(url);
+
       return {
         success: true,
         message: 'Data download started'

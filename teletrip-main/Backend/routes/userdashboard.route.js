@@ -9,27 +9,38 @@ const upload = require('../middlewares/upload.middleware');
 // ========== VALIDATION SCHEMAS ==========
 const profileUpdateValidation = [
   body('firstName')
-    .optional()
+    .optional({ values: 'falsy' })
     .trim()
-    .isLength({ min: 2, max: 50 })
-    .withMessage('First name must be between 2 and 50 characters'),
+    .isLength({ min: 1, max: 50 })
+    .withMessage('First name must be between 1 and 50 characters'),
   body('lastName')
-    .optional()
+    .optional({ values: 'falsy' })
     .trim()
-    .isLength({ min: 2, max: 50 })
-    .withMessage('Last name must be between 2 and 50 characters'),
+    .isLength({ min: 1, max: 50 })
+    .withMessage('Last name must be between 1 and 50 characters'),
+  body('fullname.firstname')
+    .optional({ values: 'falsy' })
+    .trim()
+    .isLength({ min: 1, max: 50 })
+    .withMessage('First name must be between 1 and 50 characters'),
+  body('fullname.lastname')
+    .optional({ values: 'falsy' })
+    .trim()
+    .isLength({ min: 1, max: 50 })
+    .withMessage('Last name must be between 1 and 50 characters'),
   body('phone')
-    .optional()
-    .isMobilePhone()
+    .optional({ values: 'falsy' })
+    .trim()
+    .matches(/^\+?[\d\s\-()]{7,20}$/)
     .withMessage('Please provide a valid phone number'),
   body('dateOfBirth')
-    .optional()
+    .optional({ values: 'falsy' })
     .isISO8601()
     .withMessage('Please provide a valid date of birth'),
   body('gender')
-    .optional()
-    .isIn(['male', 'female', 'other'])
-    .withMessage('Gender must be male, female, or other')
+    .optional({ values: 'falsy' })
+    .isIn(['male', 'female', 'other', 'prefer_not_to_say'])
+    .withMessage('Invalid gender selection')
 ];
 
 const passwordUpdateValidation = [
@@ -328,10 +339,14 @@ router.get('/preferences',
 router.put('/preferences', 
   authUser,
   [
-    body('currency').optional().isIn(['PKR', 'USD', 'EUR']).withMessage('Invalid currency'),
-    body('language').optional().isIn(['en', 'ur']).withMessage('Invalid language'),
+    body('currency').optional({ values: 'falsy' }).isIn(['PKR', 'USD', 'EUR', 'GBP']).withMessage('Invalid currency'),
+    body('language').optional({ values: 'falsy' }).isIn(['en', 'ur']).withMessage('Invalid language'),
+    body('timezone').optional({ values: 'falsy' }).isString().trim().isLength({ max: 60 }).withMessage('Invalid timezone'),
     body('notifications').optional().isObject().withMessage('Notifications must be an object'),
-    body('roomPreferences').optional().isObject().withMessage('Room preferences must be an object')
+    body('roomPreferences').optional().isObject().withMessage('Room preferences must be an object'),
+    body('travelPreferences').optional().isObject().withMessage('Travel preferences must be an object'),
+    body('privacy').optional().isObject().withMessage('Privacy settings must be an object'),
+    body('marketing').optional().isObject().withMessage('Marketing settings must be an object')
   ],
   validateRequest, 
   userDashboardController.updatePreferences
@@ -348,6 +363,16 @@ router.get('/notifications',
   paginationValidation, 
   validateRequest, 
   userDashboardController.getNotifications
+);
+
+/**
+ * @route   PUT /api/v1/user/notifications/mark-all-read
+ * @desc    Mark all notifications as read
+ * @access  Private
+ */
+router.put('/notifications/mark-all-read',
+  authUser,
+  userDashboardController.markAllNotificationsAsRead
 );
 
 /**
@@ -434,6 +459,21 @@ if (process.env.NODE_ENV !== 'production') {
 router.get('/payments/pending', 
   authUser, 
   userDashboardController.getPendingPayments
+);
+
+// ========== DATA EXPORT & ACCOUNT DELETION ==========
+router.get('/data/export',
+  authUser,
+  userDashboardController.exportUserData
+);
+
+router.delete('/account',
+  authUser,
+  [
+    body('password').optional().isString().withMessage('Invalid password format')
+  ],
+  validateRequest,
+  userDashboardController.deleteAccount
 );
 
 module.exports = router;

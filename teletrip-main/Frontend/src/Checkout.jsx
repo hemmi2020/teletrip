@@ -428,21 +428,62 @@ const Checkout = () => {
     }
   };
 
-  // Populate form with user data if logged in
+  // Populate form with saved customer profile data (localStorage + live /api/user/profile)
   useEffect(() => {
     const authData = checkAuthentication();
     const currentUser = authData?.user || user;
-    
-    if (currentUser) {
-      setBillingInfo(prev => ({
+    const token = authData?.token || localStorage.getItem('token');
+
+    const applyUserProfile = (profileData) => {
+      if (!profileData) return;
+      const addr = profileData.address || {};
+      setBillingInfo((prev) => ({
         ...prev,
-        firstName: currentUser.fullname?.firstname || '',
-        lastName: currentUser.fullname?.lastname || '',
-        email: currentUser.email || '',
-        phone: currentUser.phone || ''
+        firstName: prev.firstName || profileData.fullname?.firstname || profileData.firstName || '',
+        lastName: prev.lastName || profileData.fullname?.lastname || profileData.lastName || '',
+        email: prev.email || profileData.email || '',
+        phone: prev.phone || profileData.phone || '',
+        address: prev.address || addr.street || '',
+        city: prev.city || addr.city || '',
+        state: prev.state && prev.state !== 'SD' ? prev.state : (addr.state || prev.state || 'SD'),
+        country: prev.country && prev.country !== 'PK' ? prev.country : (addr.country || prev.country || 'PK'),
+        postalCode: prev.postalCode || addr.postalCode || addr.zipCode || '',
       }));
+    };
+
+    if (currentUser) {
+      applyUserProfile(currentUser);
     }
-  }, [user]);
+
+    if (!token || existingBookingId) return;
+
+    let cancelled = false;
+    const siteToken = localStorage.getItem('telitrip_site_access_token');
+    const headers = { Authorization: `Bearer ${token}` };
+    if (siteToken) headers['x-site-access-token'] = siteToken;
+
+    axios
+      .get(`${getApiBaseUrl()}/api/user/profile`, { headers, withCredentials: true })
+      .then((res) => {
+        if (cancelled) return;
+        const liveProfile = res?.data?.data;
+        if (liveProfile) {
+          applyUserProfile(liveProfile);
+          try {
+            localStorage.setItem('userData', JSON.stringify(liveProfile));
+          } catch {
+            // ignore storage errors
+          }
+        }
+      })
+      .catch(() => {
+        // non-fatal: stored user data already applied
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, existingBookingId]);
 
   const checkoutItemsKey = useMemo(
     () => checkoutItems.map((i) => `${i.id || ''}:${i.rateKey || ''}:${i.pricePkr || 0}`).join('|'),
