@@ -6,6 +6,7 @@ const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const notificationService = require('../services/notification.service');
 const { addLog } = require('../services/certificationLogger');
 const { getMTLSAgent } = require('../config/mtls.config');
+const { safeJsonParse, mapHotelbedsError } = require('../utils/hotelbedsError.util');
 const { getHotelContent } = require('../services/hotelbeds.content.service');
 const PricingEngine = require('../services/pricingEngine.service');
 const currencyService = require('../services/currency.service');
@@ -20,15 +21,6 @@ function idOrRefFilter(bookingId) {
     : { bookingReference: bookingId };
 }
 
-function safeJsonParse(text) {
-  if (!text || typeof text !== 'string') return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
 async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -40,27 +32,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
 }
 
 function mapHbxError(status, responseText, fallbackMsg = 'Hotel supplier request failed') {
-  const parsed = safeJsonParse(responseText);
-  const rawMsg = parsed?.error?.message || '';
-  if (status === 401 || status === 403) {
-    return { statusCode: 502, message: 'Hotel supplier authentication error' };
-  }
-  if (status === 429) {
-    return { statusCode: 429, message: 'Too many requests to hotel supplier. Please retry shortly.' };
-  }
-  if (status >= 500) {
-    return { statusCode: 502, message: 'Hotel supplier service temporarily unavailable' };
-  }
-  if (rawMsg) {
-    if (rawMsg === 'Insufficient allotment') {
-      return { statusCode: 409, message: 'This room is no longer available. Please search again.' };
-    }
-    if (rawMsg.includes('Price has changed') || rawMsg.includes('price difference')) {
-      return { statusCode: 409, message: 'Room price or availability has changed. Please search again.' };
-    }
-    return { statusCode: status || 400, message: rawMsg };
-  }
-  return { statusCode: status || 502, message: fallbackMsg };
+  return mapHotelbedsError(status, responseText, fallbackMsg);
 }
 // Hotelbeds API configuration
 const HOTELBEDS_API_KEY = process.env.HOTELBEDS_API_KEY;
@@ -908,8 +880,7 @@ module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
       if (!response.ok) {
         console.error('Hotelbeds cancellation failed:', responseText);
         const mapped = mapHbxError(response.status, responseText, 'Failed to cancel booking with hotel provider');
-        const errStatus = mapped.statusCode === 429 ? 429 : (mapped.statusCode >= 500 ? mapped.statusCode : 502);
-        return ApiResponse.error(res, mapped.message, errStatus);
+        return ApiResponse.error(res, mapped.message, mapped.statusCode);
       }
 
       hotelbedsResponse = responseBody;
@@ -925,11 +896,31 @@ module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
     }
   }
 
-  // STEP 2: Calculate cancellation fee from Hotelbeds response or local policy
-  const cancellationFee = hotelbedsResponse?.booking
-    ? parseFloat(hotelbedsResponse.booking.cancellationAmount || hotelbedsResponse.booking.totalNet || 0)
-    : calculateCancellationFee(booking);
-  const refundAmount = Math.max(0, (booking.pricing?.totalAmount || 0) - cancellationFee);
+  // STEP 2: Calculate cancellation fee (converting supplier currency to PKR when needed)
+  let cancellationFee = 0;
+  let cancellationFeeCurrency = (booking.pricing?.currency || 'PKR').toUpperCase();
+  if (hotelbedsResponse?.booking) {
+    const rawFee = parseFloat(hotelbedsResponse.booking.cancellationAmount || hotelbedsResponse.booking.totalNet || 0);
+    const hbCurrency = (hotelbedsResponse.booking.currency || 'EUR').toUpperCase();
+    const localCurrency = (booking.pricing?.currency || 'PKR').toUpperCase();
+    if (rawFee > 0 && hbCurrency !== localCurrency && localCurrency === 'PKR') {
+      try {
+        const converted = await currencyService.convertCurrency(rawFee, hbCurrency);
+        cancellationFee = Math.round(converted?.basePKR || converted?.totalPKR || rawFee);
+      } catch {
+        cancellationFee = rawFee;
+        cancellationFeeCurrency = hbCurrency;
+      }
+    } else {
+      cancellationFee = rawFee;
+      cancellationFeeCurrency = hbCurrency;
+    }
+  } else {
+    cancellationFee = calculateCancellationFee(booking);
+  }
+  const refundAmount = cancellationFeeCurrency === (booking.pricing?.currency || 'PKR').toUpperCase()
+    ? Math.max(0, (booking.pricing?.totalAmount || 0) - cancellationFee)
+    : 0;
 
   // STEP 3: Update local booking status
   booking.status = 'cancelled';

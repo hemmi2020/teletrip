@@ -816,7 +816,12 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
           'internal.priority': 'urgent',
           updatedAt: new Date()
         }, { new: true });
-        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, 'metadata.hotelbedsError': errMsg, updatedAt: new Date() });
+        setImmediate(() => {
+          notificationService.sendAdminNewBookingAlert(booking).catch(err =>
+            console.warn('⚠️ Failed to send urgent admin on_hold alert:', err.message)
+          );
+        });
         return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
       } catch (hbError) {
         const errMsg = hbError.message || 'Hotelbeds confirmation exception';
@@ -828,7 +833,12 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
           'internal.priority': 'urgent',
           updatedAt: new Date()
         }, { new: true });
-        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, 'metadata.hotelbedsError': errMsg, updatedAt: new Date() });
+        setImmediate(() => {
+          notificationService.sendAdminNewBookingAlert(booking).catch(err =>
+            console.warn('⚠️ Failed to send urgent admin on_hold alert:', err.message)
+          );
+        });
         return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
       }
     } else {
@@ -839,7 +849,12 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
         'internal.priority': 'urgent',
         updatedAt: new Date()
       }, { new: true });
-      await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+      await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, 'metadata.hotelbedsError': 'Missing hotelbedsBookingRequest payload', updatedAt: new Date() });
+      setImmediate(() => {
+        notificationService.sendAdminNewBookingAlert(booking).catch(err =>
+          console.warn('⚠️ Failed to send urgent admin on_hold alert:', err.message)
+        );
+      });
       return { alreadyProcessed: false, bookingStatus: 'on_hold', booking };
     }
   }

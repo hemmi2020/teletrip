@@ -116,9 +116,9 @@ export const BookingDetailSheet = ({
   };
 
   const handleSimulateCancellation = async () => {
-    const ref = booking.bookingReference || booking.reference || booking._id;
+    const ref = booking.hotelBooking?.confirmationNumber;
     if (!ref) {
-      showToast?.('No booking reference found to simulate', 'error');
+      showToast?.('This booking has not been confirmed on Hotelbeds yet.', 'error');
       return;
     }
     setSimulatingCancellation(true);
@@ -419,8 +419,8 @@ export const BookingDetailSheet = ({
             </div>
           )}
 
-          {/* Bedsonline APITUDE Cancellation Simulation Engine */}
-          {(booking.status === 'confirmed' || booking.bookingReference) && (
+          {/* Bedsonline APITUDE Cancellation Simulation Engine (only for live Hotelbeds-confirmed active bookings) */}
+          {Boolean(booking.hotelBooking?.confirmationNumber) && !isBookingInactive && (
             <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
               <div className="flex items-center justify-between gap-2">
                 <div>

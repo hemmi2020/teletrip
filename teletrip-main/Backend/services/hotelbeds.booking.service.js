@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const fetch = require('node-fetch');
 const { addLog } = require('./certificationLogger');
 const { getMTLSAgent } = require('../config/mtls.config');
+const { safeJsonParse, mapHotelbedsError } = require('../utils/hotelbedsError.util');
 
 // Hotelbeds API configuration - Strictly read from environment
 const HOTELBEDS_API_KEY = process.env.HOTELBEDS_API_KEY;
@@ -27,37 +28,8 @@ function generateHotelbedsSignature(apiKey, secret, timestamp) {
   return crypto.createHash('sha256').update(stringToSign).digest('hex');
 }
 
-function safeJsonParse(text) {
-  if (!text || typeof text !== 'string') return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
 function mapHotelbedsHttpError(status, responseText) {
-  const parsed = safeJsonParse(responseText);
-  const rawMsg = parsed?.error?.message || '';
-  if (status === 401 || status === 403) {
-    return 'Hotel supplier authentication error';
-  }
-  if (status === 429) {
-    return 'Too many requests to hotel supplier. Please retry shortly.';
-  }
-  if (status >= 500) {
-    return 'Hotel supplier service temporarily unavailable';
-  }
-  if (rawMsg) {
-    if (rawMsg === 'Insufficient allotment') {
-      return 'This room is no longer available. Please search again.';
-    }
-    if (rawMsg.includes('Price has changed') || rawMsg.includes('price difference')) {
-      return 'Room price has changed. Please search again for updated pricing.';
-    }
-    return rawMsg;
-  }
-  return responseText || `Hotelbeds API error (${status})`;
+  return mapHotelbedsError(status, responseText, `Hotelbeds API error (${status})`).message;
 }
 
 /**
