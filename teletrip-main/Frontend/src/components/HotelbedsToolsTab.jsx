@@ -4,6 +4,7 @@ import {
   Loader2, Calendar, Filter, Phone, BarChart3, ArrowUpRight 
 } from 'lucide-react';
 import { AdminDashboardAPI } from '../services/adminApi';
+import BookingReconfirmation from './BookingReconfirmation';
 
 const HotelbedsToolsTab = ({ showToast }) => {
   // Reconciliation state
@@ -337,6 +338,9 @@ const HotelbedsToolsTab = ({ showToast }) => {
           </div>
         )}
       </div>
+
+      {/* Bulk Hotelbeds HCN Reconfirmation Tool */}
+      <BookingReconfirmation showToast={showToast} />
     </div>
   );
 };

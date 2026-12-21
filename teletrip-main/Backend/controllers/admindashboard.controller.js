@@ -710,10 +710,36 @@ const getAllBookings = asyncErrorHandler(async (req, res) => {
     Booking.countDocuments(query)
   ]);
 
+  // Attach linked pay_on_site payment info in a single batched query
+  const bookingIds = bookings.map(b => b._id);
+  const payOnSitePayments = bookingIds.length > 0
+    ? await Payment.find({
+        bookingId: { $in: bookingIds },
+        paymentMethod: 'pay_on_site',
+        isDeleted: false
+      })
+        .select('_id bookingId paymentId amount currency status metadata.hotelbedsError metadata.hotelbedsReference metadata.pendingHotelbedsConfirmation createdAt')
+        .sort({ createdAt: -1 })
+        .lean()
+    : [];
+
+  const payOnSiteByBooking = new Map();
+  for (const p of payOnSitePayments) {
+    const key = String(p.bookingId);
+    if (!payOnSiteByBooking.has(key)) {
+      payOnSiteByBooking.set(key, p);
+    }
+  }
+
+  const enrichedBookings = bookings.map(b => ({
+    ...b,
+    payOnSitePayment: payOnSiteByBooking.get(String(b._id)) || null
+  }));
+
   const totalPages = Math.ceil(totalBookings / limitNum);
 
   const result = {
-    bookings,
+    bookings: enrichedBookings,
     pagination: {
       page: pageNum,
       limit: limitNum,

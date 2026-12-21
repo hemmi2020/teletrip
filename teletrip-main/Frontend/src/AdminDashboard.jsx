@@ -1200,7 +1200,10 @@ const AdminDashboard = () => {
                   </div>
                 </div>
                 <button
-                  onClick={() => setActiveTab('booking-management')}
+                  onClick={() => {
+                    setSubFilter('pay_later');
+                    setActiveTab('bookings');
+                  }}
                   className="px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700 font-medium"
                 >
                   Review Payments
@@ -1377,7 +1380,6 @@ const AdminDashboard = () => {
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'users', label: 'Users', icon: Users },
     { id: 'bookings', label: 'Bookings', icon: Package },
-    { id: 'booking-management', label: 'Booking Mgmt', icon: Calendar },
     { id: 'destinations', label: 'Destinations', icon: MapPin },
     { id: 'payments', label: 'Payments', icon: CreditCard },
     { id: 'support', label: 'Support', icon: MessageSquare },
@@ -1459,6 +1461,10 @@ const AdminDashboard = () => {
         onOpenVoucher={(b) => setVoucherBooking(b)}
         onHcnSent={(updatedBooking) => {
           if (updatedBooking) setInspectBooking(updatedBooking);
+          loadData();
+        }}
+        onPayOnSiteConfirmed={() => {
+          setInspectBooking(null);
           loadData();
         }}
         showToast={showToast}

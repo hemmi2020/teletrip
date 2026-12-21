@@ -9,7 +9,7 @@ import { AdminDashboardAPI } from '../../services/adminApi';
 import { 
   Building2, User, Calendar, DollarSign, Clock, ShieldCheck, 
   AlertTriangle, FileText, ChevronDown, ChevronRight, CheckCircle2,
-  ExternalLink, Printer, Send
+  ExternalLink, Printer, Send, CreditCard, Loader2, Check
 } from 'lucide-react';
 
 export const BookingDetailSheet = ({ 
@@ -19,6 +19,7 @@ export const BookingDetailSheet = ({
   onStatusTransition, 
   onOpenVoucher,
   onHcnSent,
+  onPayOnSiteConfirmed,
   showToast 
 }) => {
   const DEFAULT_HCN_MESSAGE = 'Please show this Hotel Confirmation Number (HCN) at the hotel reception upon arrival to fast-track your check-in and ensure smooth entry.';
@@ -31,6 +32,9 @@ export const BookingDetailSheet = ({
   const [hcnRecipient, setHcnRecipient] = useState('');
   const [hcnMessage, setHcnMessage] = useState(DEFAULT_HCN_MESSAGE);
   const [sendingHcn, setSendingHcn] = useState(false);
+  const [confirmingPayOnSite, setConfirmingPayOnSite] = useState(false);
+  const [payOnSiteMethod, setPayOnSiteMethod] = useState('cash');
+  const [payOnSiteNote, setPayOnSiteNote] = useState('');
 
   useEffect(() => {
     if (!booking) return;
@@ -75,6 +79,41 @@ export const BookingDetailSheet = ({
   };
 
   if (!booking) return null;
+
+  const payOnSitePayment = booking.payOnSitePayment || null;
+  const isPayOnSiteBooking = Boolean(payOnSitePayment) || booking.payment?.method === 'pay_on_site';
+  const isBookingInactive = ['cancelled', 'expired', 'refunded'].includes(booking.status);
+
+  const handleConfirmPayOnSite = async () => {
+    if (!payOnSitePayment?._id) {
+      showToast?.('No linked Pay-on-Site payment record found for this booking.', 'error');
+      return;
+    }
+    setConfirmingPayOnSite(true);
+    try {
+      const res = await AdminDashboardAPI.markPayOnSiteAsPaid(payOnSitePayment._id, {
+        paymentMethod: payOnSiteMethod,
+        notes: payOnSiteNote
+      });
+      if (res.success) {
+        const ref = res.data?.hotelbedsReference;
+        showToast?.(
+          ref
+            ? `Payment confirmed! Hotelbeds Ref: ${ref}`
+            : 'Pay-on-Site payment marked as paid successfully.',
+          'success'
+        );
+        setPayOnSiteNote('');
+        onPayOnSiteConfirmed?.(res.data);
+      } else {
+        showToast?.(res.error || 'Failed to confirm Pay-on-Site payment.', 'error');
+      }
+    } catch (err) {
+      showToast?.(err?.message || 'Failed to confirm Pay-on-Site payment.', 'error');
+    } finally {
+      setConfirmingPayOnSite(false);
+    }
+  };
 
   const handleSimulateCancellation = async () => {
     const ref = booking.bookingReference || booking.reference || booking._id;
@@ -428,6 +467,97 @@ export const BookingDetailSheet = ({
                     Simulation completed against Bedsonline live APITUDE. The booking remains ACTIVE until you trigger cancellation.
                   </p>
                 </div>
+              )}
+            </div>
+          )}
+
+          {/* Pay on Site — Collect Payment & Confirm on Hotelbeds */}
+          {isPayOnSiteBooking && (
+            <div className={`rounded-xl border p-4 shadow-2xs space-y-3 ${
+              isBookingInactive
+                ? 'border-rose-200 bg-rose-50/60'
+                : payOnSitePayment?.status === 'completed' || booking.payment?.status === 'completed'
+                  ? 'border-emerald-200 bg-emerald-50/60'
+                  : 'border-amber-200 bg-amber-50/60'
+            }`}>
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+                  <CreditCard className="w-3.5 h-3.5 text-amber-600" />
+                  Pay on Site / Pay Later
+                </h4>
+                <Badge variant={isBookingInactive ? 'destructive' : (payOnSitePayment?.status === 'completed' ? 'emerald' : 'secondary')}>
+                  {isBookingInactive ? `Disabled (${booking.status})` : (payOnSitePayment?.status === 'completed' || booking.payment?.status === 'completed' ? 'Paid' : 'Payment Pending')}
+                </Badge>
+              </div>
+
+              {isBookingInactive ? (
+                <p className="text-xs text-rose-700 font-medium">
+                  Pay-on-Site confirmation is disabled because this booking is already <strong>{booking.status}</strong>.
+                </p>
+              ) : (payOnSitePayment?.status === 'completed' || booking.payment?.status === 'completed') ? (
+                <p className="text-xs text-emerald-700 font-medium flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  Payment received and confirmed.
+                  {(payOnSitePayment?.metadata?.hotelbedsReference || booking.hotelBooking?.confirmationNumber) && (
+                    <span className="font-mono font-bold">Ref: {payOnSitePayment?.metadata?.hotelbedsReference || booking.hotelBooking?.confirmationNumber}</span>
+                  )}
+                </p>
+              ) : (
+                <>
+                  {payOnSitePayment?.metadata?.hotelbedsError && (
+                    <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700 flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold block">Last Hotelbeds Confirmation Failed</span>
+                        <span>{payOnSitePayment.metadata.hotelbedsError}</span>
+                      </div>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Payment Method</label>
+                      <select
+                        value={payOnSiteMethod}
+                        onChange={(e) => setPayOnSiteMethod(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      >
+                        <option value="cash">Cash</option>
+                        <option value="card">Card (Swipe/Insert)</option>
+                        <option value="bank_transfer">Bank Transfer</option>
+                        <option value="easypaisa">Easypaisa</option>
+                        <option value="jazzcash">JazzCash</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Receipt / Note (optional)</label>
+                      <input
+                        type="text"
+                        value={payOnSiteNote}
+                        onChange={(e) => setPayOnSiteNote(e.target.value)}
+                        placeholder="e.g. Receipt #1234"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    disabled={confirmingPayOnSite || !payOnSitePayment?._id}
+                    onClick={handleConfirmPayOnSite}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    {confirmingPayOnSite ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Confirming with Hotelbeds...
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        Mark Payment Received & Confirm on Hotelbeds
+                      </>
+                    )}
+                  </Button>
+                </>
               )}
             </div>
           )}

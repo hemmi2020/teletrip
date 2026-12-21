@@ -32,7 +32,15 @@ export const FullWidthBookingsTable = ({
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  const isPayLaterPending = (b) => {
+    const isInactive = ['cancelled', 'expired', 'refunded'].includes(b.status);
+    if (isInactive) return false;
+    if (b.payOnSitePayment?.status === 'pending') return true;
+    return b.payment?.method === 'pay_on_site' && b.payment?.status !== 'completed';
+  };
+
   const filteredBookings = bookings.filter(b => {
+    if (activeSubFilter === 'pay_later' && !isPayLaterPending(b)) return false;
     if (activeSubFilter === 'confirmed' && b.status !== 'confirmed') return false;
     if (activeSubFilter === 'pending' && !['pending', 'on_hold', 'failed'].includes(b.status)) return false;
     if (activeSubFilter === 'cancelled' && b.status !== 'cancelled' && b.status !== 'refund_pending' && b.status !== 'refunded') return false;
@@ -57,6 +65,7 @@ export const FullWidthBookingsTable = ({
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
           {[
             { id: 'all', label: 'All Bookings', count: bookings.length },
+            { id: 'pay_later', label: 'Pay Later Pending', count: bookings.filter(isPayLaterPending).length },
             { id: 'confirmed', label: 'Confirmed', count: bookings.filter(b => b.status === 'confirmed').length },
             { id: 'pending', label: 'Pending / Action Req.', count: bookings.filter(b => ['pending', 'on_hold', 'failed'].includes(b.status)).length },
             { id: 'cancelled', label: 'Cancellations & Refunds', count: bookings.filter(b => ['cancelled', 'refund_pending', 'refunded'].includes(b.status)).length },
