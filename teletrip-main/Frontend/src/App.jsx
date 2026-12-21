@@ -1,8 +1,9 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { CartProvider, UserProvider } from './components/CartSystem';
 import WhatsAppWidget from './components/WhatsAppWidget';
 import AnnouncementBar from './components/AnnouncementBar';
+import PushOptInBanner from './components/PushOptInBanner';
 import { HelmetProvider } from 'react-helmet-async';
 import { CurrencyProvider } from './context/CurrencyContext';
 
@@ -146,6 +147,23 @@ const AppContent = () => {
   );
 };
 
+const GlobalPushPrompt = () => {
+  const { pathname } = useLocation();
+  if (pathname.startsWith('/admin') || pathname.startsWith('/account')) return null;
+  const customerToken =
+    typeof window !== 'undefined'
+      ? localStorage.getItem('token') || localStorage.getItem('authToken')
+      : null;
+  return (
+    <PushOptInBanner
+      token={customerToken}
+      role="customer"
+      variant="floating"
+      allowGuest
+    />
+  );
+};
+
 const App = () => {
   return (
     <ErrorBoundary>
@@ -156,6 +174,7 @@ const App = () => {
                 <CartProvider>
                   <AnnouncementBar />
                   <AppContent />
+                  <GlobalPushPrompt />
                   <WhatsAppWidget />
                 </CartProvider>
               </UserProvider>

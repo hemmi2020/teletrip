@@ -6,30 +6,59 @@ import {
   subscribeToPush,
 } from '../utils/pushNotifications';
 
-const PushOptInBanner = ({ token = null, role = 'customer', onSubscribed }) => {
+const PushOptInBanner = ({
+  token = null,
+  role = 'customer',
+  variant = 'inline',
+  allowGuest = false,
+  onSubscribed,
+}) => {
   const storageKey = `telitrip_push_banner_dismissed_${role}`;
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!token || !isPushSupported()) return;
+    if (!isPushSupported()) return;
+    if (!allowGuest && !token) return;
     if (localStorage.getItem(storageKey) === '1') return;
-    if (typeof Notification !== 'undefined' && Notification.permission === 'denied') return;
+
+    const permission = typeof Notification !== 'undefined' ? Notification.permission : 'default';
+    if (permission === 'denied') return;
 
     let cancelled = false;
+    let timer = null;
+
     getCurrentPushSubscription()
       .then((sub) => {
-        if (!cancelled && !sub) {
-          setVisible(true);
+        if (cancelled) return;
+        if (sub) {
+          // Re-sync existing subscription to link userId after login if token is available
+          if (token) {
+            subscribeToPush(token, true).catch(() => {});
+          }
+          return;
         }
+        if (permission === 'granted') {
+          // Permission already granted in browser — silently subscribe without nagging
+          subscribeToPush(token, true)
+            .then(() => {
+              if (!cancelled) onSubscribed?.();
+            })
+            .catch(() => {});
+          return;
+        }
+        timer = setTimeout(() => {
+          if (!cancelled) setVisible(true);
+        }, variant === 'floating' ? 1500 : 0);
       })
       .catch(() => {});
 
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
-  }, [token, storageKey]);
+  }, [token, storageKey, allowGuest, variant, onSubscribed]);
 
   const handleDismiss = () => {
     localStorage.setItem(storageKey, '1');
@@ -51,6 +80,54 @@ const PushOptInBanner = ({ token = null, role = 'customer', onSubscribed }) => {
   };
 
   if (!visible) return null;
+
+  if (variant === 'floating') {
+    return (
+      <div
+        role="dialog"
+        aria-label="Enable notifications"
+        className="fixed bottom-4 left-4 z-50 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-blue-200 bg-white shadow-xl p-4 flex flex-col gap-3"
+      >
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+            <Bell size={18} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-bold text-slate-900">Get instant booking &amp; deal alerts</p>
+            <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+              Receive real-time browser notifications for booking confirmations, cart hold reminders, and exclusive offers.
+            </p>
+            {error && <p className="text-[11px] text-rose-600 font-semibold mt-1">{error}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={handleDismiss}
+            aria-label="Dismiss notification prompt"
+            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={handleDismiss}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+          >
+            Not Now
+          </button>
+          <button
+            type="button"
+            onClick={handleEnable}
+            disabled={loading}
+            className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+          >
+            {loading ? 'Enabling...' : 'Enable Alerts'}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50/90 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
