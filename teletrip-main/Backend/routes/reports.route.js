@@ -7,6 +7,12 @@ const ScheduledReport = require('../models/scheduledReport.model');
 const { authenticateAdmin } = require('../middlewares/auth.middleware');
 const { validateRequest } = require('../middlewares/validation.middleware');
 const { pickAllowedFields } = require('../utils/querySanitizer.util');
+const {
+  computeNextRun,
+  executeScheduledReport,
+  renderReportEmailHtml,
+  sendReportEmails
+} = require('../services/scheduledReportRunner.service');
 
 const SCHEDULED_REPORT_FIELDS = [
   'name',
@@ -199,7 +205,8 @@ router.post('/scheduled', authenticateAdmin, createScheduledValidation, validate
     const payload = pickAllowedFields(req.body, SCHEDULED_REPORT_FIELDS);
     const schedule = new ScheduledReport({
       ...payload,
-      createdBy: req.user._id || req.user.id
+      createdBy: req.user._id || req.user.id,
+      nextRun: computeNextRun(payload)
     });
     await schedule.save();
     res.status(201).json({
@@ -216,6 +223,15 @@ router.put('/scheduled/:id', authenticateAdmin, updateScheduledValidation, valid
   try {
     const { id } = req.params;
     const updates = pickAllowedFields(req.body, SCHEDULED_REPORT_FIELDS);
+    if (updates.time || updates.frequency || updates.enabled !== undefined) {
+      const existing = await ScheduledReport.findById(id).lean();
+      if (existing) {
+        updates.nextRun = computeNextRun({
+          time: updates.time || existing.time,
+          frequency: updates.frequency || existing.frequency
+        });
+      }
+    }
     const schedule = await ScheduledReport.findByIdAndUpdate(
       id,
       updates,
@@ -256,6 +272,30 @@ router.delete(
   }
 );
 
+// Manually trigger a scheduled report immediately
+router.post(
+  '/scheduled/:id/run-now',
+  authenticateAdmin,
+  [param('id').isMongoId().withMessage('Valid schedule ID is required')],
+  validateRequest,
+  async (req, res) => {
+    try {
+      const schedule = await ScheduledReport.findById(req.params.id).lean();
+      if (!schedule) {
+        return res.status(404).json({ success: false, message: 'Schedule not found' });
+      }
+      const result = await executeScheduledReport(schedule);
+      res.json({
+        success: true,
+        message: `Report "${schedule.name}" sent to ${schedule.recipients}`,
+        data: result
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, message: error.message || 'Failed to run scheduled report' });
+    }
+  }
+);
+
 // Email report
 router.post(
   '/email',
@@ -266,12 +306,17 @@ router.post(
   validateRequest,
   async (req, res) => {
     try {
+      const { reportData, recipients } = req.body;
+      const innerData = reportData?.data || reportData || {};
+      const periodLabel = new Date().toISOString().split('T')[0];
+      const html = renderReportEmailHtml('On-Demand Report', innerData.reportType || 'report', innerData, periodLabel);
+      await sendReportEmails(recipients, `[Telitrip Report] On-Demand Summary (${periodLabel})`, html);
       res.json({
         success: true,
         message: 'Report sent successfully'
       });
     } catch (error) {
-      res.status(500).json({ success: false, message: 'Failed to email report' });
+      res.status(500).json({ success: false, message: error.message || 'Failed to email report' });
     }
   }
 );
