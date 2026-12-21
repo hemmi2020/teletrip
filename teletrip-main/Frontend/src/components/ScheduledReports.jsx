@@ -22,10 +22,12 @@ const ScheduledReports = ({ showToast }) => {
 
   const loadSchedules = async () => {
     try {
-      const data = await reportApi.getScheduledReports();
-      setSchedules(data || []);
+      const res = await reportApi.getScheduledReports();
+      const list = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
+      setSchedules(list);
     } catch (error) {
       console.error('Failed to load schedules:', error);
+      setSchedules([]);
     }
   };
 
@@ -59,7 +61,7 @@ const ScheduledReports = ({ showToast }) => {
   };
 
   const handleEdit = (schedule) => {
-    setEditingId(schedule.id);
+    setEditingId(schedule._id || schedule.id);
     setFormData(schedule);
     setShowModal(true);
   };
@@ -76,6 +78,8 @@ const ScheduledReports = ({ showToast }) => {
       enabled: true
     });
   };
+
+  const safeSchedules = Array.isArray(schedules) ? schedules : [];
 
   return (
     <div className="bg-white rounded-lg shadow p-6">
@@ -94,8 +98,10 @@ const ScheduledReports = ({ showToast }) => {
       </div>
 
       <div className="space-y-3">
-        {schedules.map((schedule) => (
-          <div key={schedule.id} className="border rounded p-4 flex justify-between items-center">
+        {safeSchedules.map((schedule) => {
+          const scheduleId = schedule._id || schedule.id;
+          return (
+          <div key={scheduleId} className="border rounded p-4 flex justify-between items-center">
             <div>
               <h4 className="font-medium">{schedule.name}</h4>
               <p className="text-sm text-gray-600">
@@ -114,15 +120,16 @@ const ScheduledReports = ({ showToast }) => {
                 <Edit2 size={16} />
               </button>
               <button
-                onClick={() => handleDelete(schedule.id)}
+                onClick={() => handleDelete(scheduleId)}
                 className="p-2 text-red-600 hover:bg-red-50 rounded"
               >
                 <Trash2 size={16} />
               </button>
             </div>
           </div>
-        ))}
-        {schedules.length === 0 && (
+          );
+        })}
+        {safeSchedules.length === 0 && (
           <p className="text-gray-500 text-center py-8">No scheduled reports</p>
         )}
       </div>
