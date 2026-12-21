@@ -216,6 +216,46 @@ const writeStoredHoldExpiry = (timestamp) => {
 };
 
 // Cart Provider
+async function showLocalCartNotification({ title, body, url = '/', tag = 'telitrip-cart' }) {
+  try {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration('/sw.js');
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, {
+          body,
+          icon: '/images/Favicon.png',
+          badge: '/images/Favicon.png',
+          tag,
+          data: { url },
+        });
+        return;
+      }
+    }
+
+    const n = new Notification(title, {
+      body,
+      icon: '/images/Favicon.png',
+      tag,
+    });
+    n.onclick = () => {
+      try {
+        window.focus();
+        if (url && window.location.pathname !== url) {
+          window.location.href = url;
+        }
+      } catch {
+        // Ignore navigation errors
+      }
+      n.close();
+    };
+  } catch {
+    // Non-fatal — never block cart UI
+  }
+}
+
 export const CartProvider = ({ children }) => {
   const currencyCtx = useCurrency();
   const convert = currencyCtx?.convert;
@@ -278,8 +318,11 @@ export const CartProvider = ({ children }) => {
     setCookie("cart", state.items);
   }, [state.items]);
 
+  const cartNotifRef = useRef({ holdKey: null, warned2Min: false, notifiedExpired: false });
+
   const resetHold = useCallback(() => {
     const nextExpiry = Date.now() + HOLD_DURATION_MS;
+    cartNotifRef.current = { holdKey: nextExpiry, warned2Min: false, notifiedExpired: false };
     writeStoredHoldExpiry(nextExpiry);
     setHoldExpiresAt(nextExpiry);
     setIsHoldExpired(false);
@@ -287,6 +330,15 @@ export const CartProvider = ({ children }) => {
   }, []);
 
   const expireHold = useCallback(() => {
+    if (!cartNotifRef.current.notifiedExpired) {
+      cartNotifRef.current.notifiedExpired = true;
+      showLocalCartNotification({
+        title: 'Your 15-minute cart hold expired',
+        body: 'Your reserved rate has expired. Search again to check the latest availability.',
+        url: '/',
+        tag: 'telitrip-cart-expired',
+      });
+    }
     dispatch({ type: "MARK_EXPIRED" });
     writeStoredHoldExpiry(null);
     setHoldExpiresAt(null);
@@ -297,6 +349,42 @@ export const CartProvider = ({ children }) => {
     if (!holdExpiresAt) return 0;
     return Math.max(0, Math.floor((holdExpiresAt - Date.now()) / 1000));
   }, [holdExpiresAt]);
+
+  useEffect(() => {
+    if (!holdExpiresAt) return;
+    const activeCount = state.items.filter((i) => !i.isExpired).length;
+    if (activeCount === 0) return;
+
+    if (cartNotifRef.current.holdKey !== holdExpiresAt) {
+      cartNotifRef.current = { holdKey: holdExpiresAt, warned2Min: false, notifiedExpired: false };
+    }
+
+    const checkHoldNotifications = () => {
+      const remaining = Math.max(0, Math.floor((holdExpiresAt - Date.now()) / 1000));
+      if (remaining > 0 && remaining <= 120 && !cartNotifRef.current.warned2Min) {
+        cartNotifRef.current.warned2Min = true;
+        showLocalCartNotification({
+          title: 'Your cart hold expires in 2 minutes',
+          body: 'Complete your checkout now to keep your selected hotel rate locked.',
+          url: '/checkout',
+          tag: 'telitrip-cart-expiring',
+        });
+      }
+      if (remaining === 0 && !cartNotifRef.current.notifiedExpired) {
+        cartNotifRef.current.notifiedExpired = true;
+        showLocalCartNotification({
+          title: 'Your 15-minute cart hold expired',
+          body: 'Your reserved rate has expired. Search again to check the latest availability.',
+          url: '/',
+          tag: 'telitrip-cart-expired',
+        });
+      }
+    };
+
+    checkHoldNotifications();
+    const timer = setInterval(checkHoldNotifications, 1000);
+    return () => clearInterval(timer);
+  }, [holdExpiresAt, state.items]);
 
   const addToCart = useCallback((item) => {
     const rawCur = (item.currency || "PKR").toUpperCase();

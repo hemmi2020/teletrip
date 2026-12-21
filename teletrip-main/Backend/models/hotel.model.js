@@ -95,7 +95,7 @@ const hotelSchema = new mongoose.Schema({
     statusChangedAt: Date,
     statusChangedBy: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'user'
     },
     isDeleted: {
         type: Boolean,
@@ -105,7 +105,7 @@ const hotelSchema = new mongoose.Schema({
     deletedAt: Date,
     deletedBy: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'user'
     },
     isVerified: {
         type: Boolean,
@@ -117,11 +117,11 @@ const hotelSchema = new mongoose.Schema({
     },
     createdBy: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'user'
     },
     updatedBy: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'user'
     }
 }, {
     timestamps: true

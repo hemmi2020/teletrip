@@ -1,5 +1,14 @@
 import React, { useState, useContext, useEffect, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import PushOptInBanner from './components/PushOptInBanner';
+import {
+  isPushSupported,
+  getCurrentPushSubscription,
+  subscribeToPush,
+  unsubscribeFromPush,
+  getPushPreferences,
+  updateMarketingOptIn,
+} from './utils/pushNotifications';
 import {
   Activity,
   User,
@@ -875,6 +884,7 @@ const AccountDashboard = () => {
   const [payments, setPayments] = useState({ docs: [], totalDocs: 0, totalPages: 1 });
   const [pendingPayments, setPendingPayments] = useState([]);
   const [preferences, setPreferences] = useState({});
+  const [pushState, setPushState] = useState({ subscribed: false, marketingOptIn: true, updating: false });
   const [notifications, setNotifications] = useState([]);
   const [supportTickets, setSupportTickets] = useState({ docs: [], totalDocs: 0, totalPages: 1 });
   const [pkrRate, setPkrRate] = useState(null);
@@ -1041,6 +1051,18 @@ const AccountDashboard = () => {
             ]);
             setPreferences(prefRes || {});
             setNotifications(notifRes?.data?.docs || []);
+            if (isPushSupported()) {
+              Promise.all([
+                getCurrentPushSubscription().catch(() => null),
+                getPushPreferences(localStorage.getItem('token')).catch(() => ({ marketingOptIn: true })),
+              ]).then(([sub, pushPrefs]) => {
+                setPushState((prev) => ({
+                  ...prev,
+                  subscribed: Boolean(sub),
+                  marketingOptIn: pushPrefs?.marketingOptIn !== false,
+                }));
+              });
+            }
             break;
           }
           case 'support': {
@@ -1476,6 +1498,14 @@ const AccountDashboard = () => {
 
           {/* Main Workspace */}
           <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8">
+            <PushOptInBanner
+              token={localStorage.getItem('token')}
+              role="customer"
+              onSubscribed={() => {
+                setPushState((prev) => ({ ...prev, subscribed: true, marketingOptIn: true }));
+                showToastSuccess('Browser push alerts enabled on this device.');
+              }}
+            />
             {/* OVERVIEW TAB */}
             {activeTab === 'overview' && (
               <div className="space-y-6">
@@ -2240,6 +2270,64 @@ const AccountDashboard = () => {
                       onChange={(val) =>
                         handlePreferencePatch({ notifications: { marketing: val } }, 'Marketing preference updated')
                       }
+                    />
+                  </div>
+                </div>
+
+                {/* Browser Push Notification Settings */}
+                <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
+                  <h3 className="text-sm font-bold text-slate-900 mb-1">Browser Push Notifications</h3>
+                  <p className="text-xs text-slate-500 mb-3">
+                    {isPushSupported()
+                      ? 'Receive real-time alerts directly in your browser even when Telitrip is closed.'
+                      : 'Web Push notifications are not supported in this browser.'}
+                  </p>
+                  <div className="divide-y divide-slate-100">
+                    <ToggleSwitch
+                      icon={Bell}
+                      label="Transactional Push Alerts (This Device)"
+                      description="Booking confirmations, pay-later deadlines, cancellations, refunds, and support replies"
+                      checked={pushState.subscribed}
+                      disabled={!isPushSupported() || pushState.updating}
+                      onChange={async (val) => {
+                        setPushState((prev) => ({ ...prev, updating: true }));
+                        setError('');
+                        try {
+                          if (val) {
+                            await subscribeToPush(localStorage.getItem('token'), pushState.marketingOptIn);
+                            setPushState((prev) => ({ ...prev, subscribed: true }));
+                            showToastSuccess('Browser push alerts enabled on this device.');
+                          } else {
+                            await unsubscribeFromPush();
+                            setPushState((prev) => ({ ...prev, subscribed: false }));
+                            showToastSuccess('Browser push alerts disabled on this device.');
+                          }
+                        } catch (err) {
+                          setError(err?.message || 'Failed to update push notification setting.');
+                        } finally {
+                          setPushState((prev) => ({ ...prev, updating: false }));
+                        }
+                      }}
+                    />
+                    <ToggleSwitch
+                      icon={Bell}
+                      label="Marketing Push Offers"
+                      description="Opt in or out of promotional push campaigns, seasonal deals, and travel offers"
+                      checked={pushState.marketingOptIn}
+                      disabled={!isPushSupported() || pushState.updating}
+                      onChange={async (val) => {
+                        setPushState((prev) => ({ ...prev, updating: true }));
+                        setError('');
+                        try {
+                          await updateMarketingOptIn(val, localStorage.getItem('token'));
+                          setPushState((prev) => ({ ...prev, marketingOptIn: val }));
+                          showToastSuccess(val ? 'Subscribed to marketing push offers.' : 'Unsubscribed from marketing push offers.');
+                        } catch (err) {
+                          setError(err?.message || 'Failed to update marketing push preference.');
+                        } finally {
+                          setPushState((prev) => ({ ...prev, updating: false }));
+                        }
+                      }}
                     />
                   </div>
                 </div>

@@ -127,6 +127,18 @@ module.exports.registerUser = asyncErrorHandler(async (req, res) => {
     console.error('Welcome email failed:', emailError.message);
   }
 
+  try {
+    const pushService = require('../services/push.service');
+    pushService.sendToAdmins({
+      title: 'New Customer Registered',
+      body: `${fullname.firstname} ${fullname.lastname || ''} (${normalizedEmail}) joined Telitrip.`.trim(),
+      url: '/admin/dashboard?tab=users',
+      tag: 'admin-new-user',
+    }).catch(() => {});
+  } catch {
+    // Non-fatal
+  }
+
   return ApiResponse.created(res, { token, user }, 'User registered successfully');
 });
 

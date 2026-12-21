@@ -26,20 +26,44 @@ self.addEventListener('push', (event) => {
     }
   }
 
+  const notificationOptions = {
+    body: payload.body,
+    icon: payload.icon,
+    badge: payload.badge,
+    tag: payload.tag,
+    requireInteraction: Boolean(payload.requireInteraction),
+    data: {
+      url: payload.url || '/',
+      actionUrls: Array.isArray(payload.actions)
+        ? payload.actions.reduce((acc, a) => {
+            if (a && a.action && a.url) acc[a.action] = a.url;
+            return acc;
+          }, {})
+        : {},
+      ...(payload.data || {}),
+    },
+  };
+
+  if (payload.image) {
+    notificationOptions.image = payload.image;
+  }
+
+  if (Array.isArray(payload.actions) && payload.actions.length > 0) {
+    notificationOptions.actions = payload.actions.slice(0, 2).map((a) => ({
+      action: a.action,
+      title: a.title,
+    }));
+  }
+
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: payload.icon,
-      badge: payload.badge,
-      tag: payload.tag,
-      data: { url: payload.url || '/', ...(payload.data || {}) },
-    })
+    self.registration.showNotification(payload.title, notificationOptions)
   );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = event.notification.data?.url || '/';
+  const actionUrls = event.notification.data?.actionUrls || {};
+  const targetUrl = (event.action && actionUrls[event.action]) || event.notification.data?.url || '/';
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {

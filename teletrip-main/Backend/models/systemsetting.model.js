@@ -22,7 +22,7 @@ const systemSettingsSchema = new mongoose.Schema({
   },
   lastModifiedBy: {
     type: mongoose.Schema.Types.ObjectId,
-    ref: 'User'
+    ref: 'user'
   }
 }, {
   timestamps: true

@@ -30,6 +30,11 @@ const pushSubscriptionSchema = new mongoose.Schema({
   userAgent: {
     type: String,
     default: null
+  },
+  marketingOptIn: {
+    type: Boolean,
+    default: true,
+    index: true
   }
 }, {
   timestamps: true

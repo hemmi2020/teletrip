@@ -86,7 +86,7 @@ const emailTemplateSchema = new mongoose.Schema({
     },
     lastEditedBy: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
+        ref: 'user'
     },
     metadata: {
         sendCount: {

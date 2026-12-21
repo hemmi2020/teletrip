@@ -16,7 +16,7 @@ const emailLogSchema = new mongoose.Schema({
     },
     recipientUserId: {
         type: mongoose.Schema.Types.ObjectId,
-        ref: 'User',
+        ref: 'user',
         index: true
     },
     subject: {

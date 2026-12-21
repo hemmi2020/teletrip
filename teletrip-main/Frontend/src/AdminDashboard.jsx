@@ -69,6 +69,7 @@ import BookingReconfirmation from './components/BookingReconfirmation';
 import { useCurrency } from './context/CurrencyContext';
 import EmailManagementTab from './components/EmailManagement/EmailManagementTab';
 import PushNotificationsTab from './components/PushNotificationsTab';
+import PushOptInBanner from './components/PushOptInBanner';
 import DestinationManagement from './components/DestinationManagement';
 import HotelContentSyncTab from './components/HotelContentSyncTab';
 import HotelbedsToolsTab from './components/HotelbedsToolsTab';
@@ -1552,6 +1553,11 @@ const AdminDashboard = () => {
 
         {/* Main Content - Full Available Workspace Width */}
         <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 w-full max-w-none">
+          <PushOptInBanner
+            token={localStorage.getItem('adminToken')}
+            role="admin"
+            onSubscribed={() => showToast?.('Admin push alerts enabled on this device!', 'success')}
+          />
           {renderContent()}
         </main>
       </div>

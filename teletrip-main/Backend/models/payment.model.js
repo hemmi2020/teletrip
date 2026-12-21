@@ -225,7 +225,7 @@ const paymentSchema = new mongoose.Schema({
     },
     refundedBy: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'User'
+      ref: 'user'
     }
   },
   
@@ -336,7 +336,7 @@ const paymentSchema = new mongoose.Schema({
     },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'User'
+      ref: 'user'
     },
     details: mongoose.Schema.Types.Mixed,
     ipAddress: String,
@@ -353,13 +353,13 @@ const paymentSchema = new mongoose.Schema({
   deletedAt: Date,
   deletedBy: {
     type: mongoose.Schema.Types.ObjectId,
-    ref: 'User'
+    ref: 'user'
   },
   
   // Additional tracking
   updatedBy: {
     type: mongoose.Schema.Types.ObjectId,
-    ref: 'User'
+    ref: 'user'
   },
   
   // Notification tracking

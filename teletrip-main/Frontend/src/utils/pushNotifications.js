@@ -27,7 +27,7 @@ export async function getCurrentPushSubscription() {
   return reg.pushManager.getSubscription();
 }
 
-export async function subscribeToPush(token = null) {
+export async function subscribeToPush(token = null, marketingOptIn = true) {
   if (!isPushSupported()) {
     throw new Error('Push notifications are not supported in this browser.');
   }
@@ -61,7 +61,7 @@ export async function subscribeToPush(token = null) {
       'Content-Type': 'application/json',
       ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
     },
-    body: JSON.stringify({ subscription: subscription.toJSON() }),
+    body: JSON.stringify({ subscription: subscription.toJSON(), marketingOptIn }),
   });
 
   if (!saveRes.ok) {
@@ -70,6 +70,36 @@ export async function subscribeToPush(token = null) {
   }
 
   return subscription;
+}
+
+export async function getPushPreferences(token = null) {
+  const authToken = token || localStorage.getItem('token') || localStorage.getItem('adminToken');
+  if (!authToken) return { devices: 0, marketingOptIn: true };
+  const res = await fetch(`${getApiUrl()}/push/preferences`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  if (!res.ok) return { devices: 0, marketingOptIn: true };
+  const json = await res.json().catch(() => ({}));
+  return json?.data || { devices: 0, marketingOptIn: true };
+}
+
+export async function updateMarketingOptIn(marketingOptIn, token = null) {
+  const authToken = token || localStorage.getItem('token') || localStorage.getItem('adminToken');
+  if (!authToken) throw new Error('Authentication required.');
+  const res = await fetch(`${getApiUrl()}/push/preferences`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${authToken}`,
+    },
+    body: JSON.stringify({ marketingOptIn: Boolean(marketingOptIn) }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || 'Failed to update marketing push preference.');
+  }
+  const json = await res.json().catch(() => ({}));
+  return json?.data || { marketingOptIn: Boolean(marketingOptIn) };
 }
 
 export async function unsubscribeFromPush() {

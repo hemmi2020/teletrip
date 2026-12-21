@@ -1,7 +1,42 @@
 const Notification = require('../models/notification.model');
 const emailService = require('./email.service');
+const pushService = require('./push.service');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'https://telitrip.com';
+
+async function pushCustomer(target, payload) {
+  try {
+    if (!target) return null;
+    if (typeof target === 'object' && (target._id || target.id)) {
+      return await pushService.sendToUser(target._id || target.id, payload);
+    }
+    const str = String(target).trim();
+    if (!str) return null;
+    if (str.includes('@')) {
+      return await pushService.sendToUserByEmail(str, payload);
+    }
+    return await pushService.sendToUser(str, payload);
+  } catch (err) {
+    console.warn('[Push] customer push skipped:', err.message);
+    return null;
+  }
+}
+
+async function pushAdmins(payload) {
+  try {
+    return await pushService.sendToAdmins(payload);
+  } catch (err) {
+    console.warn('[Push] admin push skipped:', err.message);
+    return null;
+  }
+}
+
+function resolveBookingUserId(booking = {}) {
+  const candidate = booking?.userId?._id || booking?.userId || booking?.user?._id || booking?.user || null;
+  if (!candidate) return null;
+  const s = String(candidate);
+  return /^[0-9a-fA-F]{24}$/.test(s) ? s : null;
+}
 
 function formatDateSafe(val) {
   if (!val) return '';
@@ -176,7 +211,7 @@ class NotificationService {
     const to = email || resolveBookingRecipientEmail(booking);
     if (!to) return { success: false, error: 'Recipient email missing' };
 
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'booking_confirmation',
       to,
       {
@@ -198,6 +233,13 @@ class NotificationService {
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(booking) || to, {
+      title: 'Booking Confirmed',
+      body: `${vars.hotelName} (${vars.bookingReference}) is confirmed. Check-in: ${vars.checkInDate}.`,
+      url: '/account',
+      tag: `booking-confirm-${vars.bookingReference || 'hotel'}`,
+    });
+    return result;
   }
 
   async sendReservedBookingNotification(email, booking, payment = {}) {
@@ -205,7 +247,7 @@ class NotificationService {
     const to = email || resolveBookingRecipientEmail(booking);
     if (!to) return { success: false, error: 'Recipient email missing' };
 
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'pay_on_site_confirmation',
       to,
       {
@@ -220,6 +262,13 @@ class NotificationService {
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(booking) || to, {
+      title: 'Reservation Held — Pay Later',
+      body: `Booking ${vars.bookingReference} at ${vars.hotelName} is reserved. Complete payment before the deadline.`,
+      url: '/account',
+      tag: `booking-hold-${vars.bookingReference || 'hotel'}`,
+    });
+    return result;
   }
 
   async sendTransferConfirmation(email, booking) {
@@ -227,7 +276,7 @@ class NotificationService {
     const to = email || resolveBookingRecipientEmail(booking);
     if (!to) return { success: false, error: 'Recipient email missing' };
     const firstTransfer = booking?.transferBooking?.transfers?.[0] || {};
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'transfer_confirmation',
       to,
       {
@@ -243,6 +292,13 @@ class NotificationService {
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(booking) || to, {
+      title: 'Transfer Confirmed',
+      body: `Transfer ${vars.bookingReference} (${firstTransfer.vehicle || 'Private Transfer'}) is confirmed.`,
+      url: '/account',
+      tag: `transfer-confirm-${vars.bookingReference}`,
+    });
+    return result;
   }
 
   async sendTransferCancellation(email, booking) {
@@ -250,7 +306,7 @@ class NotificationService {
     const to = email || resolveBookingRecipientEmail(booking);
     if (!to) return { success: false, error: 'Recipient email missing' };
     const firstTransfer = booking?.transferBooking?.transfers?.[0] || {};
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'transfer_cancellation',
       to,
       {
@@ -263,6 +319,13 @@ class NotificationService {
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(booking) || to, {
+      title: 'Transfer Cancelled',
+      body: `Transfer ${vars.bookingReference} has been cancelled.`,
+      url: '/account',
+      tag: `transfer-cancel-${vars.bookingReference}`,
+    });
+    return result;
   }
 
   async sendActivityConfirmation(email, booking) {
@@ -271,7 +334,7 @@ class NotificationService {
     if (!to) return { success: false, error: 'Recipient email missing' };
     const act = booking?.activityBooking?.activities?.[0] || {};
     const voucherLink = booking?.activityBooking?.vouchers?.[0]?.url || vars.voucherUrl;
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'activity_confirmation',
       to,
       {
@@ -285,6 +348,13 @@ class NotificationService {
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(booking) || to, {
+      title: 'Activity Confirmed',
+      body: `${act.name || 'Your activity'} (${vars.bookingReference}) is confirmed.`,
+      url: '/account',
+      tag: `activity-confirm-${vars.bookingReference}`,
+    });
+    return result;
   }
 
   async sendActivityCancellation(email, booking) {
@@ -292,7 +362,7 @@ class NotificationService {
     const to = email || resolveBookingRecipientEmail(booking);
     if (!to) return { success: false, error: 'Recipient email missing' };
     const act = booking?.activityBooking?.activities?.[0] || {};
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'activity_cancellation',
       to,
       {
@@ -304,6 +374,13 @@ class NotificationService {
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(booking) || to, {
+      title: 'Activity Cancelled',
+      body: `${act.name || 'Your activity'} (${vars.bookingReference}) has been cancelled.`,
+      url: '/account',
+      tag: `activity-cancel-${vars.bookingReference}`,
+    });
+    return result;
   }
 
   async sendBookingCancellation(email, booking) {
@@ -316,7 +393,7 @@ class NotificationService {
     if (booking?.bookingType === 'activity') {
       return this.sendActivityCancellation(to, booking);
     }
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'booking_cancellation',
       to,
       {
@@ -329,6 +406,13 @@ class NotificationService {
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(booking) || to, {
+      title: 'Booking Cancelled',
+      body: `Your booking ${vars.bookingReference} at ${vars.hotelName} has been cancelled. Refund: ${vars.refundAmount}.`,
+      url: '/account',
+      tag: `booking-cancel-${vars.bookingReference}`,
+    });
+    return result;
   }
 
   async sendPasswordChangeNotification(email, firstName) {
@@ -341,7 +425,7 @@ class NotificationService {
 
   async sendBookingStatusUpdate(email, booking) {
     const vars = extractBookingVars(booking);
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'booking_status_update',
       email,
       {
@@ -353,23 +437,44 @@ class NotificationService {
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(booking) || email, {
+      title: `Booking Updated: ${vars.status || 'Status Changed'}`,
+      body: `Booking ${vars.bookingReference} (${vars.hotelName}): ${vars.adminNotes || 'Status updated by Telitrip Operations.'}`,
+      url: '/account',
+      tag: `booking-status-${vars.bookingReference}`,
+    });
+    return result;
   }
 
   async sendAccountSuspensionNotification(email, reason) {
-    return emailService.sendTemplatedEmail('account_suspended', email, {
+    const result = await emailService.sendTemplatedEmail('account_suspended', email, {
       reason: reason || 'Policy review',
       supportUrl: `${FRONTEND_URL}/contact`
     });
+    pushCustomer(email, {
+      title: 'Account Suspended',
+      body: `Your Telitrip account has been suspended (${reason || 'Policy review'}). Contact support for assistance.`,
+      url: '/contact',
+      tag: 'account-status',
+    });
+    return result;
   }
 
   async sendAccountReactivationNotification(email) {
-    return emailService.sendTemplatedEmail('account_reactivated', email, {
+    const result = await emailService.sendTemplatedEmail('account_reactivated', email, {
       loginUrl: `${FRONTEND_URL}/login`
     });
+    pushCustomer(email, {
+      title: 'Account Reactivated',
+      body: 'Welcome back! Your Telitrip account has been reactivated.',
+      url: '/account',
+      tag: 'account-status',
+    });
+    return result;
   }
 
   async sendPaymentFailure(email, variables = {}) {
-    return emailService.sendTemplatedEmail('payment_failure', email, {
+    const result = await emailService.sendTemplatedEmail('payment_failure', email, {
       userName: variables.userName || 'Customer',
       bookingReference: variables.bookingReference || 'N/A',
       amount: variables.amount || 'PKR 0',
@@ -377,6 +482,21 @@ class NotificationService {
       errorMessage: variables.errorMessage || 'Transaction could not be completed',
       retryUrl: variables.retryUrl || `${FRONTEND_URL}/checkout`
     });
+    pushCustomer(email, {
+      title: 'Payment Failed',
+      body: `Payment for booking ${variables.bookingReference || ''} (${variables.amount || ''}) failed. Please retry.`,
+      url: '/account',
+      tag: `payment-fail-${variables.bookingReference || 'order'}`,
+    });
+    pushAdmins({
+      title: 'Payment Failure Alert',
+      body: `${variables.bookingReference || 'Order'} (${variables.amount || 'PKR 0'}): ${variables.errorMessage || 'Payment failed'}`,
+      url: '/admin/dashboard?tab=financial',
+      tag: `admin-pay-fail-${variables.bookingReference || 'order'}`,
+      requireInteraction: true,
+      actions: [{ action: 'open-financial', title: 'Open Financial', url: '/admin/dashboard?tab=financial' }],
+    });
+    return result;
   }
 
   async sendPaymentFailureNotification(email, payload = {}) {
@@ -385,19 +505,27 @@ class NotificationService {
 
   async sendRefundConfirmation(email, payload = {}) {
     if (!email) return { success: false, error: 'Recipient email missing' };
-    return emailService.sendTemplatedEmail('refund_processed', email, {
+    const refundFormatted = `PKR ${Math.round(parseFloat(payload.refundAmount || 0)).toLocaleString()}`;
+    const result = await emailService.sendTemplatedEmail('refund_processed', email, {
       userName: payload.userName || 'Customer',
       bookingReference: payload.bookingReference || 'N/A',
       paymentId: payload.paymentId || 'N/A',
-      refundAmount: `PKR ${Math.round(parseFloat(payload.refundAmount || 0)).toLocaleString()}`,
+      refundAmount: refundFormatted,
       reason: payload.reason || 'Booking cancellation / adjustment'
     });
+    pushCustomer(email, {
+      title: 'Refund Processed',
+      body: `A refund of ${refundFormatted} for ${payload.bookingReference || 'your booking'} has been processed.`,
+      url: '/account',
+      tag: `refund-${payload.bookingReference || payload.paymentId || 'order'}`,
+    });
+    return result;
   }
 
   async sendCheckinReminder(email, bookingOrVars) {
     const isBooking = Boolean(bookingOrVars?.bookingReference || bookingOrVars?.hotelBooking);
     const vars = isBooking ? extractBookingVars(bookingOrVars) : bookingOrVars;
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'checkin_reminder',
       email,
       {
@@ -411,12 +539,20 @@ class NotificationService {
       },
       { bookingId: isBooking && bookingOrVars?._id ? String(bookingOrVars._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(bookingOrVars) || email, {
+      title: 'Upcoming Check-In Reminder',
+      body: `Your stay at ${vars.hotelName} (${vars.bookingReference}) starts on ${vars.checkInDate}.`,
+      url: '/account',
+      tag: `checkin-${vars.bookingReference}`,
+    });
+    return result;
   }
 
   async sendPayLaterDeadlineReminder(email, booking) {
     const vars = extractBookingVars(booking);
     const firstDeadline = booking?.hotelBooking?.rooms?.[0]?.cancellationPolicies?.[0]?.from || booking?.hotelBooking?.checkIn;
-    return emailService.sendTemplatedEmail(
+    const deadlineFormatted = formatDateSafe(firstDeadline) || vars.checkInDate;
+    const result = await emailService.sendTemplatedEmail(
       'pay_later_deadline_reminder',
       email,
       {
@@ -425,17 +561,24 @@ class NotificationService {
         checkInDate: vars.checkInDate,
         checkOutDate: vars.checkOutDate,
         totalAmount: vars.totalAmount,
-        deadlineDate: formatDateSafe(firstDeadline) || vars.checkInDate,
+        deadlineDate: deadlineFormatted,
         payNowUrl: vars.payNowUrl
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(booking) || email, {
+      title: 'Action Required: Pay Later Deadline',
+      body: `Pay ${vars.totalAmount} for booking ${vars.bookingReference} by ${deadlineFormatted} to avoid cancellation.`,
+      url: '/account',
+      tag: `paylater-${vars.bookingReference}`,
+    });
+    return result;
   }
 
   async sendFeedbackRequest(email, bookingOrVars) {
     const isBooking = Boolean(bookingOrVars?.bookingReference || bookingOrVars?.hotelBooking);
     const vars = isBooking ? extractBookingVars(bookingOrVars) : bookingOrVars;
-    return emailService.sendTemplatedEmail(
+    const result = await emailService.sendTemplatedEmail(
       'feedback_request',
       email,
       {
@@ -448,21 +591,38 @@ class NotificationService {
       },
       { bookingId: isBooking && bookingOrVars?._id ? String(bookingOrVars._id) : undefined }
     );
+    pushCustomer(resolveBookingUserId(bookingOrVars) || email, {
+      title: 'How was your stay?',
+      body: `Share your feedback for ${vars.hotelName} (${vars.bookingReference}).`,
+      url: '/account',
+      tag: `feedback-${vars.bookingReference}`,
+    });
+    return result;
   }
 
   async sendAdminNewBooking(bookingPayload = {}) {
     const isModel = Boolean(bookingPayload?.hotelBooking || bookingPayload?.pricing || bookingPayload?._id);
     const vars = isModel ? extractBookingVars(bookingPayload) : bookingPayload;
-    return emailService.sendAdminAlert('admin_new_booking', {
-      bookingReference: vars.bookingReference || bookingPayload.bookingReference || '',
+    const ref = vars.bookingReference || bookingPayload.bookingReference || '';
+    const amount = String(vars.totalAmount || bookingPayload.totalAmount || 'PKR 0');
+    const hotel = vars.hotelName || bookingPayload.hotelName || 'Reservation';
+    const result = await emailService.sendAdminAlert('admin_new_booking', {
+      bookingReference: ref,
       customerName: bookingPayload.customerName || vars.userName || 'Customer',
       customerEmail: bookingPayload.customerEmail || resolveBookingRecipientEmail(bookingPayload) || 'N/A',
-      hotelName: vars.hotelName || bookingPayload.hotelName || 'Reservation',
+      hotelName: hotel,
       checkInDate: vars.checkInDate || bookingPayload.checkInDate || '',
       checkOutDate: vars.checkOutDate || bookingPayload.checkOutDate || '',
-      totalAmount: String(vars.totalAmount || bookingPayload.totalAmount || 'PKR 0'),
+      totalAmount: amount,
       bookingType: bookingPayload.bookingType || 'hotel'
     });
+    pushAdmins({
+      title: `New Booking: ${ref || 'Reservation'}`,
+      body: `${hotel} • ${amount} (${bookingPayload.bookingType || 'hotel'})`,
+      url: '/admin/dashboard?tab=bookings',
+      tag: `admin-new-booking-${ref || 'order'}`,
+    });
+    return result;
   }
 
   async sendAdminNewBookingAlert(booking) {
@@ -472,16 +632,26 @@ class NotificationService {
   async sendAdminBookingCancellation(bookingPayload = {}) {
     const isModel = Boolean(bookingPayload?.hotelBooking || bookingPayload?.pricing || bookingPayload?._id);
     const vars = isModel ? extractBookingVars(bookingPayload) : bookingPayload;
-    return emailService.sendAdminAlert('admin_booking_cancellation', {
-      bookingReference: vars.bookingReference || bookingPayload.bookingReference || '',
+    const ref = vars.bookingReference || bookingPayload.bookingReference || '';
+    const amount = String(vars.totalAmount || bookingPayload.totalAmount || 'PKR 0');
+    const hotel = vars.hotelName || bookingPayload.hotelName || 'Reservation';
+    const result = await emailService.sendAdminAlert('admin_booking_cancellation', {
+      bookingReference: ref,
       customerName: bookingPayload.customerName || vars.userName || 'Customer',
       customerEmail: bookingPayload.customerEmail || resolveBookingRecipientEmail(bookingPayload) || 'N/A',
-      hotelName: vars.hotelName || bookingPayload.hotelName || 'Reservation',
-      totalAmount: String(vars.totalAmount || bookingPayload.totalAmount || 'PKR 0'),
+      hotelName: hotel,
+      totalAmount: amount,
       cancellationFee: String(vars.cancellationFee || bookingPayload.cancellationFee || 'PKR 0'),
       refundAmount: String(vars.refundAmount || bookingPayload.refundAmount || 'PKR 0'),
       cancellationReason: bookingPayload.cancellationReason || 'Customer requested'
     });
+    pushAdmins({
+      title: `Booking Cancelled: ${ref}`,
+      body: `${hotel} • ${amount} — ${bookingPayload.cancellationReason || 'Customer requested'}`,
+      url: '/admin/dashboard?tab=bookings',
+      tag: `admin-cancel-${ref || 'order'}`,
+    });
+    return result;
   }
 
   async sendAdminCancellationAlert(booking) {
@@ -490,14 +660,24 @@ class NotificationService {
 
   async sendAdminUrgentOnHoldAlert(booking = {}, payment = {}, errorMsg = '') {
     const vars = extractBookingVars(booking);
-    return emailService.sendAdminAlert('admin_urgent_on_hold', {
-      bookingReference: vars.bookingReference || payment?.orderId || 'N/A',
+    const ref = vars.bookingReference || payment?.orderId || 'N/A';
+    const result = await emailService.sendAdminAlert('admin_urgent_on_hold', {
+      bookingReference: ref,
       paymentId: payment?.paymentId || 'N/A',
       customerEmail: resolveBookingRecipientEmail(booking, payment?.billing) || 'N/A',
       hotelName: vars.hotelName,
       totalAmount: vars.totalAmount,
       errorMessage: errorMsg || 'Supplier booking confirmation failed after payment capture'
     });
+    pushAdmins({
+      title: `URGENT On-Hold Booking: ${ref}`,
+      body: `Payment captured (${vars.totalAmount}) but supplier confirm failed: ${errorMsg || 'Action required'}`,
+      url: '/admin/dashboard?tab=bookings',
+      tag: `admin-onhold-${ref}`,
+      requireInteraction: true,
+      actions: [{ action: 'open-bookings', title: 'Review Booking', url: '/admin/dashboard?tab=bookings' }],
+    });
+    return result;
   }
 
   async sendPasswordResetEmail(email, firstName, resetLink) {
@@ -512,7 +692,7 @@ class NotificationService {
     const ticketUser = (ticket?.userId && typeof ticket.userId === 'object')
       ? ticket.userId
       : (ticket?.user && typeof ticket.user === 'object' ? ticket.user : {});
-    return emailService.sendAdminAlert('support_ticket_created', {
+    const result = await emailService.sendAdminAlert('support_ticket_created', {
       ticketNumber: ticket?.ticketNumber || '',
       userName: resolveUserName(ticketUser, 'Customer'),
       userEmail: ticketUser?.email || '',
@@ -521,6 +701,13 @@ class NotificationService {
       priority: ticket?.priority || 'medium',
       description: ticket?.description || ''
     });
+    pushAdmins({
+      title: `New Support Ticket: ${ticket?.ticketNumber || ''}`,
+      body: `${resolveUserName(ticketUser, 'Customer')}: ${ticket?.subject || 'Support request'}`,
+      url: '/admin/dashboard?tab=support',
+      tag: `admin-ticket-${ticket?.ticketNumber || 'new'}`,
+    });
+    return result;
   }
 
   async sendTicketResponseNotification(ticket) {
@@ -530,11 +717,18 @@ class NotificationService {
     if (!user?.email) {
       return { success: false, error: 'Recipient email missing' };
     }
-    return emailService.sendTemplatedEmail('support_ticket_response', user.email, {
+    const result = await emailService.sendTemplatedEmail('support_ticket_response', user.email, {
       firstName: resolveFirstName(user, 'Customer'),
       ticketNumber: ticket?.ticketNumber || '',
       subject: ticket?.subject || ''
     });
+    pushCustomer(user._id || user.email, {
+      title: `Support Reply: ${ticket?.ticketNumber || ''}`,
+      body: `Our team replied to "${ticket?.subject || 'your support ticket'}".`,
+      url: '/account',
+      tag: `ticket-reply-${ticket?.ticketNumber || 'update'}`,
+    });
+    return result;
   }
 
   async sendTicketAssignmentNotification(ticket) {
@@ -566,13 +760,20 @@ class NotificationService {
   }
 
   async sendAdminContactAlert({ name, email, phone, subject, message }) {
-    return emailService.sendAdminAlert('admin_contact_inquiry', {
+    const result = await emailService.sendAdminAlert('admin_contact_inquiry', {
       name: name || 'Guest',
       email: email || 'N/A',
       phone: phone || 'N/A',
       subject: subject || 'Website Inquiry',
       message: message || ''
     });
+    pushAdmins({
+      title: `New Contact Inquiry`,
+      body: `${name || 'Guest'}: ${subject || 'Website Inquiry'}`,
+      url: '/admin/dashboard?tab=support',
+      tag: 'admin-contact-inquiry',
+    });
+    return result;
   }
 
   async sendPaymentConfirmation(data) {
@@ -649,14 +850,23 @@ class NotificationService {
     };
 
     const isCancel = rawType === 'cancelled' || rawType === 'bookingCancellation';
-    return this.createNotification(
+    const title = titles[rawType] || 'Booking Update';
+    const message = messages[rawType] || `Update on your booking ${vars.bookingReference} at ${vars.hotelName}`;
+    const created = await this.createNotification(
       userId,
-      titles[rawType] || 'Booking Update',
-      messages[rawType] || `Update on your booking ${vars.bookingReference} at ${vars.hotelName}`,
+      title,
+      message,
       isCancel ? 'warning' : 'info',
       booking._id,
       'Booking'
     );
+    pushCustomer(userId, {
+      title,
+      body: message,
+      url: '/account',
+      tag: `inapp-booking-${vars.bookingReference || rawType}`,
+    });
+    return created;
   }
 
   async sendPaymentNotification(userId, payment, type) {
@@ -672,7 +882,7 @@ class NotificationService {
       refunded: `A refund of PKR ${payment.refundAmount || payment.amount} has been processed to your account.`
     };
 
-    return this.createNotification(
+    const created = await this.createNotification(
       userId,
       titles[type],
       messages[type],
@@ -680,6 +890,13 @@ class NotificationService {
       payment._id,
       'Payment'
     );
+    pushCustomer(userId, {
+      title: titles[type] || 'Payment Update',
+      body: messages[type] || `Payment update for PKR ${payment.amount || 0}`,
+      url: '/account',
+      tag: `inapp-payment-${payment._id || type}`,
+    });
+    return created;
   }
 
   async sendBulkNotification(userIds, title, message, type = 'info') {
@@ -691,6 +908,9 @@ class NotificationService {
       isRead: false
     }));
     await Notification.insertMany(notifications);
+    userIds.forEach((uid) => {
+      pushCustomer(uid, { title, body: message, url: '/account', tag: 'telitrip-bulk' });
+    });
     return notifications.length;
   }
 
