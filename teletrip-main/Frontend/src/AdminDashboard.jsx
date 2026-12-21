@@ -68,6 +68,7 @@ import MobileTable from './components/MobileTable';
 import BookingReconfirmation from './components/BookingReconfirmation';
 import { useCurrency } from './context/CurrencyContext';
 import EmailManagementTab from './components/EmailManagement/EmailManagementTab';
+import PushNotificationsTab from './components/PushNotificationsTab';
 import DestinationManagement from './components/DestinationManagement';
 import HotelContentSyncTab from './components/HotelContentSyncTab';
 import HotelbedsToolsTab from './components/HotelbedsToolsTab';
@@ -1150,6 +1151,12 @@ const AdminDashboard = () => {
       );
     }
 
+    if (activeTab === 'push') {
+      return (
+        <PushNotificationsTab showToast={showToast} />
+      );
+    }
+
     if (activeTab === 'content-sync') {
       return <HotelContentSyncTab showToast={showToast} />;
     }
@@ -1388,6 +1395,7 @@ const AdminDashboard = () => {
     { id: 'reports', label: 'Reports', icon: FileText },
     { id: 'financial', label: 'Financial', icon: DollarSign },
     { id: 'email', label: 'Email', icon: Mail },
+    { id: 'push', label: 'Push Alerts', icon: Bell },
     { id: 'content-sync', label: 'Content Sync', icon: Database },
     { id: 'hotelbeds-tools', label: 'Hotelbeds Tools', icon: GitCompare },
     { id: 'audit-trail', label: 'Audit Trail', icon: History },

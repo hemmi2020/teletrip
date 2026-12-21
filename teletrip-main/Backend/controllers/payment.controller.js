@@ -10,6 +10,7 @@ const bookingModel = require('../models/booking.model');
 const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const notificationService = require('../services/notification.service');
+const pushService = require('../services/push.service');
 const logger = require('../utils/logger.util'); // Enhanced logging utility
 const forge = require('node-forge');
 const { confirmBookingWithHotelbeds } = require('../services/hotelbeds.booking.service');
@@ -821,6 +822,11 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
           notificationService.sendAdminNewBookingAlert(booking).catch(err =>
             console.warn('⚠️ Failed to send urgent admin on_hold alert:', err.message)
           );
+          pushService.sendToAdmins({
+            title: 'Booking On Hold (Action Required)',
+            body: `Paid booking ${booking.bookingReference || ''} failed Hotelbeds confirmation: ${errMsg}`,
+            url: '/admin/dashboard?tab=bookings'
+          }).catch(() => {});
         });
         return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
       } catch (hbError) {
@@ -838,6 +844,11 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
           notificationService.sendAdminNewBookingAlert(booking).catch(err =>
             console.warn('⚠️ Failed to send urgent admin on_hold alert:', err.message)
           );
+          pushService.sendToAdmins({
+            title: 'Booking On Hold (Exception)',
+            body: `Paid booking ${booking.bookingReference || ''} threw an error during Hotelbeds confirmation.`,
+            url: '/admin/dashboard?tab=bookings'
+          }).catch(() => {});
         });
         return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
       }

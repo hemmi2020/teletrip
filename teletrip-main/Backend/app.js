@@ -32,6 +32,7 @@ const emailRoutes = require('./routes/email.route');
 const contactRoutes = require('./routes/contact.route');
 const siteAccessRoutes = require('./routes/siteAccess.route');
 const designLabRoutes = require('./routes/designLab.route');
+const pushRoutes = require('./routes/push.route');
 const { siteAccessGuard } = require('./middlewares/siteAccess.middleware');
 const { corsOriginValidator } = require('./config/cors.config');
 require('./models/blacklistToken.model');
@@ -207,6 +208,7 @@ app.use('/api/v1/admin/markups', markupRoutes);
 app.use('/api/coupons', couponRoutes);
 app.use('/api/v1/admin/coupons', couponRoutes);
 app.use('/api/design-lab', designLabRoutes);
+app.use('/api/push', pushRoutes);
 
 console.log('userRoutes:', typeof userRoutes);
 console.log('hotelRoutes:', typeof hotelRoutes);

@@ -111,6 +111,7 @@ class EmailService {
     const fromName = clean(cmsMap.sender_name) || process.env.FROM_NAME || 'Telitrip';
     const fromEmail = clean(cmsMap.sender_email) || process.env.FROM_EMAIL || smtpUser;
     const replyToEmail = clean(cmsMap.reply_to_email) || process.env.REPLY_TO_EMAIL || fromEmail;
+    const adminBccEmail = clean(cmsMap.admin_bcc_email) || process.env.ADMIN_EMAIL || 'customer@telitrip.com';
     const enableTls = cmsMap.enable_tls !== undefined ? Boolean(cmsMap.enable_tls) : true;
 
     return {
@@ -123,6 +124,7 @@ class EmailService {
       fromName,
       fromEmail,
       replyToEmail,
+      adminBccEmail,
       enableTls,
       source: hasCms ? 'cms' : 'env'
     };
@@ -141,6 +143,7 @@ class EmailService {
     this.fromName = cfg.fromName;
     this.fromEmail = cfg.fromEmail;
     this.replyToEmail = cfg.replyToEmail;
+    this.adminBccEmail = cfg.adminBccEmail;
     this.enableTls = cfg.enableTls;
     this.configSource = cfg.source;
 
@@ -220,7 +223,7 @@ class EmailService {
     return `"${this.fromName}" <${this.fromEmail}>`;
   }
 
-  async sendViaHttpApi({ to, subject, html, text, replyTo }) {
+  async sendViaHttpApi({ to, bcc, subject, html, text, replyTo }) {
     const fetchFn = typeof fetch !== 'undefined' ? fetch : require('node-fetch');
 
     const resendKey = this.apiKey || process.env.RESEND_API_KEY;
@@ -234,6 +237,7 @@ class EmailService {
         body: JSON.stringify({
           from: this.getFromHeader(),
           to: Array.isArray(to) ? to : [to],
+          ...(bcc ? { bcc: Array.isArray(bcc) ? bcc : [bcc] } : {}),
           reply_to: replyTo || this.replyToEmail,
           subject,
           html,
@@ -250,6 +254,11 @@ class EmailService {
     const sendgridKey = this.apiKey || process.env.SENDGRID_API_KEY;
     if (this.provider === 'sendgrid' && sendgridKey) {
       const toList = (Array.isArray(to) ? to : [to]).map(email => ({ email }));
+      const bccList = bcc
+        ? (Array.isArray(bcc) ? bcc : [bcc])
+            .filter(e => !toList.some(t => t.email.toLowerCase() === String(e).toLowerCase()))
+            .map(email => ({ email }))
+        : [];
       const response = await fetchFn('https://api.sendgrid.com/v3/mail/send', {
         method: 'POST',
         headers: {
@@ -257,7 +266,7 @@ class EmailService {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          personalizations: [{ to: toList }],
+          personalizations: [{ to: toList, ...(bccList.length > 0 ? { bcc: bccList } : {}) }],
           from: { email: this.fromEmail, name: this.fromName },
           reply_to: { email: replyTo || this.replyToEmail, name: this.fromName },
           subject,
@@ -280,12 +289,24 @@ class EmailService {
     return null;
   }
 
-  async sendEmail({ to, subject, html, text, replyTo, headers, logMeta }) {
+  async sendEmail({ to, bcc, skipAdminBcc = false, subject, html, text, replyTo, headers, logMeta }) {
     await this.loadSettingsFromCms();
     const cleanHtml = html ? sanitizeHtml(html) : undefined;
     const plainText = (text && text.trim()) || (cleanHtml ? htmlToPlainText(cleanHtml) : subject || '');
     const domain = (this.fromEmail.split('@')[1] || 'telitrip.com').trim();
     const generatedMessageId = `<${crypto.randomUUID()}@${domain}>`;
+
+    // Automatically BCC admin on transactional correspondence (skip bulk/marketing & self-emails)
+    const isMarketingOrBulk = logMeta?.type === 'marketing' || logMeta?.type === 'bulk';
+    const toNormalized = (Array.isArray(to) ? to : [to]).map(e => String(e || '').trim().toLowerCase());
+    const adminBccCandidate = (!skipAdminBcc && !isMarketingOrBulk && this.adminBccEmail)
+      ? String(this.adminBccEmail).trim()
+      : '';
+    const resolvedBcc = bcc || (
+      adminBccCandidate && !toNormalized.includes(adminBccCandidate.toLowerCase())
+        ? adminBccCandidate
+        : undefined
+    );
 
     let lastError = null;
     const maxAttempts = 3;
@@ -298,6 +319,7 @@ class EmailService {
             (this.provider === 'sendgrid' && sendgridKey)) {
           const apiResult = await this.sendViaHttpApi({
             to,
+            bcc: resolvedBcc,
             subject,
             html: cleanHtml,
             text: plainText,
@@ -329,6 +351,7 @@ class EmailService {
           from: this.getFromHeader(),
           replyTo: replyTo || this.replyToEmail,
           to,
+          ...(resolvedBcc ? { bcc: resolvedBcc } : {}),
           subject,
           text: plainText,
           ...(cleanHtml ? { html: cleanHtml } : {}),

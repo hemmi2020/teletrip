@@ -11,16 +11,20 @@
  * This function is idempotent: sanitizeHtml(sanitizeHtml(x)) === sanitizeHtml(x).
  */
 
+const VOID_DANGEROUS_TAGS = [
+  'embed',
+  'base',
+  'meta',
+];
+
 const DANGEROUS_TAGS = [
   'script',
   'iframe',
   'object',
-  'embed',
   'applet',
   'svg',
   'math',
-  'base',
-  'meta',
+  ...VOID_DANGEROUS_TAGS,
 ];
 
 const URL_ATTR_PATTERN = /^(?:href|src|action|formaction|xlink:href|poster|background)$/i;
@@ -248,13 +252,14 @@ function sanitizeHtml(htmlContent) {
   if (typeof htmlContent !== 'string' || !htmlContent) return '';
 
   let sanitized = htmlContent;
+  const pairedTagPattern = DANGEROUS_TAGS.filter(t => !VOID_DANGEROUS_TAGS.includes(t)).join('|');
   const tagPattern = DANGEROUS_TAGS.join('|');
   const pairedTagRegex = new RegExp(
-    `<(${tagPattern})\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>`,
+    `<(${pairedTagPattern})\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>`,
     'gi'
   );
   const unclosedTagRegex = new RegExp(
-    `<(?:${tagPattern})\\b[^>]*>[\\s\\S]*$`,
+    `<(?:${pairedTagPattern})\\b[^>]*>[\\s\\S]*$`,
     'gi'
   );
   const orphanTagRegex = new RegExp(
