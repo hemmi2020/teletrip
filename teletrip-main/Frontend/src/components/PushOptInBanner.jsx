@@ -86,16 +86,18 @@ const PushOptInBanner = ({
       <div
         role="dialog"
         aria-label="Enable notifications"
-        className="fixed bottom-4 left-4 z-50 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-blue-200 bg-white shadow-xl p-4 flex flex-col gap-3"
+        className="fixed bottom-[calc(140px+env(safe-area-inset-bottom,12px))] left-3 right-3 sm:left-4 sm:right-auto sm:max-w-sm md:bottom-5 md:left-5 z-[120] rounded-2xl border border-blue-200 bg-white/98 backdrop-blur-sm shadow-2xl p-3.5 sm:p-4 flex flex-col gap-2.5"
       >
-        <div className="flex items-start gap-3">
-          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
-            <Bell size={18} />
+        <div className="flex items-start gap-2.5 sm:gap-3">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+            <Bell size={16} />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-slate-900">Get instant booking &amp; deal alerts</p>
-            <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-              Receive real-time browser notifications for booking confirmations, cart hold reminders, and exclusive offers.
+            <p className="text-[13px] sm:text-sm font-bold text-slate-900 leading-snug">
+              Get instant booking &amp; deal alerts
+            </p>
+            <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-relaxed">
+              Real-time alerts for booking confirmations, cart hold reminders, and exclusive offers.
             </p>
             {error && <p className="text-[11px] text-rose-600 font-semibold mt-1">{error}</p>}
           </div>

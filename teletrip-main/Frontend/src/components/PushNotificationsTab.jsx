@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Bell, BellOff, Send, Users, Shield, RefreshCw, AlertCircle, CheckCircle2, Megaphone } from 'lucide-react';
+import { Bell, BellOff, Send, Users, Shield, RefreshCw, AlertCircle, CheckCircle2, Megaphone, Monitor, Smartphone, ExternalLink } from 'lucide-react';
 import { getApiUrl } from '../utils/apiConfig';
 import {
   isPushSupported,
@@ -15,6 +15,8 @@ const PushNotificationsTab = ({ showToast }) => {
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [toggling, setToggling] = useState(false);
   const [sending, setSending] = useState(false);
+  const [previewMode, setPreviewMode] = useState('desktop');
+  const [previewImgError, setPreviewImgError] = useState(false);
   const [form, setForm] = useState({
     audience: 'admins',
     targetUser: '',
@@ -207,8 +209,9 @@ const PushNotificationsTab = ({ showToast }) => {
         </div>
       </div>
 
-      {/* Send / Broadcast Push Form */}
-      <form onSubmit={handleSend} className="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
+      {/* Send / Broadcast Push Form + Live Preview */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <form onSubmit={handleSend} className="lg:col-span-7 bg-white rounded-xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
         <div className="pb-3 border-b border-slate-100">
           <h3 className="text-sm font-extrabold text-slate-900">Send Push Notification</h3>
           <p className="text-xs text-slate-500 mt-0.5">Send a test alert to admins or broadcast updates to subscribed customers.</p>
@@ -260,7 +263,10 @@ const PushNotificationsTab = ({ showToast }) => {
           <input
             type="url"
             value={form.image}
-            onChange={(e) => setForm({ ...form, image: e.target.value })}
+            onChange={(e) => {
+              setPreviewImgError(false);
+              setForm({ ...form, image: e.target.value });
+            }}
             placeholder="https://www.telitrip.com/images/promo-banner.jpg"
             className="w-full border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-xs font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
@@ -299,6 +305,108 @@ const PushNotificationsTab = ({ showToast }) => {
           </button>
         </div>
       </form>
+
+      {/* Live Notification Preview */}
+      <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200/90 shadow-2xs p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900">Notification Preview</h3>
+            <p className="text-xs text-slate-500 mt-0.5">Live preview before sending.</p>
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPreviewMode('desktop')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                previewMode === 'desktop' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              <Monitor size={12} /> Desktop
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreviewMode('mobile')}
+              className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                previewMode === 'mobile' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              <Smartphone size={12} /> Mobile
+            </button>
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-gradient-to-br from-slate-100 via-slate-50 to-blue-50/60 border border-slate-200/80 p-4 sm:p-5 flex items-center justify-center min-h-[190px]">
+          <div
+            className={`bg-white shadow-lg border border-slate-200/90 overflow-hidden transition-all ${
+              previewMode === 'mobile' ? 'w-[280px] rounded-2xl' : 'w-full max-w-[360px] rounded-xl'
+            }`}
+          >
+            {form.image && !previewImgError && (
+              <div className="w-full h-32 bg-slate-100 overflow-hidden">
+                <img
+                  src={form.image}
+                  alt="Notification banner preview"
+                  className="w-full h-full object-cover"
+                  onError={() => setPreviewImgError(true)}
+                />
+              </div>
+            )}
+            <div className="p-3.5 flex items-start gap-3">
+              <img
+                src="/images/Favicon.png"
+                alt="Telitrip"
+                className={`object-contain shrink-0 rounded-lg bg-slate-50 border border-slate-100 ${
+                  previewMode === 'mobile' ? 'w-8 h-8' : 'w-10 h-10'
+                }`}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+              />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-500 truncate">
+                    {previewMode === 'mobile' ? 'Telitrip • now' : 'www.telitrip.com'}
+                  </span>
+                  {previewMode === 'desktop' && (
+                    <span className="text-[10px] text-slate-400 shrink-0">now</span>
+                  )}
+                </div>
+                <p className="text-[13px] font-bold text-slate-900 mt-0.5 line-clamp-1">
+                  {form.title.trim() || 'Notification title'}
+                </p>
+                <p className="text-xs text-slate-600 mt-0.5 leading-snug line-clamp-3">
+                  {form.body.trim() || 'Your push notification message preview will appear here.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] text-slate-500 gap-2 pt-1">
+          <span className="truncate">
+            <strong className="text-slate-700">Audience:</strong>{' '}
+            {form.audience === 'user'
+              ? form.targetUser.trim() || 'Specific user'
+              : form.audience === 'marketing'
+              ? 'Marketing Opted-In'
+              : form.audience === 'customers'
+              ? 'All Customers'
+              : form.audience === 'all'
+              ? 'All Devices'
+              : 'Admins Only'}
+          </span>
+          <span className="inline-flex items-center gap-1 text-blue-600 font-semibold truncate max-w-[160px]">
+            <ExternalLink size={11} />
+            {form.url.trim() || '/'}
+          </span>
+        </div>
+        {form.image && previewImgError && (
+          <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+            Could not load preview image — double-check the URL is publicly accessible.
+          </p>
+        )}
+      </div>
+      </div>
 
       {/* Recent Campaigns History */}
       <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs overflow-hidden">
