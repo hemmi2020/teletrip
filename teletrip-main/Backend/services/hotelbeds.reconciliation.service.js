@@ -147,7 +147,7 @@ async function runReconciliation({ startDate, endDate, filterType = 'CHECKIN' } 
       endDate: formatDate(endDate),
       filterType,
       from: 1,
-      to: 1000
+      to: 200
     });
     hbBookings = hbData.bookings;
     results.summary.totalHotelbedsBookings = hbData.total;

@@ -23,6 +23,16 @@ const FinancialDashboard = ({ showToast }) => {
     }
   };
 
+  const applyPreset = (days) => {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(start.getDate() - days);
+    setDateRange({
+      start: start.toISOString().split('T')[0],
+      end: end.toISOString().split('T')[0]
+    });
+  };
+
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center py-16 bg-white rounded-xl border border-slate-200/90 shadow-2xs">
@@ -35,32 +45,46 @@ const FinancialDashboard = ({ showToast }) => {
   return (
     <div className="w-full space-y-6">
       {/* Date Range Selector */}
-      <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-4 flex flex-col sm:flex-row gap-4 items-stretch sm:items-end">
-        <div className="flex-1">
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Start Date</label>
-          <input
-            type="date"
-            value={dateRange.start}
-            onChange={(e) => setDateRange({ ...dateRange, start: e.target.value })}
-            className="w-full border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-xs font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
-          />
+      <div className="bg-white rounded-xl border border-slate-200/90 shadow-2xs p-4 flex flex-col lg:flex-row gap-4 items-stretch lg:items-end justify-between">
+        <div className="flex flex-col sm:flex-row gap-3 flex-1">
+          <div className="flex-1">
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Start Date</label>
+            <input
+              type="date"
+              value={dateRange.start}
+              onChange={(e) => setDateRange({ ...dateRange, start: e.target.value })}
+              className="w-full border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-xs font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+          </div>
+          <div className="flex-1">
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">End Date</label>
+            <input
+              type="date"
+              value={dateRange.end}
+              onChange={(e) => setDateRange({ ...dateRange, end: e.target.value })}
+              className="w-full border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-xs font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+          </div>
         </div>
-        <div className="flex-1">
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">End Date</label>
-          <input
-            type="date"
-            value={dateRange.end}
-            onChange={(e) => setDateRange({ ...dateRange, end: e.target.value })}
-            className="w-full border border-slate-200 bg-slate-50 rounded-lg px-3 py-2 text-xs font-medium focus:outline-none focus:ring-1 focus:ring-blue-500"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          {[{ label: '7D', days: 7 }, { label: '30D', days: 30 }, { label: '90D', days: 90 }].map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => applyPreset(preset.days)}
+              className="px-3 py-2 text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+            >
+              {preset.label}
+            </button>
+          ))}
+          <button
+            onClick={loadFinancialData}
+            className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center justify-center gap-2 text-xs font-bold shadow-2xs transition-all cursor-pointer active:scale-98"
+          >
+            <RefreshCw size={14} />
+            Refresh
+          </button>
         </div>
-        <button
-          onClick={loadFinancialData}
-          className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center justify-center gap-2 text-xs font-bold shadow-2xs transition-all cursor-pointer active:scale-98"
-        >
-          <RefreshCw size={14} />
-          Refresh
-        </button>
       </div>
 
       {/* Revenue Summary Cards */}
@@ -72,7 +96,7 @@ const FinancialDashboard = ({ showToast }) => {
               <DollarSign size={18} />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold text-slate-900">PKR {(financialData?.totalRevenue || 0).toLocaleString()}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums">PKR {(financialData?.totalRevenue || 0).toLocaleString()}</div>
           <div className="text-xs font-bold text-emerald-600 flex items-center gap-1 mt-1.5">
             <TrendingUp size={12} />
             +{financialData?.revenueGrowth || 0}% vs last period
@@ -86,7 +110,7 @@ const FinancialDashboard = ({ showToast }) => {
               <Calculator size={18} />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold text-slate-900">PKR {(financialData?.netProfit || 0).toLocaleString()}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums">PKR {(financialData?.netProfit || 0).toLocaleString()}</div>
           <div className="text-xs font-semibold text-slate-500 mt-1.5">
             Operating Margin: {financialData?.profitMargin || 0}%
           </div>
@@ -99,7 +123,7 @@ const FinancialDashboard = ({ showToast }) => {
               <DollarSign size={18} />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold text-slate-900">PKR {(financialData?.totalCommission || 0).toLocaleString()}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums">PKR {(financialData?.totalCommission || 0).toLocaleString()}</div>
           <div className="text-xs font-semibold text-slate-500 mt-1.5">
             Platform Rate: {financialData?.commissionRate || 10}%
           </div>
@@ -112,7 +136,7 @@ const FinancialDashboard = ({ showToast }) => {
               <TrendingDown size={18} />
             </div>
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold text-slate-900">PKR {(financialData?.totalRefunds || 0).toLocaleString()}</div>
+          <div className="text-xl sm:text-2xl font-extrabold text-slate-900 tabular-nums">PKR {(financialData?.totalRefunds || 0).toLocaleString()}</div>
           <div className="text-xs font-semibold text-slate-500 mt-1.5">
             {financialData?.refundCount || 0} processed refunds
           </div>

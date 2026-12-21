@@ -527,7 +527,7 @@ export const AdminDashboardAPI = {
   // ========== HOTELBEDS RECONCILIATION & HCN ==========
   reconcileBookings: async (params = {}) => {
     try {
-      const response = await adminApi.post('/api/admin/reconcile-bookings', params);
+      const response = await adminApi.post('/api/admin/reconcile-bookings', params, { timeout: 60000 });
       return { success: true, data: response.data.data };
     } catch (error) {
       return {
