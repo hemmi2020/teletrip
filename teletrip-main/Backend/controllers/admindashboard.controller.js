@@ -1617,7 +1617,12 @@ const getPayOnSiteBookings = asyncErrorHandler(async (req, res) => {
       Payment.find(query)
         .populate({
           path: 'userId',
+          model: userModel,
           select: 'fullname email phone'
+        })
+        .populate({
+          path: 'bookingId',
+          select: 'bookingReference status hotelBooking.confirmationNumber transferBooking.confirmationNumber activityBooking.confirmationNumber'
         })
         .sort(sort)
         .skip(skip)
@@ -1694,6 +1699,18 @@ const markPayOnSiteAsPaid = asyncErrorHandler(async (req, res) => {
       return ApiResponse.error(res, 'Payment is already marked as paid', 400);
     }
 
+    // Block Pay-on-Site confirmation if the linked booking is cancelled, expired, or refunded
+    if (payment.bookingId) {
+      const linkedBooking = await Booking.findById(payment.bookingId).select('status bookingReference').lean();
+      if (linkedBooking && ['cancelled', 'expired', 'refunded'].includes(linkedBooking.status)) {
+        return ApiResponse.error(
+          res,
+          `Cannot confirm payment: booking ${linkedBooking.bookingReference || ''} is already ${linkedBooking.status}.`,
+          400
+        );
+      }
+    }
+
     // ✅ STEP 1: If there's a pending Hotelbeds booking request, confirm it NOW
     let hotelbedsResult = null;
     let hotelbedsReference = null;
@@ -1748,8 +1765,7 @@ const markPayOnSiteAsPaid = asyncErrorHandler(async (req, res) => {
             booking.payment.paidAmount = booking.pricing?.totalAmount ?? payment.amount;
             booking.payment.paymentDate = new Date();
             booking.confirmedAt = booking.confirmedAt || new Date();
-            booking.pricing.currency = bookingCurrency;
-            booking.pricing.totalAmount = parseFloat(hbBooking?.totalNet) || booking.pricing.totalAmount;
+            // Preserve customer's PKR retail pricing — NEVER overwrite with Hotelbeds wholesale totalNet
             booking.hotelBooking.confirmationNumber = hbBooking?.reference || null;
             if (hbBooking?.reference) {
               booking.backup = booking.backup || {};
@@ -1825,8 +1841,18 @@ const markPayOnSiteAsPaid = asyncErrorHandler(async (req, res) => {
         }
       } else {
         console.error('❌ [ADMIN] Hotelbeds booking failed:', hotelbedsResult.error);
+        await payment.updateOne({
+          'metadata.hotelbedsError': hotelbedsResult.error || 'Unknown Hotelbeds error',
+          updatedAt: new Date()
+        });
+        if (payment.bookingId) {
+          await Booking.findByIdAndUpdate(payment.bookingId, {
+            'backup.hotelbedsError': hotelbedsResult.error || 'Unknown Hotelbeds error',
+            updatedAt: new Date()
+          });
+        }
         return ApiResponse.error(res, 
-          `Payment marked as received, but Hotelbeds booking failed: ${hotelbedsResult.error}. Please retry or contact Hotelbeds support.`, 
+          `Payment was NOT marked as received because Hotelbeds booking failed: ${hotelbedsResult.error}. Please retry or contact Hotelbeds support.`, 
           502
         );
       }

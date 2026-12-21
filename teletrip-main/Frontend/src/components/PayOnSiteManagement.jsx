@@ -101,10 +101,11 @@ const PayOnSiteManagement = ({ showToast }) => {
     return matchesFilter && matchesSearch;
   });
 
-  const pendingCount = bookings.filter(b => b.status === 'pending').length;
+  const isInactiveBooking = (b) => ['cancelled', 'expired', 'refunded'].includes(b.bookingId?.status);
+  const pendingCount = bookings.filter(b => b.status === 'pending' && !isInactiveBooking(b)).length;
   const completedCount = bookings.filter(b => b.status === 'completed').length;
   const totalAmount = bookings
-    .filter(b => b.status === 'pending')
+    .filter(b => b.status === 'pending' && !isInactiveBooking(b))
     .reduce((sum, b) => sum + (b.amount || 0), 0);
 
   if (loading && bookings.length === 0) {
@@ -133,7 +134,7 @@ const PayOnSiteManagement = ({ showToast }) => {
         <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-100">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm text-gray-500">Completed Today</p>
+              <p className="text-sm text-gray-500">Completed</p>
               <h3 className="text-2xl font-bold text-gray-900">{completedCount}</h3>
             </div>
             <div className="p-3 bg-green-50 rounded-xl">
@@ -211,35 +212,39 @@ const PayOnSiteManagement = ({ showToast }) => {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {filteredBookings.map((booking) => {
-            const isPending = booking.status === 'pending';
+            const linkedBookingStatus = booking.bookingId?.status;
+            const isBookingInactive = ['cancelled', 'expired', 'refunded'].includes(linkedBookingStatus);
+            const isPending = booking.status === 'pending' && !isBookingInactive;
             const isProcessing = processingId === booking._id;
-            const hotelbedsRef = booking.metadata?.hotelbedsReference;
+            const hotelbedsRef = booking.bookingId?.bookingReference || booking.metadata?.hotelbedsReference;
             const hasHotelbedsError = booking.metadata?.hotelbedsError;
             
             return (
               <div 
                 key={booking._id} 
                 className={`bg-white rounded-xl shadow-sm border overflow-hidden transition ${
-                  isPending ? 'border-yellow-200' : 'border-green-200'
+                  isBookingInactive ? 'border-rose-200 opacity-85' : isPending ? 'border-yellow-200' : 'border-green-200'
                 }`}
               >
                 {/* Header */}
                 <div className={`px-5 py-3 flex items-center justify-between ${
-                  isPending ? 'bg-yellow-50' : 'bg-green-50'
+                  isBookingInactive ? 'bg-rose-50' : isPending ? 'bg-yellow-50' : 'bg-green-50'
                 }`}>
                   <div className="flex items-center gap-2">
-                    {isPending ? (
+                    {isBookingInactive ? (
+                      <X className="w-4 h-4 text-rose-600" />
+                    ) : isPending ? (
                       <Clock className="w-4 h-4 text-yellow-600" />
                     ) : (
                       <CheckCircle className="w-4 h-4 text-green-600" />
                     )}
                     <span className={`text-sm font-semibold ${
-                      isPending ? 'text-yellow-800' : 'text-green-800'
+                      isBookingInactive ? 'text-rose-800' : isPending ? 'text-yellow-800' : 'text-green-800'
                     }`}>
-                      {isPending ? 'Payment Pending' : 'Payment Completed'}
+                      {isBookingInactive ? `Booking ${linkedBookingStatus.charAt(0).toUpperCase() + linkedBookingStatus.slice(1)}` : isPending ? 'Payment Pending' : 'Payment Completed'}
                     </span>
                   </div>
-                  <span className="text-xs text-gray-500 font-mono">{booking.paymentId}</span>
+                  <span className="text-xs text-gray-500 font-mono">{booking.bookingId?.bookingReference || booking.paymentId}</span>
                 </div>
 
                 {/* Body */}
@@ -334,7 +339,12 @@ const PayOnSiteManagement = ({ showToast }) => {
                   )}
 
                   {/* Action Button */}
-                  {isPending && (
+                  {isBookingInactive ? (
+                    <div className="w-full py-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-sm font-medium flex items-center justify-center gap-2">
+                      <AlertCircle className="w-4 h-4" />
+                      Disabled — Booking is {linkedBookingStatus}
+                    </div>
+                  ) : isPending && (
                     <button
                       onClick={() => openConfirmModal(booking)}
                       disabled={isProcessing}

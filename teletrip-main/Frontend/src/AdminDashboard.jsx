@@ -1123,6 +1123,7 @@ const AdminDashboard = () => {
       const activeBooking = selectedItem || inspectBooking || (data.docs && data.docs.length > 0 ? data.docs[0] : null);
       return (
         <div className="space-y-4 sm:space-y-6">
+          <PayOnSiteManagement showToast={showToast} />
           <BookingReconfirmation showToast={showToast} />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
             <CancellationPolicyCalculator booking={activeBooking} />
@@ -1199,10 +1200,7 @@ const AdminDashboard = () => {
                   </div>
                 </div>
                 <button
-                  onClick={() => {
-                    setActiveTab('payments');
-                    setFilters(prev => ({ ...prev, status: 'pay-on-site' }));
-                  }}
+                  onClick={() => setActiveTab('booking-management')}
                   className="px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700 font-medium"
                 >
                   Review Payments
@@ -1382,7 +1380,6 @@ const AdminDashboard = () => {
     { id: 'booking-management', label: 'Booking Mgmt', icon: Calendar },
     { id: 'destinations', label: 'Destinations', icon: MapPin },
     { id: 'payments', label: 'Payments', icon: CreditCard },
-    { id: 'pay-on-site', label: 'Pay on Site', icon: Building2 },
     { id: 'support', label: 'Support', icon: MessageSquare },
     { id: 'markups', label: 'Markup Rules', icon: TrendingUp },
     { id: 'coupons', label: 'Promo Coupons', icon: Tag },
