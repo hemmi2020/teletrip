@@ -78,6 +78,7 @@ export const RevenueTrendChart = ({ data, period = 'daily' }) => {
 
 // Booking Status Pie Chart
 export const BookingStatusChart = ({ data }) => {
+  const safeData = Array.isArray(data) ? data : [];
   return (
     <div className="bg-white rounded-lg shadow-sm p-6">
       <div className="flex items-center justify-between mb-6">
@@ -90,7 +91,7 @@ export const BookingStatusChart = ({ data }) => {
       <ResponsiveContainer width="100%" height={300}>
         <PieChart>
           <Pie
-            data={data}
+            data={safeData}
             cx="50%"
             cy="50%"
             labelLine={false}
@@ -99,7 +100,7 @@ export const BookingStatusChart = ({ data }) => {
             fill="#8884d8"
             dataKey="value"
           >
-            {data.map((entry, index) => (
+            {safeData.map((entry, index) => (
               <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
             ))}
           </Pie>
@@ -107,7 +108,7 @@ export const BookingStatusChart = ({ data }) => {
         </PieChart>
       </ResponsiveContainer>
       <div className="mt-4 grid grid-cols-2 gap-2">
-        {data.map((item, index) => (
+        {safeData.map((item, index) => (
           <div key={index} className="flex items-center gap-2">
             <div 
               className="w-3 h-3 rounded-full" 

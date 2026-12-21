@@ -444,7 +444,13 @@ const AdminDashboard = () => {
         // Fetch genuine system audit logs to populate live ActivityFeed
         AdminDashboardAPI.getAuditLogs({ limit: 15 }).then(auditRes => {
           if (auditRes.success && auditRes.data) {
-            const list = Array.isArray(auditRes.data) ? auditRes.data : (auditRes.data.docs || []);
+            const list = Array.isArray(auditRes.data)
+              ? auditRes.data
+              : Array.isArray(auditRes.data.logs)
+                ? auditRes.data.logs
+                : Array.isArray(auditRes.data.docs)
+                  ? auditRes.data.docs
+                  : [];
             setActivities(list.map(log => ({
               id: log._id,
               type: ['user', 'booking', 'payment', 'settings', 'admin'].includes(log.target) ? log.target : 'admin',
@@ -457,15 +463,23 @@ const AdminDashboard = () => {
         }).catch(console.error);
       }
     } else if (activeTab === 'users') {
-      const result = await AdminDashboardAPI.getAllUsers(filters);
+      const cleanUserFilters = {
+        page: filters.page || 1,
+        limit: filters.limit || 25,
+        sortBy: filters.sortBy || 'createdAt',
+        sortOrder: filters.sortOrder || 'desc'
+      };
+      if (filters.search && filters.search.trim()) cleanUserFilters.search = filters.search.trim();
+      if (typeof filters.status === 'string' && filters.status.trim()) cleanUserFilters.status = filters.status.trim();
+      if (typeof filters.role === 'string' && filters.role.trim()) cleanUserFilters.role = filters.role.trim();
+      const result = await AdminDashboardAPI.getAllUsers(cleanUserFilters);
       if (result.success) {
-        // ✅ FIXED: Map the users array to docs format
         setData({
           docs: result.data.users || [],
           totalDocs: result.data.pagination?.total || 0,
           totalPages: result.data.pagination?.pages || 1,
           page: result.data.pagination?.page || 1,
-          limit: result.data.pagination?.limit || 10
+          limit: result.data.pagination?.limit || cleanUserFilters.limit
         });
       } else {
         showToast(result.error, 'error');
@@ -1301,6 +1315,21 @@ const AdminDashboard = () => {
         <FullWidthUsersTable
           users={data.docs || []}
           loading={loading}
+          page={data.page || 1}
+          totalPages={data.totalPages || 1}
+          totalDocs={data.totalDocs || 0}
+          limit={data.limit || filters.limit || 25}
+          searchQuery={filters.search || ''}
+          activeRoleFilter={filters.status === 'active' ? 'active' : (filters.role === 'admin_staff' ? 'admin' : (filters.role || 'all'))}
+          onPageChange={handlePageChange}
+          onLimitChange={(newLimit) => setFilters(prev => ({ ...prev, limit: newLimit, page: 1 }))}
+          onSearchChange={(q) => setFilters(prev => ({ ...prev, search: q, page: 1 }))}
+          onRoleFilterChange={(tab) => {
+            if (tab === 'all') setFilters(prev => ({ ...prev, role: '', status: '', page: 1 }));
+            else if (tab === 'admin') setFilters(prev => ({ ...prev, role: 'admin_staff', status: '', page: 1 }));
+            else if (tab === 'active') setFilters(prev => ({ ...prev, role: '', status: 'active', page: 1 }));
+            else setFilters(prev => ({ ...prev, role: tab, status: '', page: 1 }));
+          }}
           onToggleStatus={handleToggleUserStatus}
           onDeleteUser={handleDeleteUser}
           onSelectUser={(u) => handleViewDetails(u, 'users')}

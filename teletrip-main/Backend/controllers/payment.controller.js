@@ -792,6 +792,8 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
           booking = await bookingModel.findByIdAndUpdate(booking._id, {
             status: 'confirmed',
             confirmedAt: now,
+            bookingReference: hotelbedsResult.hotelbedsReference || booking.bookingReference,
+            'backup.clientReference': booking.backup?.clientReference || booking.bookingReference,
             'hotelBooking.confirmationNumber': hotelbedsResult.hotelbedsReference,
             'backup.hotelbedsBookingData': hotelbedsResult.hotelbedsData,
             updatedAt: new Date()
@@ -851,6 +853,8 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
           booking = await bookingModel.findByIdAndUpdate(booking._id, {
             status: 'confirmed',
             confirmedAt: now,
+            bookingReference: trfResult.hotelbedsReference || booking.bookingReference,
+            'backup.clientReference': booking.backup?.clientReference || booking.bookingReference,
             'transferBooking.confirmationNumber': trfResult.hotelbedsReference,
             'backup.hotelbedsBookingData': trfResult.hotelbedsData,
             updatedAt: new Date()
@@ -892,10 +896,12 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
   if (booking && booking.bookingType === 'activity' && !booking.activityBooking?.confirmationNumber && lockedPayment.bookingDetails?.activityBookingRequest) {
     try {
       const actResult = await activitiesService.createBooking(lockedPayment.bookingDetails.activityBookingRequest);
-      const actRef = actResult?.booking?.reference || actResult?.reference || booking.bookingReference;
+      const actSupplierRef = actResult?.booking?.reference || actResult?.reference || null;
+      const actRef = actSupplierRef || booking.bookingReference;
       booking = await bookingModel.findByIdAndUpdate(booking._id, {
         status: 'confirmed',
         confirmedAt: now,
+        ...(actSupplierRef ? { bookingReference: actSupplierRef, 'backup.clientReference': booking.backup?.clientReference || booking.bookingReference } : {}),
         'activityBooking.confirmationNumber': actRef,
         'backup.hotelbedsBookingData': actResult,
         updatedAt: new Date()

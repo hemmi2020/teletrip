@@ -527,6 +527,8 @@ const bookingSchema = new mongoose.Schema({
     originalBookingData: mongoose.Schema.Types.Mixed,
     supplierBookingData: mongoose.Schema.Types.Mixed,
     paymentData: mongoose.Schema.Types.Mixed,
+    clientReference: String,
+    hotelbedsBookingRequest: mongoose.Schema.Types.Mixed,
     hotelbedsBookingData: mongoose.Schema.Types.Mixed,
     hotelbedsError: String,
     hotelbedsCancellationData: mongoose.Schema.Types.Mixed,

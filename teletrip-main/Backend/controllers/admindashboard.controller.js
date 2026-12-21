@@ -375,7 +375,11 @@ const getAllUsers = asyncErrorHandler(async (req, res) => {
     query.status = status;
   }
   if (role && role.trim()) {
-    query.role = role;
+    if (role.trim() === 'admin_staff') {
+      query.role = { $in: ['admin', 'super_admin'] };
+    } else {
+      query.role = role.trim();
+    }
   }
   const { range: dateRange, error: dateError } = parseDateRangeFilter(dateFrom, dateTo);
   if (dateError) {
@@ -1746,6 +1750,11 @@ const markPayOnSiteAsPaid = asyncErrorHandler(async (req, res) => {
             booking.pricing.currency = bookingCurrency;
             booking.pricing.totalAmount = parseFloat(hbBooking?.totalNet) || booking.pricing.totalAmount;
             booking.hotelBooking.confirmationNumber = hbBooking?.reference || null;
+            if (hbBooking?.reference) {
+              booking.backup = booking.backup || {};
+              booking.backup.clientReference = booking.backup.clientReference || booking.bookingReference;
+              booking.bookingReference = hbBooking.reference;
+            }
             booking.hotelBooking.currency = bookingCurrency;
             booking.hotelBooking.totalNet = hbBooking?.totalNet || null;
             booking.hotelBooking.categoryCode = hbHotel?.categoryCode || booking.hotelBooking?.categoryCode;
@@ -1821,8 +1830,74 @@ const markPayOnSiteAsPaid = asyncErrorHandler(async (req, res) => {
         );
       }
     } else {
-      // No Hotelbeds booking needed (activity/transfer) - just update status
-      if (payment.bookingId) {
+      // Handle transfer/activity supplier confirmation instead of silently faking confirmed
+      const existingBooking = payment.bookingId ? await Booking.findById(payment.bookingId) : null;
+      if (!existingBooking) {
+        return ApiResponse.error(res, 'Associated booking not found for this payment.', 404);
+      }
+
+      if (existingBooking.bookingType === 'transfer' && !existingBooking.transferBooking?.confirmationNumber) {
+        const hotelbedsTransfersService = require('../services/hotelbedsTransfersService');
+        const trfResult = await hotelbedsTransfersService.confirmBookingWithHotelbeds(existingBooking, payment);
+        if (!trfResult?.success) {
+          return ApiResponse.error(
+            res,
+            `Payment not finalized: Hotelbeds transfer confirmation failed: ${trfResult?.error || 'Unknown error'}. Please retry.`,
+            502
+          );
+        }
+        hotelbedsReference = trfResult.hotelbedsReference;
+        await payment.updateOne({
+          'metadata.hotelbedsReference': hotelbedsReference,
+          'metadata.hotelbedsBookingData': trfResult.hotelbedsData,
+          'metadata.pendingHotelbedsConfirmation': false,
+          updatedAt: new Date()
+        });
+        await Booking.findByIdAndUpdate(payment.bookingId, {
+          status: 'confirmed',
+          bookingReference: hotelbedsReference || existingBooking.bookingReference,
+          'backup.clientReference': existingBooking.backup?.clientReference || existingBooking.bookingReference,
+          'transferBooking.confirmationNumber': hotelbedsReference,
+          'backup.hotelbedsBookingData': trfResult.hotelbedsData,
+          'payment.status': 'completed',
+          'payment.paidAmount': payment.amount,
+          'payment.paymentDate': new Date(),
+          confirmedAt: new Date(),
+          updatedAt: new Date()
+        });
+      } else if (existingBooking.bookingType === 'activity' && !existingBooking.activityBooking?.confirmationNumber && payment.bookingDetails?.activityBookingRequest) {
+        const activitiesService = require('../services/activities.service');
+        const actResult = await activitiesService.createBooking(payment.bookingDetails.activityBookingRequest);
+        const actSupplierRef = actResult?.booking?.reference || actResult?.reference || null;
+        if (!actSupplierRef) {
+          return ApiResponse.error(res, 'Activity supplier did not return a confirmation reference.', 502);
+        }
+        hotelbedsReference = actSupplierRef;
+        await payment.updateOne({
+          'metadata.hotelbedsReference': hotelbedsReference,
+          'metadata.hotelbedsBookingData': actResult,
+          'metadata.pendingHotelbedsConfirmation': false,
+          updatedAt: new Date()
+        });
+        await Booking.findByIdAndUpdate(payment.bookingId, {
+          status: 'confirmed',
+          bookingReference: actSupplierRef,
+          'backup.clientReference': existingBooking.backup?.clientReference || existingBooking.bookingReference,
+          'activityBooking.confirmationNumber': actSupplierRef,
+          'backup.hotelbedsBookingData': actResult,
+          'payment.status': 'completed',
+          'payment.paidAmount': payment.amount,
+          'payment.paymentDate': new Date(),
+          confirmedAt: new Date(),
+          updatedAt: new Date()
+        });
+      } else if (existingBooking.bookingType === 'hotel' && !existingBooking.hotelBooking?.confirmationNumber) {
+        return ApiResponse.error(
+          res,
+          'Cannot mark hotel booking as confirmed: Hotelbeds booking request payload is missing. Please confirm manually in Hotelbeds before marking paid.',
+          422
+        );
+      } else {
         await Booking.findByIdAndUpdate(payment.bookingId, {
           status: 'confirmed',
           'payment.status': 'completed',
@@ -2289,7 +2364,7 @@ const getAuditLogs = asyncErrorHandler(async (req, res) => {
 
   const [logs, total] = await Promise.all([
     AdminActivity.find(query)
-      .populate('admin', 'fullname email role')
+      .populate({ path: 'admin', model: 'user', select: 'fullname email role' })
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)

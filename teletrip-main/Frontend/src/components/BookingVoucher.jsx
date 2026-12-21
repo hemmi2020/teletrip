@@ -24,6 +24,36 @@ const fmtLongDate = (d) => {
   return parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 };
 
+const loadImageAsDataUrl = (url) =>
+  new Promise((resolve) => {
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth || img.width;
+          canvas.height = img.naturalHeight || img.height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0);
+          resolve({
+            dataUrl: canvas.toDataURL('image/png'),
+            width: canvas.width,
+            height: canvas.height,
+          });
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = url;
+    } catch {
+      resolve(null);
+    }
+  });
+
+const LOGO_PATH = '/images/Telitrip-Logo-White.png';
+
 const BookingVoucher = ({ booking, onClose, embedded = false }) => {
   const voucherRef = useRef(null);
   const currencyCtx = useCurrency();
@@ -55,9 +85,9 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
   const supplier = hb.supplier || hbHotel.supplier || hbBooking?.supplier;
   const invoiceCompany = hb.invoiceCompany || hbBooking?.invoiceCompany;
 
-  // Telitrip Client Reference is displayed prominently; supplier ref only in Bedsonline legal footer
-  const telitripRef = booking.bookingReference || booking.bookingId || booking.clientReference || 'N/A';
-  const supplierRef = hb.confirmationNumber || hbBooking?.reference || booking.hotelBooking?.hotelbedsReference || telitripRef;
+  // Generalized Booking Reference: always follow Hotelbeds/supplier voucher reference once available
+  const supplierRef = hb.confirmationNumber || hbBooking?.reference || booking.transferBooking?.confirmationNumber || booking.activityBooking?.confirmationNumber || booking.hotelBooking?.hotelbedsReference || '';
+  const telitripRef = supplierRef || booking.bookingReference || booking.bookingId || booking.clientReference || 'N/A';
 
   const incomingOffice = hbHotel.incomingOffice || hbBooking?.hotel?.incomingOffice || {};
   const incomingOfficeName = incomingOffice.name || supplier?.name || invoiceCompany?.company || 'HOTELBEDS DMCC';
@@ -166,10 +196,15 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
   const guestEmail = primaryGuest.email || booking.user?.email || '—';
   const guestPhone = primaryGuest.phone || booking.user?.phone || '';
 
+  const logoSrc = typeof window !== 'undefined' && window.location?.origin
+    ? `${window.location.origin}${LOGO_PATH}`
+    : LOGO_PATH;
+
   // 1-Click Vector A4 PDF Download (strictly omits HCN, masks wholesale net)
-  const handleDownloadPdf = () => {
+  const handleDownloadPdf = async () => {
     try {
       setDownloadingPdf(true);
+      const logoAsset = await loadImageAsDataUrl(logoSrc);
       const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       const pageW = doc.internal.pageSize.getWidth();
       const pageH = doc.internal.pageSize.getHeight();
@@ -183,19 +218,25 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
       doc.setFillColor(29, 78, 216);
       doc.rect(0, 31, pageW, 3, 'F');
 
-      doc.setTextColor(255, 255, 255);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(20);
-      doc.text('TELITRIP', margin, 15);
+      if (logoAsset?.dataUrl && logoAsset.width && logoAsset.height) {
+        const targetH = 12.5;
+        const targetW = targetH * (logoAsset.width / logoAsset.height);
+        doc.addImage(logoAsset.dataUrl, 'PNG', margin, 6.5, targetW, targetH);
+      } else {
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(20);
+        doc.text('TELITRIP', margin, 15);
+      }
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8.5);
       doc.setTextColor(191, 219, 254);
-      doc.text('OFFICIAL HOTEL & TRAVEL VOUCHER', margin, 21);
+      doc.text('OFFICIAL HOTEL & TRAVEL VOUCHER', margin, 23.5);
 
       // Booking Reference & Status on right
       doc.setFontSize(8);
       doc.setTextColor(191, 219, 254);
-      doc.text('TELITRIP BOOKING REF', pageW - margin, 11, { align: 'right' });
+      doc.text('BOOKING REFERENCE', pageW - margin, 11, { align: 'right' });
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(13);
       doc.setTextColor(255, 255, 255);
@@ -437,22 +478,19 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
       <div className="bg-gradient-to-r from-[#0f172a] via-[#172554] to-[#1d4ed8] text-white px-6 py-6 sm:px-8">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center font-black text-sm tracking-tight">
-                T
-              </div>
-              <div>
-                <span className="text-lg font-extrabold tracking-tight block leading-none">Telitrip</span>
-                <span className="text-[10px] uppercase tracking-[0.18em] text-blue-200 font-semibold">
-                  Official Travel Voucher
-                </span>
-              </div>
-            </div>
+            <img
+              src={logoSrc}
+              alt="Telitrip"
+              className="h-9 sm:h-10 w-auto object-contain block"
+            />
+            <span className="text-[10px] uppercase tracking-[0.18em] text-blue-200 font-semibold block mt-1.5">
+              Official Travel Voucher
+            </span>
           </div>
 
           <div className="sm:text-right">
             <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-blue-200 block">
-              Telitrip Booking Reference
+              Booking Reference
             </span>
             <p className="text-xl sm:text-2xl font-black font-mono tracking-tight text-white mt-0.5">
               {telitripRef}

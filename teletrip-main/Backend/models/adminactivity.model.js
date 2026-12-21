@@ -10,7 +10,7 @@ const jwt = require('jsonwebtoken');
 const adminActivitySchema = new mongoose.Schema({
   admin: {
     type: mongoose.Schema.Types.ObjectId,
-    ref: 'User',
+    ref: 'user',
     required: false
   },
   action: {

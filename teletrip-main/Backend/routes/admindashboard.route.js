@@ -136,13 +136,13 @@ router.get('/users',
       .withMessage('Invalid status'),
     query('role')
       .optional({ checkFalsy: true })
-      .isIn(['user', 'admin', 'super_admin'])
+      .isIn(['user', 'admin', 'super_admin', 'admin_staff', 'agent', 'partner'])
       .withMessage('Invalid role'),
     query('search')
       .optional({ checkFalsy: true })
       .trim()
-      .isLength({ min: 2 })
-      .withMessage('Search term must be at least 2 characters'),
+      .isLength({ min: 1 })
+      .withMessage('Search term must be at least 1 character'),
     query('sortBy')
       .optional({ checkFalsy: true })
       .isString(),
@@ -177,7 +177,7 @@ router.put('/users/:userId',
   [
     param('userId').isMongoId().withMessage('Valid user ID is required'),
     body('email').optional({ checkFalsy: true }).isEmail().withMessage('Invalid email address'),
-    body('role').optional({ checkFalsy: true }).isIn(['user', 'admin', 'super_admin']).withMessage('Invalid role'),
+    body('role').optional({ checkFalsy: true }).isIn(['user', 'admin', 'super_admin', 'agent', 'partner']).withMessage('Invalid role'),
     body('status').optional({ checkFalsy: true }).isIn(['active', 'inactive']).withMessage('Invalid status'),
     body('newPassword').optional({ checkFalsy: true }).isLength({ min: 6 }).withMessage('New password must be at least 6 characters')
   ],

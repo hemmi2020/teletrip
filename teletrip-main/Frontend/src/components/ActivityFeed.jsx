@@ -2,6 +2,7 @@ import React from 'react';
 import { Activity, User, Package, DollarSign, Settings, Shield, Clock } from 'lucide-react';
 
 const ActivityFeed = ({ activities, loading }) => {
+  const safeActivities = Array.isArray(activities) ? activities : [];
   const getIcon = (type) => {
     switch (type) {
       case 'user': return <User className="w-4 h-4" />;
@@ -64,14 +65,14 @@ const ActivityFeed = ({ activities, loading }) => {
       </div>
 
       <div className="p-4 max-h-[600px] overflow-y-auto">
-        {activities.length === 0 ? (
+        {safeActivities.length === 0 ? (
           <div className="text-center py-8 text-gray-500">
             <Activity className="w-12 h-12 mx-auto mb-2 text-gray-300" />
             <p>No recent activity</p>
           </div>
         ) : (
           <div className="space-y-4">
-            {activities.map((activity, index) => (
+            {safeActivities.map((activity, index) => (
               <div key={activity.id || index} className="flex items-start gap-3">
                 <div className={`p-2 rounded-full ${getColor(activity.type)}`}>
                   {getIcon(activity.type)}

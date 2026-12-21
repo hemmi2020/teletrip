@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { getApiUrl } from '../../utils/apiConfig';
 import { 
@@ -15,6 +15,16 @@ import BulkActionsBar from '../BulkActions';
 export const FullWidthUsersTable = ({
   users = [],
   loading = false,
+  page = 1,
+  totalPages = 1,
+  totalDocs,
+  limit = 25,
+  searchQuery,
+  activeRoleFilter,
+  onPageChange,
+  onLimitChange,
+  onSearchChange,
+  onRoleFilterChange,
   onRefresh,
   onToggleStatus,
   onDeleteUser,
@@ -25,12 +35,25 @@ export const FullWidthUsersTable = ({
   onDeselectAll,
   onBulkAction
 }) => {
-  const [searchTerm, setSearchTerm] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
+  const [searchTerm, setSearchTerm] = useState(searchQuery || '');
+  const [localRoleFilter, setLocalRoleFilter] = useState('all');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const [newUser, setNewUser] = useState({ firstname: '', lastname: '', email: '', password: '', phone: '', role: 'user' });
+
+  const isServerPaginated = typeof onPageChange === 'function';
+  const roleFilter = activeRoleFilter !== undefined ? activeRoleFilter : localRoleFilter;
+
+  useEffect(() => {
+    if (typeof onSearchChange !== 'function') return;
+    const timer = setTimeout(() => {
+      if (searchTerm !== (searchQuery || '')) {
+        onSearchChange(searchTerm);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchTerm, searchQuery, onSearchChange]);
 
   const handleCreateUser = async (e) => {
     e.preventDefault();
@@ -53,9 +76,11 @@ export const FullWidthUsersTable = ({
     }
   };
 
-  const filteredUsers = users.filter(u => {
+  const filteredUsers = isServerPaginated ? users : users.filter(u => {
     if (roleFilter === 'admin' && u.role !== 'admin' && u.role !== 'super_admin') return false;
     if (roleFilter === 'user' && u.role !== 'user' && u.role) return false;
+    if (roleFilter === 'agent' && u.role !== 'agent') return false;
+    if (roleFilter === 'partner' && u.role !== 'partner') return false;
     if (roleFilter === 'active' && (u.isActive === false || u.status === 'inactive')) return false;
 
     if (searchTerm.trim()) {
@@ -67,6 +92,10 @@ export const FullWidthUsersTable = ({
     }
     return true;
   });
+
+  const displayTotal = typeof totalDocs === 'number' ? totalDocs : filteredUsers.length;
+  const startItem = displayTotal === 0 ? 0 : (page - 1) * limit + 1;
+  const endItem = Math.min(displayTotal, (page - 1) * limit + filteredUsers.length);
 
   const allSelected = filteredUsers.length > 0 && selectedIds.length === filteredUsers.length;
 
@@ -107,6 +136,8 @@ export const FullWidthUsersTable = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Role</label>
                 <select value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white outline-none">
                   <option value="user">Customer</option>
+                  <option value="agent">Agent</option>
+                  <option value="partner">Partner</option>
                   <option value="admin">Admin</option>
                 </select>
               </div>
@@ -124,14 +155,19 @@ export const FullWidthUsersTable = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200/90 shadow-2xs">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none">
           {[
-            { id: 'all', label: 'All Users', count: users.length },
-            { id: 'admin', label: 'Admins & Staff', count: users.filter(u => u.role === 'admin' || u.role === 'super_admin').length },
-            { id: 'user', label: 'Customers', count: users.filter(u => u.role === 'user' || !u.role).length },
-            { id: 'active', label: 'Active', count: users.filter(u => u.isActive !== false && u.status !== 'inactive').length },
+            { id: 'all', label: 'All Users', count: roleFilter === 'all' ? displayTotal : undefined },
+            { id: 'admin', label: 'Admins & Staff', count: roleFilter === 'admin' ? displayTotal : undefined },
+            { id: 'user', label: 'Customers', count: roleFilter === 'user' ? displayTotal : undefined },
+            { id: 'agent', label: 'Agents', count: roleFilter === 'agent' ? displayTotal : undefined },
+            { id: 'partner', label: 'Partners', count: roleFilter === 'partner' ? displayTotal : undefined },
+            { id: 'active', label: 'Active', count: roleFilter === 'active' ? displayTotal : undefined },
           ].map(tab => (
             <button
               key={tab.id}
-              onClick={() => setRoleFilter(tab.id)}
+              onClick={() => {
+                if (typeof onRoleFilterChange === 'function') onRoleFilterChange(tab.id);
+                else setLocalRoleFilter(tab.id);
+              }}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
                 roleFilter === tab.id
                   ? 'bg-blue-600 text-white shadow-2xs'
@@ -139,9 +175,11 @@ export const FullWidthUsersTable = ({
               }`}
             >
               <span>{tab.label}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${roleFilter === tab.id ? 'bg-blue-700 text-white' : 'bg-slate-200 text-slate-700'}`}>
-                {tab.count}
-              </span>
+              {typeof tab.count === 'number' && (
+                <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${roleFilter === tab.id ? 'bg-blue-700 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                  {tab.count}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -287,9 +325,13 @@ export const FullWidthUsersTable = ({
                         <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border inline-block ${
                           role === 'super_admin'
                             ? 'bg-purple-50 text-purple-700 border-purple-200'
-                            : (role === 'admin'
+                            : role === 'admin'
                               ? 'bg-blue-50 text-blue-700 border-blue-200'
-                              : 'bg-slate-50 text-slate-600 border-slate-200')
+                              : role === 'agent'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : role === 'partner'
+                                  ? 'bg-teal-50 text-teal-700 border-teal-200'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200'
                         }`}>
                           {role.replace('_', ' ').toUpperCase()}
                         </span>
@@ -352,6 +394,50 @@ export const FullWidthUsersTable = ({
             </TableBody>
           </Table>
         </div>
+        {isServerPaginated && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 bg-slate-50/70 text-xs text-slate-600">
+            <div className="flex items-center gap-3">
+              <span>
+                Showing <strong className="text-slate-900">{startItem}–{endItem}</strong> of <strong className="text-slate-900">{displayTotal}</strong> users
+              </span>
+              {typeof onLimitChange === 'function' && (
+                <select
+                  value={limit}
+                  onChange={(e) => onLimitChange(Number(e.target.value))}
+                  className="px-2 py-1 text-xs border border-slate-300 rounded-md bg-white outline-none cursor-pointer"
+                >
+                  <option value={10}>10 / page</option>
+                  <option value={25}>25 / page</option>
+                  <option value={50}>50 / page</option>
+                  <option value={100}>100 / page</option>
+                </select>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1 || loading}
+                onClick={() => onPageChange(Math.max(1, page - 1))}
+                className="h-7 px-3 text-xs font-semibold"
+              >
+                Previous
+              </Button>
+              <span className="font-semibold text-slate-700 px-1">
+                Page {page} of {Math.max(1, totalPages)}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages || loading}
+                onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+                className="h-7 px-3 text-xs font-semibold"
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
