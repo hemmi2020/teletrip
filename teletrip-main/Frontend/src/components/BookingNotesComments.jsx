@@ -9,12 +9,27 @@ const BookingNotesComments = ({ bookingId }) => {
   const [editText, setEditText] = useState('');
 
   useEffect(() => {
+    if (!bookingId) {
+      setNotes([]);
+      return;
+    }
     fetchNotes();
   }, [bookingId]);
 
+  const getAuthHeaders = (extra = {}) => {
+    const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+    return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+  };
+
   const fetchNotes = async () => {
     try {
-      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/notes`);
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/notes`, {
+        headers: getAuthHeaders()
+      });
+      if (!response.ok) {
+        setNotes([]);
+        return;
+      }
       const data = await response.json();
       setNotes(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -35,7 +50,7 @@ const BookingNotesComments = ({ bookingId }) => {
     try {
       const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/notes`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(note)
       });
       const data = await response.json();
@@ -50,7 +65,7 @@ const BookingNotesComments = ({ bookingId }) => {
     try {
       await fetch(`${getApiUrl()}/bookings/${bookingId}/notes/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ text: editText })
       });
       setNotes(notes.map(note => note.id === id ? { ...note, text: editText } : note));
@@ -64,7 +79,8 @@ const BookingNotesComments = ({ bookingId }) => {
   const handleDeleteNote = async (id) => {
     try {
       await fetch(`${getApiUrl()}/bookings/${bookingId}/notes/${id}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers: getAuthHeaders()
       });
       setNotes(notes.filter(note => note.id !== id));
     } catch (error) {

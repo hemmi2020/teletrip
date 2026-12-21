@@ -1056,15 +1056,9 @@ const AdminDashboard = () => {
       return (
         <div className="space-y-4 sm:space-y-6">
           <FinancialDashboard showToast={showToast} />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-            <ProfitCalculator />
-            <RefundManagement showToast={showToast} />
-          </div>
+          <RefundManagement showToast={showToast} />
           <CommissionTracker showToast={showToast} />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <PaymentReconciliation showToast={showToast} />
-            <FinancialForecasting showToast={showToast} />
-          </div>
+          <PaymentReconciliation showToast={showToast} />
         </div>
       );
     }
@@ -1139,12 +1133,6 @@ const AdminDashboard = () => {
               }}
             />
           </div>
-          <GuestCommunicationHistory bookingId={activeBooking?._id} />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <BookingNotesComments bookingId={activeBooking?._id} />
-            <SpecialRequestHandling bookingId={activeBooking?._id} />
-          </div>
-          <BookingTimelineView bookingId={activeBooking?._id} />
         </div>
       );
     }
@@ -1392,8 +1380,6 @@ const AdminDashboard = () => {
     { id: 'users', label: 'Users', icon: Users },
     { id: 'bookings', label: 'Bookings', icon: Package },
     { id: 'booking-management', label: 'Booking Mgmt', icon: Calendar },
-    { id: 'hotels', label: 'Hotels', icon: Hotel },
-    { id: 'hotel-management', label: 'Hotel Mgmt', icon: Settings },
     { id: 'destinations', label: 'Destinations', icon: MapPin },
     { id: 'payments', label: 'Payments', icon: CreditCard },
     { id: 'pay-on-site', label: 'Pay on Site', icon: Building2 },

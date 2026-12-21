@@ -8,12 +8,28 @@ const GuestCommunicationHistory = ({ bookingId }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!bookingId) {
+      setMessages([]);
+      setLoading(false);
+      return;
+    }
     fetchMessages();
   }, [bookingId]);
 
+  const getAuthHeaders = (extra = {}) => {
+    const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+    return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+  };
+
   const fetchMessages = async () => {
     try {
-      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/messages`);
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/messages`, {
+        headers: getAuthHeaders()
+      });
+      if (!response.ok) {
+        setMessages([]);
+        return;
+      }
       const data = await response.json();
       setMessages(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -37,7 +53,7 @@ const GuestCommunicationHistory = ({ bookingId }) => {
     try {
       await fetch(`${getApiUrl()}/bookings/${bookingId}/messages`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(message)
       });
       setMessages([...messages, { ...message, id: Date.now() }]);

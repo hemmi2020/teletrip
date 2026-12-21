@@ -7,12 +7,28 @@ const SpecialRequestHandling = ({ bookingId }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!bookingId) {
+      setRequests([]);
+      setLoading(false);
+      return;
+    }
     fetchRequests();
   }, [bookingId]);
 
+  const getAuthHeaders = (extra = {}) => {
+    const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+    return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+  };
+
   const fetchRequests = async () => {
     try {
-      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/special-requests`);
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/special-requests`, {
+        headers: getAuthHeaders()
+      });
+      if (!response.ok) {
+        setRequests([]);
+        return;
+      }
       const data = await response.json();
       setRequests(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -27,7 +43,7 @@ const SpecialRequestHandling = ({ bookingId }) => {
     try {
       await fetch(`${getApiUrl()}/bookings/${bookingId}/special-requests/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ status })
       });
       setRequests(requests.map(req => req.id === id ? { ...req, status } : req));

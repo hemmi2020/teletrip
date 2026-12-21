@@ -91,9 +91,16 @@ async function fetchHotelbedsBookings({ startDate, endDate, filterType = 'CHECKI
       err.statusCode = 502;
       throw err;
     }
+    const rawBookings = data.bookings;
+    const normalizedBookings = Array.isArray(rawBookings)
+      ? rawBookings
+      : (Array.isArray(rawBookings?.bookings) ? rawBookings.bookings : []);
+    const normalizedTotal = typeof rawBookings?.total === 'number'
+      ? rawBookings.total
+      : (typeof data.total === 'number' ? data.total : normalizedBookings.length);
     return {
-      bookings: data.bookings || [],
-      total: data.total || 0
+      bookings: normalizedBookings,
+      total: normalizedTotal
     };
   } catch (error) {
     console.error('[Reconciliation] Failed to fetch Hotelbeds bookings:', error.message);

@@ -931,6 +931,7 @@ const getAllHotels = asyncErrorHandler(async (req, res) => {
   if (status && status.trim()) {
     if (status === 'active') query.isActive = true;
     else if (status === 'inactive') query.isActive = false;
+    else query.status = status;
   }
   if (city && city.trim()) {
     const safeCity = escapeRegex(city);

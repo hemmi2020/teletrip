@@ -7,12 +7,24 @@ const BookingTimelineView = ({ bookingId }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    if (!bookingId) {
+      setTimeline([]);
+      setLoading(false);
+      return;
+    }
     fetchTimeline();
   }, [bookingId]);
 
   const fetchTimeline = async () => {
     try {
-      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/timeline`);
+      const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+      const response = await fetch(`${getApiUrl()}/bookings/${bookingId}/timeline`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+      if (!response.ok) {
+        setTimeline([]);
+        return;
+      }
       const data = await response.json();
       setTimeline(Array.isArray(data) ? data : []);
     } catch (error) {

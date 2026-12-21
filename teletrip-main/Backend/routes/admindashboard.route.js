@@ -297,7 +297,7 @@ router.get('/hotels',
       .trim(),
     query('status')
       .optional({ checkFalsy: true })
-      .isIn(['active', 'inactive'])
+      .isIn(['active', 'inactive', 'pending', 'rejected'])
       .withMessage('Invalid status'),
     query('city')
       .optional({ checkFalsy: true })
