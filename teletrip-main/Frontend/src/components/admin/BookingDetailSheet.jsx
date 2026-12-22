@@ -147,16 +147,36 @@ export const BookingDetailSheet = ({
     booking.guestInfo?.children ??
     null;
 
-  const specialRequests =
+  const formatTextValue = (val) => {
+    if (!val) return '';
+    if (typeof val === 'string') return val.trim();
+    if (Array.isArray(val)) return val.map(formatTextValue).filter(Boolean).join(', ');
+    if (typeof val === 'object') {
+      return Object.entries(val)
+        .filter(([, v]) => Boolean(v) && (typeof v !== 'object' || (Array.isArray(v) && v.length > 0)))
+        .map(([k, v]) => {
+          const label = k.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
+          const formatted = Array.isArray(v) ? v.filter(Boolean).join(', ') : String(v).trim();
+          return formatted ? `${label}: ${formatted}` : '';
+        })
+        .filter(Boolean)
+        .join('\n');
+    }
+    return String(val).trim();
+  };
+
+  const specialRequests = formatTextValue(
     booking.guestInfo?.specialRequests ||
     booking.specialRequests ||
     booking.hotelBooking?.remark ||
     hbBooking?.remark ||
-    '';
-  const rateComments =
+    ''
+  );
+  const rateComments = formatTextValue(
     hbRate?.rateComments ||
     booking.hotelBooking?.rooms?.[0]?.rateComments ||
-    '';
+    ''
+  );
 
   const paymentMethodLabel = (() => {
     const m = booking.payment?.method || booking.paymentMethod || (isPayOnSiteBooking ? 'pay_on_site' : '');
