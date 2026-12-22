@@ -743,7 +743,7 @@ const getAllBookings = asyncErrorHandler(async (req, res) => {
   const [bookings, totalBookings, statusAgg, payLaterCount, urgentAutoCancelCount] = await Promise.all([
     Booking
       .find(query)
-      .populate('user', 'fullname email')  // Changed from 'userId' to 'user'
+      .populate('user', 'fullname email isEmailVerified emailVerified bookingRestrictions')  // Changed from 'userId' to 'user'
       .sort(sort)
       .skip(skip)
       .limit(limitNum)

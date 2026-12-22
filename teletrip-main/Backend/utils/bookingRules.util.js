@@ -121,19 +121,23 @@ function analyzeCancellationPolicy(bookingData = {}, hotelbedsRooms = []) {
 }
 
 /**
- * Compute auto-cancel deadline: whichever comes FIRST between
- * (now + autoCancelDays) and (earliestDeadline - 2 hours buffer).
+ * Compute auto-cancel deadline based on the actual last free cancellation date
+ * from Hotelbeds: (earliestDeadline - autoCancelDays).
+ * Falls back to (now + autoCancelDays) only if Hotelbeds did not return a deadline.
+ * Never returns a timestamp earlier than (now + 15 minutes).
  */
 function computeAutoCancelAt(autoCancelDays, earliestDeadline) {
   const days = Math.max(1, Number(autoCancelDays) || DEFAULT_BOOKING_POLICY.defaultAutoCancelDays);
-  const byDaysMs = Date.now() + days * 24 * 60 * 60 * 1000;
+  const offsetMs = days * 24 * 60 * 60 * 1000;
+  const minFutureMs = Date.now() + 15 * 60 * 1000;
+
   if (earliestDeadline && Number.isFinite(new Date(earliestDeadline).getTime())) {
-    const byDeadlineMs = new Date(earliestDeadline).getTime() - 2 * 60 * 60 * 1000;
-    const targetMs = Math.min(byDaysMs, byDeadlineMs);
-    // Keep at least 15 minutes in the future if deadline is very close
-    return new Date(Math.max(Date.now() + 15 * 60 * 1000, targetMs));
+    const deadlineMs = new Date(earliestDeadline).getTime();
+    const targetMs = deadlineMs - offsetMs;
+    return new Date(Math.max(minFutureMs, targetMs));
   }
-  return new Date(byDaysMs);
+
+  return new Date(Date.now() + offsetMs);
 }
 
 module.exports = {

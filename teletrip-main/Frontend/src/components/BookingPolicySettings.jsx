@@ -114,7 +114,7 @@ const BookingPolicySettings = ({ showToast }) => {
         <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
           <label className="flex items-center gap-2 text-xs font-bold text-slate-800">
             <Clock className="w-4 h-4 text-blue-600" />
-            Auto-Cancel Days (Unpaid Free-Cancellation)
+            Auto-Cancel Days Before Free-Cancellation Deadline
           </label>
           <input
             type="number"
@@ -125,7 +125,7 @@ const BookingPolicySettings = ({ showToast }) => {
             className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
           />
           <p className="text-[11px] text-slate-500">
-            Unpaid free-cancellation bookings auto-cancel at whichever comes FIRST: <strong>booking date + {settings.defaultAutoCancelDays} day{settings.defaultAutoCancelDays === 1 ? '' : 's'}</strong>, or <strong>Hotelbeds deadline − 2 hours</strong>.
+            Unpaid free-cancellation bookings auto-cancel <strong>{settings.defaultAutoCancelDays} day{settings.defaultAutoCancelDays === 1 ? '' : 's'} before Hotelbeds&apos; last free cancellation date</strong> (falls back to booking date + {settings.defaultAutoCancelDays}d if no deadline is returned; minimum 15m safety buffer).
           </p>
         </div>
 

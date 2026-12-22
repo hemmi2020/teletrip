@@ -109,6 +109,9 @@ export function getBookingPricing(booking) {
   const exchangeRate = Number(
     booking.currencyConversion?.exchangeRate ||
     booking.currencyConversion?.rate ||
+    (booking.pricing?.exchangeRate && Number(booking.pricing.exchangeRate) !== 1
+      ? booking.pricing.exchangeRate
+      : 0) ||
     0
   ) || null;
 

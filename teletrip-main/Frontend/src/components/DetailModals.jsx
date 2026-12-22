@@ -380,7 +380,7 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-gray-600 mb-1">
-                    Auto-Cancel Days Override (blank = global default)
+                    Auto-Cancel Days Before HBX Deadline (blank = global default)
                   </label>
                   <input
                     type="number"
@@ -393,6 +393,9 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
                     })}
                     className="w-full px-3 py-1.5 text-sm border rounded-lg bg-white"
                   />
+                  <p className="text-[10px] text-gray-500 mt-1">
+                    Calculated backward from Hotelbeds&apos; last free cancellation date.
+                  </p>
                 </div>
               </div>
               <div>

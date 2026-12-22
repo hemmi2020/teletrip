@@ -113,20 +113,61 @@ export const BookingDetailSheet = ({
     booking.hotelBooking?.destination ||
     '';
 
+  const hbBooking = booking.backup?.hotelbedsBookingData?.booking || null;
+  const hbRoom = hbBooking?.hotel?.rooms?.[0] || null;
+  const hbRate = hbRoom?.rates?.[0] || null;
+
   const roomName =
+    hbRoom?.name ||
     booking.hotelBooking?.rooms?.[0]?.name ||
     booking.roomType ||
     'Standard Room';
 
   const boardName =
+    hbRate?.boardName ||
     booking.hotelBooking?.rooms?.[0]?.rates?.[0]?.boardName ||
-    booking.backup?.hotelbedsBookingData?.booking?.hotel?.rooms?.[0]?.rates?.[0]?.boardName ||
     '';
 
   const checkIn = booking.hotelBooking?.checkIn || booking.checkIn;
   const checkOut = booking.hotelBooking?.checkOut || booking.checkOut;
-  const cancellationPolicies = booking.hotelBooking?.rooms?.[0]?.cancellationPolicies || [];
-  const hbBooking = booking.backup?.hotelbedsBookingData?.booking || null;
+  const cancellationPolicies =
+    (Array.isArray(booking.hotelBooking?.rooms?.[0]?.cancellationPolicies) &&
+      booking.hotelBooking.rooms[0].cancellationPolicies.length > 0
+      ? booking.hotelBooking.rooms[0].cancellationPolicies
+      : hbRate?.cancellationPolicies) || [];
+
+  const guestAdults =
+    hbRate?.adults ??
+    booking.hotelBooking?.rooms?.[0]?.adults ??
+    booking.guestInfo?.adults ??
+    null;
+  const guestChildren =
+    hbRate?.children ??
+    booking.hotelBooking?.rooms?.[0]?.children ??
+    booking.guestInfo?.children ??
+    null;
+
+  const specialRequests =
+    booking.guestInfo?.specialRequests ||
+    booking.specialRequests ||
+    booking.hotelBooking?.remark ||
+    hbBooking?.remark ||
+    '';
+  const rateComments =
+    hbRate?.rateComments ||
+    booking.hotelBooking?.rooms?.[0]?.rateComments ||
+    '';
+
+  const paymentMethodLabel = (() => {
+    const m = booking.payment?.method || booking.paymentMethod || (isPayOnSiteBooking ? 'pay_on_site' : '');
+    if (!m) return null;
+    if (m === 'pay_on_site') return 'Pay on Site / Later';
+    if (m.toLowerCase() === 'hblpay') return 'HBLPay';
+    return m.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  })();
+
+  const userEmailVerified = Boolean(booking.user?.isEmailVerified || booking.user?.emailVerified);
+  const userPayLaterBlocked = booking.user?.bookingRestrictions?.payOnSiteAllowed === false;
 
   const nights = (() => {
     if (!checkIn || !checkOut) return null;
@@ -282,9 +323,15 @@ export const BookingDetailSheet = ({
                     ? 'bg-rose-50 text-rose-700 border-rose-200'
                     : 'bg-amber-50 text-amber-700 border-amber-200'
                 }`}
+                title="Time remaining until Telitrip automatically cancels this unpaid reservation"
               >
                 <Clock className="w-3 h-3" />
-                {autoCancel.label}
+                Auto-cancel: {autoCancel.label}
+              </span>
+            )}
+            {paymentMethodLabel && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                {paymentMethodLabel}
               </span>
             )}
           </div>
@@ -320,17 +367,38 @@ export const BookingDetailSheet = ({
               <DialogTitle className="text-xl font-extrabold text-slate-900 tracking-tight">
                 {hotelName}
               </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                {[destination, roomName, boardName].filter(Boolean).join(' · ')}
+              <DialogDescription className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span>{[destination, roomName, boardName].filter(Boolean).join(' · ')}</span>
+                {booking.createdAt && (
+                  <span className="text-slate-400 tabular-nums">
+                    · Booked {new Date(booking.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                )}
               </DialogDescription>
             </div>
 
             {/* Guest + Stay Side-by-Side */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="rounded-xl border border-slate-200 p-4 space-y-1.5 bg-white">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-2">
-                  <User className="w-3.5 h-3.5 text-blue-600" />
-                  Lead Guest
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between gap-2 mb-2">
+                  <span className="flex items-center gap-1.5">
+                    <User className="w-3.5 h-3.5 text-blue-600" />
+                    Lead Guest
+                  </span>
+                  {booking.user && (
+                    <span className="flex items-center gap-1 flex-wrap">
+                      {userEmailVerified && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Verified
+                        </span>
+                      )}
+                      {userPayLaterBlocked && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                          Pay-Later Blocked
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </div>
                 <p className="text-sm font-bold text-slate-900">{guest.name}</p>
                 <p className="text-xs text-slate-600 truncate">{guest.email || 'No email'}</p>
@@ -354,6 +422,8 @@ export const BookingDetailSheet = ({
                 <p className="text-xs text-slate-600 tabular-nums">
                   {nights ? `${nights} night${nights > 1 ? 's' : ''} · ` : ''}
                   {booking.hotelBooking?.rooms?.length || 1} room(s)
+                  {guestAdults != null && ` · ${guestAdults} adult${guestAdults === 1 ? '' : 's'}`}
+                  {guestChildren > 0 && `, ${guestChildren} child${guestChildren === 1 ? '' : 'ren'}`}
                 </p>
                 {cancellationDeadline ? (
                   <p className="text-[11px] text-amber-700 font-semibold tabular-nums">
@@ -406,6 +476,7 @@ export const BookingDetailSheet = ({
                         ? 'border-emerald-200'
                         : 'border-rose-200'
                   }`}
+                  title={pricing.marginPKR == null ? 'FX rate was not saved on this booking' : undefined}
                 >
                   <span className="text-[10px] text-slate-400 uppercase font-semibold block">
                     Est. Margin
@@ -421,7 +492,7 @@ export const BookingDetailSheet = ({
                   >
                     {pricing.marginPKR != null
                       ? `${pricing.marginPKR >= 0 ? '+' : ''}PKR ${pricing.marginPKR.toLocaleString()}`
-                      : '—'}
+                      : 'FX N/A'}
                   </span>
                 </div>
               </div>
@@ -467,13 +538,21 @@ export const BookingDetailSheet = ({
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] flex-wrap">
+              <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                 <span className="text-slate-500">
-                  Expiry Warning:{' '}
+                  24h Warning:{' '}
                   <strong className={booking.autoCancelWarningSentAt ? 'text-emerald-700' : 'text-slate-700'}>
                     {booking.autoCancelWarningSentAt
-                      ? `Sent ${new Date(booking.autoCancelWarningSentAt).toLocaleString()}`
-                      : 'Not sent yet'}
+                      ? new Date(booking.autoCancelWarningSentAt).toLocaleString()
+                      : 'Not sent'}
+                  </strong>
+                </span>
+                <span className="text-slate-500">
+                  2h Final Reminder:{' '}
+                  <strong className={booking.autoCancelUrgentWarningSentAt ? 'text-amber-700' : 'text-slate-700'}>
+                    {booking.autoCancelUrgentWarningSentAt
+                      ? new Date(booking.autoCancelUrgentWarningSentAt).toLocaleString()
+                      : 'Not sent'}
                   </strong>
                 </span>
                 {hbBooking?.holder && (
@@ -481,7 +560,36 @@ export const BookingDetailSheet = ({
                     Holder: <strong className="text-slate-800">{hbBooking.holder.name} {hbBooking.holder.surname}</strong>
                   </span>
                 )}
+                {booking.hotelBooking?.hotelConfirmationNumber && (
+                  <span className="text-slate-500">
+                    HCN: <strong className="font-mono text-emerald-700">{booking.hotelBooking.hotelConfirmationNumber}</strong>
+                    {booking.hotelBooking?.hcnSentAt && (
+                      <span className="text-slate-400"> (sent {new Date(booking.hotelBooking.hcnSentAt).toLocaleDateString()})</span>
+                    )}
+                  </span>
+                )}
               </div>
+
+              {(specialRequests || rateComments) && (
+                <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
+                  {specialRequests && (
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-0.5">
+                        Guest Remarks / Special Requests
+                      </span>
+                      <p className="text-slate-700 whitespace-pre-line">{specialRequests}</p>
+                    </div>
+                  )}
+                  {rateComments && (
+                    <div className="p-2.5 rounded-lg bg-amber-50/50 border border-amber-200/80">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block mb-0.5">
+                        Hotelbeds Rate Comments &amp; Taxes
+                      </span>
+                      <p className="text-amber-900 whitespace-pre-line">{rateComments}</p>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {cancellationPolicies.length > 0 && (
                 <div className="pt-2 border-t border-slate-100 space-y-1 text-xs">
