@@ -278,191 +278,220 @@ Response Code: ${paymentData.responseCode || 'N/A'}
   const isSuccess = paymentData.isSuccess;
   const isFailed = !isSuccess && (paymentData.status === 'failed' || paymentData.status === 'cancelled' || paymentData.status === 'expired');
   const StatusIcon = isSuccess ? CheckCircle : (isFailed ? XCircle : AlertCircle);
-  const iconWrapClass = isSuccess ? 'bg-emerald-100' : isFailed ? 'bg-red-100' : 'bg-amber-100';
-  const iconClass = isSuccess ? 'text-emerald-600' : isFailed ? 'text-red-600' : 'text-amber-600';
-  const headerBarClass = isSuccess ? 'bg-emerald-50 border-emerald-200' : isFailed ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200';
-  const badgeClass = isSuccess ? 'bg-emerald-100 text-emerald-800' : isFailed ? 'bg-red-100 text-red-800' : 'bg-amber-100 text-amber-800';
+  const iconWrapClass = isSuccess ? 'from-[#064e3b] via-[#065f46] to-[#047857]' : isFailed ? 'from-[#450a0a] via-[#7f1d1d] to-[#991b1b]' : 'from-[#451a03] via-[#92400e] to-[#b45309]';
+  const badgeToneClass = isSuccess ? 'bg-white/15 border-white/25 text-emerald-100' : isFailed ? 'bg-white/15 border-white/25 text-rose-100' : 'bg-white/15 border-white/25 text-amber-100';
+  const statusBadgeText = isSuccess ? 'Verified & Confirmed' : isFailed ? 'Payment Failed' : paymentData.status === 'verification_required' ? 'Sign In Required' : 'Pending Verification';
   const statusTitle = isSuccess ? 'Payment & Booking Confirmed!' :
                      isFailed ? 'Payment Failed' :
                      paymentData.status === 'verification_required' ? 'Verification Required' :
                      'Payment Verification Pending';
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <>
       <Header />
-      
-      <div className="container mx-auto px-4 py-8 pt-24 space-y-6">
-        {/* Status Header */}
-        <div className="text-center mb-4">
-          <div className={`inline-flex items-center justify-center w-14 h-14 ${iconWrapClass} rounded-2xl mb-3`}>
-            <StatusIcon className={`w-7 h-7 ${iconClass}`} />
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight mb-1.5">
-            {statusTitle}
-          </h1>
-          <p className="text-sm text-slate-600 max-w-2xl mx-auto">
-            {paymentData.responseMessage}
-          </p>
-        </div>
-
-        {/* Full Telitrip Editorial Voucher when paid & booking loaded */}
-        {isSuccess && verifiedBooking && (
-          <BookingVoucher booking={verifiedBooking} embedded={true} />
-        )}
-
-        {/* Payment Details Card (shown always for failed/pending, or compact transaction card when paid without booking record) */}
-        {(!isSuccess || !verifiedBooking) && (
-        <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          {/* Header */}
-          <div className={`px-6 py-4 border-b ${headerBarClass}`}>
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-slate-900">
-                Transaction Details
-              </h2>
-              <span className={`px-3 py-1 rounded-full text-xs font-bold ${badgeClass}`}>
-                Code: {paymentData.responseCode || 'N/A'}
-              </span>
-            </div>
-          </div>
-
-          {/* Details Grid */}
-          <div className="p-6 space-y-4">
-            {/* Row 1: Order & Transaction ID */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="flex items-start space-x-3">
-                <Receipt className="w-5 h-5 text-gray-400 mt-1" />
-                <div className="flex-1">
-                  <p className="text-sm font-medium text-gray-500">Order Number</p>
-                  <p className="text-lg font-mono text-gray-900 break-all">
-                    {paymentData.orderRefNumber || 'N/A'}
-                  </p>
-                  {paymentData.orderRefNumber && (
-                    <button
-                      onClick={() => copyToClipboard(paymentData.orderRefNumber)}
-                      className="mt-1 text-xs text-blue-600 hover:text-blue-800 flex items-center"
-                    >
-                      <Copy className="w-3 h-3 mr-1" />
-                      {copied ? 'Copied!' : 'Copy'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-start space-x-3">
-                <CreditCard className="w-5 h-5 text-gray-400 mt-1" />
-                <div className="flex-1">
-                  <p className="text-sm font-medium text-gray-500">Transaction ID</p>
-                  <p className="text-lg font-mono text-gray-900 break-all">
-                    {paymentData.transactionId || 'N/A'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Row 2: Payment Method & Amount */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t">
-              <div className="flex items-start space-x-3">
-                <CreditCard className="w-5 h-5 text-gray-400 mt-1" />
-                <div>
-                  <p className="text-sm font-medium text-gray-500">Payment Method</p>
-                  <p className="text-lg text-gray-900">
-                    {paymentData.paymentMethod}
-                  </p>
-                  {paymentData.cardMasked && (
-                    <p className="text-sm text-gray-500">
-                      {paymentData.cardMasked}
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex items-start space-x-3">
-                <div className="w-5 h-5 text-gray-400 mt-1 flex items-center justify-center text-sm font-bold">₨</div>
-                <div>
-                  <p className="text-sm font-medium text-gray-500">Amount</p>
-                  <p className="text-lg font-bold text-gray-900">
-                    {paymentData.displayAmount}
-                  </p>
-                  {paymentData.discountedAmount !== '0' && (
-                    <p className="text-sm text-green-600">
-                      Discount: {paymentData.currency} {paymentData.discountedAmount}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Row 3: Timestamp */}
-            <div className="pt-4 border-t">
-              <div className="flex items-start space-x-3">
-                <Calendar className="w-5 h-5 text-gray-400 mt-1" />
-                <div>
-                  <p className="text-sm font-medium text-gray-500">Transaction Time</p>
-                  <p className="text-lg text-gray-900">
-                    {new Date(paymentData.timestamp).toLocaleString()}
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        )}
-
-        {/* Action Buttons */}
-        <div className="max-w-4xl mx-auto flex flex-col sm:flex-row gap-3 pt-2">
-          <button
-            onClick={handleGoHome}
-            className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-slate-900 text-white rounded-xl hover:bg-slate-800 transition-colors text-sm font-bold cursor-pointer"
-          >
-            <Home className="w-4 h-4" />
-            <span>Go to Home</span>
-          </button>
-
-          {isSuccess && (
+      <div className="pt-20 min-h-screen bg-slate-50 flex flex-col justify-between">
+        <div className={`w-full mx-auto px-4 py-10 md:py-14 space-y-6 ${isSuccess && verifiedBooking ? 'max-w-5xl' : 'max-w-xl'}`}>
+          {/* Full Telitrip Editorial Voucher when paid & booking loaded */}
+          {isSuccess && verifiedBooking ? (
             <>
+              <div className={`rounded-2xl bg-gradient-to-r ${iconWrapClass} px-6 py-6 text-white text-center shadow-xs`}>
+                <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold uppercase tracking-wider mb-3 ${badgeToneClass}`}>
+                  <StatusIcon className="w-3.5 h-3.5" />
+                  <span>{statusBadgeText}</span>
+                </div>
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                  {statusTitle}
+                </h1>
+                <p className="text-sm text-white/90 mt-2 max-w-xl mx-auto">
+                  {paymentData.responseMessage}
+                </p>
+              </div>
+              <BookingVoucher booking={verifiedBooking} embedded={true} />
+            </>
+          ) : (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              {/* Top Status Strip */}
+              <div className={`bg-gradient-to-r ${iconWrapClass} px-6 py-7 text-white text-center`}>
+                <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-bold uppercase tracking-wider mb-3 ${badgeToneClass}`}>
+                  <StatusIcon className="w-3.5 h-3.5" />
+                  <span>{statusBadgeText}</span>
+                </div>
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                  {statusTitle}
+                </h1>
+                <p className="text-sm text-white/90 mt-2 max-w-md mx-auto leading-relaxed">
+                  {paymentData.responseMessage}
+                </p>
+              </div>
+
+              <div className="p-6 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Order Reference
+                      </span>
+                      {paymentData.orderRefNumber && (
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(paymentData.orderRefNumber)}
+                          className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                          title="Copy order reference"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-xs sm:text-sm font-bold font-mono text-slate-900 mt-1.5 break-all tabular-nums">
+                      {paymentData.orderRefNumber || 'N/A'}
+                    </p>
+                    {copied && <span className="text-[10px] text-emerald-600 font-semibold">Copied!</span>}
+                  </div>
+
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 sm:text-right">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                      Amount
+                    </span>
+                    <p className="text-xl font-black text-slate-900 mt-1 tabular-nums">
+                      {paymentData.displayAmount}
+                    </p>
+                    {paymentData.discountedAmount !== '0' && (
+                      <p className="text-[11px] font-semibold text-emerald-600">
+                        Discount: {paymentData.currency} {paymentData.discountedAmount}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <CreditCard className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <span className="text-slate-400 block font-medium">Payment Method</span>
+                      <span className="font-bold text-slate-900 block mt-0.5">
+                        {paymentData.paymentMethod}
+                      </span>
+                      {paymentData.cardMasked && (
+                        <span className="text-[11px] font-mono text-slate-500 block">
+                          {paymentData.cardMasked}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Calendar className="w-4 h-4 text-slate-400 mt-0.5 shrink-0" />
+                    <div className="min-w-0">
+                      <span className="text-slate-400 block font-medium">Transaction Time</span>
+                      <span className="font-bold text-slate-900 block mt-0.5 tabular-nums">
+                        {new Date(paymentData.timestamp).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                  {paymentData.transactionId && (
+                    <div className="sm:col-span-2 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                      <span className="text-slate-400 font-medium">Transaction ID</span>
+                      <span className="font-mono font-semibold text-slate-900 break-all tabular-nums">
+                        {paymentData.transactionId}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                  {isSuccess ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleGoToDashboard}
+                        className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] hover:from-[#1d4ed8] hover:to-[#1e40af] text-white font-bold text-sm flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer"
+                      >
+                        <Receipt className="w-4 h-4" />
+                        <span>View My Bookings</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadReceipt}
+                        className="flex-1 py-3 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>Download Receipt</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleRetry}
+                        className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] hover:from-[#1d4ed8] hover:to-[#1e40af] text-white font-bold text-sm flex items-center justify-center gap-2 transition-transform active:scale-[0.98] cursor-pointer"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                        <span>Return to Checkout</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleGoToDashboard}
+                        className="flex-1 py-3 px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                      >
+                        <Receipt className="w-4 h-4" />
+                        <span>My Bookings</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleGoHome}
+                    className="py-2.5 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Home className="w-3.5 h-3.5" />
+                    <span>Home</span>
+                  </button>
+                  <a
+                    href="https://wa.me/923000347881"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="py-2.5 px-3 rounded-xl border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50 text-emerald-700 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>WhatsApp Support</span>
+                  </a>
+                </div>
+              </div>
+
+              <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-center gap-2 text-[11px] text-slate-500">
+                <span>Need help? Contact Telitrip Support at +92 300 0347881</span>
+              </div>
+            </div>
+          )}
+
+          {/* Action bar below embedded voucher */}
+          {isSuccess && verifiedBooking && (
+            <div className="max-w-4xl mx-auto flex flex-col sm:flex-row gap-3 pt-2">
               <button
+                type="button"
                 onClick={handleGoToDashboard}
-                className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-bold cursor-pointer"
+                className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-[#2563eb] to-[#1d4ed8] hover:from-[#1d4ed8] hover:to-[#1e40af] text-white rounded-xl transition-transform active:scale-[0.98] text-sm font-bold cursor-pointer"
               >
                 <Receipt className="w-4 h-4" />
                 <span>View My Bookings</span>
               </button>
-              {!verifiedBooking && (
-                <button
-                  onClick={handleDownloadReceipt}
-                  className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-slate-600 text-white rounded-xl hover:bg-slate-700 transition-colors text-sm font-bold cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Download Receipt</span>
-                </button>
-              )}
-            </>
-          )}
-
-          {!isSuccess && (
-            <button
-              onClick={handleRetry}
-              className="flex-1 flex items-center justify-center space-x-2 px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors text-sm font-bold cursor-pointer"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>Return to Checkout</span>
-            </button>
+              <button
+                type="button"
+                onClick={handleGoHome}
+                className="flex-1 flex items-center justify-center gap-2 px-6 py-3 bg-white border border-slate-200 text-slate-800 rounded-xl hover:bg-slate-50 transition-colors text-sm font-bold cursor-pointer"
+              >
+                <Home className="w-4 h-4" />
+                <span>Back to Home</span>
+              </button>
+            </div>
           )}
         </div>
-
-        {/* Debug Info (only show in development) */}
-        {import.meta.env.MODE === 'development' && (
-          <div className="max-w-2xl mx-auto mt-8 bg-gray-100 rounded-lg p-4">
-            <h3 className="font-semibold text-gray-800 mb-2">Debug Information</h3>
-            <pre className="text-xs text-gray-600 overflow-auto">
-              {JSON.stringify(paymentData, null, 2)}
-            </pre>
-          </div>
-        )}
+        <Footer />
       </div>
-      
-      <Footer />
-    </div>
+    </>
   );
 };
 

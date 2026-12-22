@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Sheet, SheetContent, SheetTitle, SheetDescription
-} from '../ui/sheet';
+  Dialog, DialogContent, DialogTitle, DialogDescription
+} from '../ui/dialog';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { getBookingStatusConfig, getPaymentStatusConfig } from '../../lib/stateMachines';
@@ -231,14 +231,13 @@ export const BookingDetailSheet = ({
   };
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
-        side="right"
-        className="w-full sm:max-w-2xl overflow-hidden p-0 flex flex-col bg-white"
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="w-full max-w-3xl max-h-[90vh] overflow-hidden p-0 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl"
       >
         {/* Sticky Header */}
         <div className="p-5 pb-0 border-b border-slate-200 bg-slate-50/80 shrink-0">
-          <div className="flex items-start justify-between gap-4 pr-6">
+          <div className="flex items-start justify-between gap-4 pr-8">
             <div className="min-w-0">
               <div className="flex items-center gap-2 mb-1.5 flex-wrap">
                 <button
@@ -277,13 +276,13 @@ export const BookingDetailSheet = ({
                   </span>
                 )}
               </div>
-              <SheetTitle className="text-lg font-extrabold text-slate-900 tracking-tight truncate">
+              <DialogTitle className="text-lg font-extrabold text-slate-900 tracking-tight truncate">
                 {hotelName}
-              </SheetTitle>
-              <SheetDescription className="text-xs text-slate-500 mt-0.5 truncate">
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500 mt-0.5 truncate">
                 {guest.name}
                 {guest.email ? ` • ${guest.email}` : ''}
-              </SheetDescription>
+              </DialogDescription>
             </div>
 
             {onOpenVoucher && (
@@ -338,6 +337,7 @@ export const BookingDetailSheet = ({
         <div className="p-5 space-y-5 flex-1 overflow-y-auto text-sm text-slate-700">
           {activeTab === 'overview' && (
             <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Guest Information */}
               <div className="rounded-xl border border-slate-200/90 p-4 bg-white shadow-2xs">
                 <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-1.5">
@@ -408,6 +408,7 @@ export const BookingDetailSheet = ({
                     <span className="font-semibold text-slate-900">{roomName}</span>
                   </div>
                 </div>
+              </div>
               </div>
 
               {/* Financial Breakdown */}
@@ -985,8 +986,8 @@ export const BookingDetailSheet = ({
             </div>
           )}
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 };
 

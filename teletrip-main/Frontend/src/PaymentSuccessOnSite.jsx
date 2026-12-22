@@ -1,8 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Clock, Calendar, CreditCard, Home, FileText,
-  Lock, ArrowRight, ShieldCheck
+  Lock, ArrowRight, ShieldCheck, Copy, Check, MessageCircle
 } from 'lucide-react';
 import Header from './components/Header';
 import Footer from './components/Footer';
@@ -31,10 +31,19 @@ const PaymentSuccessOnSite = () => {
     return parsed.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   };
 
+  const [copied, setCopied] = useState(false);
   const displayRef = bookingReference || bookingDetails.bookingReference || bookingId || 'Pending';
   const checkoutBookingTarget = bookingId || bookingReference;
   const checkInDate = bookingDetails.checkIn || bookingDetails.pickupDate;
   const checkOutDate = bookingDetails.checkOut || bookingDetails.pickupDate;
+
+  const handleCopyRef = () => {
+    if (!displayRef || displayRef === 'Pending') return;
+    navigator.clipboard.writeText(String(displayRef)).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    });
+  };
 
   return (
     <>
@@ -61,10 +70,22 @@ const PaymentSuccessOnSite = () => {
               {/* Booking Reference & Amount Due */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Booking Reference
-                  </span>
-                  <p className="text-lg font-extrabold font-mono text-slate-900 mt-1 break-all">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Booking Reference
+                    </span>
+                    {displayRef !== 'Pending' && (
+                      <button
+                        type="button"
+                        onClick={handleCopyRef}
+                        className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                        title="Copy booking reference"
+                      >
+                        {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-lg font-extrabold font-mono text-slate-900 mt-1 break-all tabular-nums">
                     {displayRef}
                   </p>
                 </div>
@@ -107,7 +128,7 @@ const PaymentSuccessOnSite = () => {
                 <div className="text-xs text-amber-900 leading-relaxed">
                   <strong className="block font-bold mb-0.5">Voucher & Full Details Locked Until Payment</strong>
                   <span>
-                    Property details, room confirmation, and your official Telitrip voucher will become available immediately after online payment is completed. Live room availability & rates will be re-verified at checkout.
+                    Property details, room confirmation, and your official Telitrip voucher will unlock immediately once online payment is completed. Your room and rate are locked until your payment deadline.
                   </span>
                 </div>
               </div>
@@ -146,9 +167,20 @@ const PaymentSuccessOnSite = () => {
               </div>
             </div>
 
-            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-center gap-2 text-[11px] text-slate-500">
-              <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
-              <span>Need help? Contact Telitrip Support at +92 300 0347881</span>
+            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-center gap-3 text-[11px] text-slate-500 flex-wrap">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
+                Need help? +92 300 0347881
+              </span>
+              <a
+                href="https://wa.me/923000347881"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-emerald-700 hover:text-emerald-800"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                WhatsApp Support
+              </a>
             </div>
           </div>
         </div>
