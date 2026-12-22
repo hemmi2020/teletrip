@@ -335,11 +335,14 @@ export const BookingDetailSheet = ({
               <div className="p-2.5 rounded-lg bg-white border border-slate-200">
                 <span className="text-slate-400 block text-[11px]">Real Hotelbeds Cancellation Deadline:</span>
                 <span className="font-bold text-slate-900">
-                  {booking.hotelbedsCancellationDeadline
-                    ? new Date(booking.hotelbedsCancellationDeadline).toLocaleString()
-                    : (booking.hotelBooking?.rooms?.[0]?.cancellationPolicies?.[0]?.from
-                      ? new Date(booking.hotelBooking.rooms[0].cancellationPolicies[0].from).toLocaleString()
-                      : 'Not specified / NRF')}
+                  {(() => {
+                    const dl =
+                      booking.hotelbedsCancellationDeadline ||
+                      booking.hotelBooking?.rooms?.[0]?.cancellationPolicies?.[0]?.from ||
+                      booking.backup?.hotelbedsBookingData?.booking?.hotel?.rooms?.[0]?.rates?.[0]?.cancellationPolicies?.[0]?.from ||
+                      null;
+                    return dl ? new Date(dl).toLocaleString() : 'Not specified / NRF';
+                  })()}
                 </span>
               </div>
               <div className="p-2.5 rounded-lg bg-white border border-slate-200">

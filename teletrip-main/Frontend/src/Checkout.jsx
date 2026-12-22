@@ -840,10 +840,13 @@ const Checkout = () => {
       let roomsWithFreshKeys = [];
       let freshPrimaryRateKey = validatedRateKeys[firstItem?.rateKey] || firstItem?.rateKey;
       let activeQuoteId = serverQuoteId;
-      let verifiedAmount = Math.round(parseFloat(totalAmount) || 0);
+      let verifiedAmount = Math.round(
+        parseFloat(totalAmount) || (isConfirmedReservedBooking ? existingBookingSavedTotal : 0) || 0
+      );
 
       // Step 1 (Hotels): Strictly validate live rates via checkRate BEFORE creating booking/payment
-      if (!isActivity && !isTransfer) {
+      // Skip CheckRate for reserved bookings already confirmed on Hotelbeds
+      if (!isActivity && !isTransfer && !isConfirmedReservedBooking) {
         const hotelItems = checkoutItems.filter(
           (item) => item.type !== 'activity' && item.type !== 'transfer' && item.rateKey
         );
