@@ -852,6 +852,90 @@ const defaultTemplateDefinitions = [
     sampleData: { bookingReference: 'H17950012ABCD', paymentId: 'PAY-999111', customerEmail: 'ahmed@example.com', hotelName: 'Landmark Grand Hotel', totalAmount: 'PKR 45,000', errorMessage: 'Rate allotment timeout during confirmation' },
     isDefault: true,
     isActive: true
+  },
+  {
+    slug: 'email_verification_otp',
+    name: 'Email Verification OTP',
+    category: 'security',
+    subject: '{{otp}} is your Telitrip email verification code',
+    htmlContent: wrapInBrand(`
+      <h2 style="margin:0 0 10px;color:#0f172a;font-size:20px;">Verify your email address</h2>
+      <p style="margin:0 0 18px;color:#475569;font-size:14px;line-height:1.5;">
+        Hi {{firstName}}, use the 6-digit verification code below to verify your Telitrip account and unlock Pay-on-Site / free-cancellation reservations.
+      </p>
+      <div style="text-align:center;padding:18px;background:#f1f5f9;border-radius:12px;margin-bottom:18px;">
+        <span style="font-size:32px;font-weight:800;letter-spacing:8px;color:#042770;font-family:monospace;">{{otp}}</span>
+      </div>
+      <p style="margin:0;color:#64748b;font-size:12px;line-height:1.5;">
+        This code expires in <strong>10 minutes</strong>. If you did not request this code, you can safely ignore this email.
+      </p>
+    `, 'Account Verification'),
+    textContent: 'Hi {{firstName}}, your Telitrip email verification code is {{otp}}. It expires in 10 minutes.',
+    variables: [
+      { key: 'firstName', description: 'User first name', required: false, defaultValue: 'Traveler' },
+      { key: 'otp', description: '6-digit verification code', required: true, defaultValue: '123456' }
+    ],
+    sampleData: { firstName: 'Ahmed', otp: '482910' },
+    isDefault: true,
+    isActive: true
+  },
+  {
+    slug: 'auto_cancel_warning',
+    name: 'Unpaid Booking Expiry Warning (24h)',
+    category: 'booking',
+    subject: 'Action Required: Booking {{bookingReference}} will auto-cancel on {{autoCancelAt}}',
+    htmlContent: wrapInBrand(`
+      <h2 style="margin:0 0 10px;color:#b91c1c;font-size:20px;">Payment Deadline Approaching</h2>
+      <p style="margin:0 0 14px;color:#334155;font-size:14px;line-height:1.5;">
+        Hi {{guestName}}, your unpaid reservation for <strong>{{hotelName}}</strong> (Ref: <strong>{{bookingReference}}</strong>) is approaching its cancellation deadline. If payment is not completed in time, it will be <strong>cancelled automatically</strong>.
+      </p>
+      <div style="background:#fef2f2;border:1px solid #fee2e2;border-radius:10px;padding:14px;font-size:13px;color:#7f1d1d;margin-bottom:16px;">
+        <div><strong>Telitrip Auto-Cancel Time:</strong> {{autoCancelAt}}</div>
+        <div style="margin-top:4px;"><strong>Hotelbeds Real Cancellation Deadline:</strong> {{hotelbedsDeadline}}</div>
+      </div>
+      ${ctaButton('Pay Now in Dashboard', '{{dashboardUrl}}')}
+    `, 'Payment Reminder'),
+    textContent: 'Action Required: Booking {{bookingReference}} ({{hotelName}}) will auto-cancel on {{autoCancelAt}}. Hotelbeds deadline: {{hotelbedsDeadline}}.',
+    variables: [
+      { key: 'guestName', description: 'Guest full name', required: false, defaultValue: 'Traveler' },
+      { key: 'bookingReference', description: 'Booking reference', required: true, defaultValue: '' },
+      { key: 'hotelName', description: 'Hotel name', required: true, defaultValue: '' },
+      { key: 'autoCancelAt', description: 'Telitrip auto-cancel timestamp', required: true, defaultValue: '' },
+      { key: 'hotelbedsDeadline', description: 'Real Hotelbeds free-cancellation deadline', required: false, defaultValue: 'Not specified' },
+      { key: 'dashboardUrl', description: 'Account dashboard link', required: false, defaultValue: 'https://telitrip.com/account' }
+    ],
+    sampleData: { guestName: 'Ahmed Khan', bookingReference: '220-1234567', hotelName: 'Landmark Grand Hotel', autoCancelAt: '24 Dec 2026, 02:00 PM PKT', hotelbedsDeadline: '24 Dec 2026, 04:00 PM PKT', dashboardUrl: 'https://telitrip.com/account' },
+    isDefault: true,
+    isActive: true
+  },
+  {
+    slug: 'auto_cancel_warning_urgent',
+    name: 'Unpaid Booking Final Warning (2h)',
+    category: 'booking',
+    subject: 'FINAL WARNING (2h left): Booking {{bookingReference}} will auto-cancel on {{autoCancelAt}}',
+    htmlContent: wrapInBrand(`
+      <h2 style="margin:0 0 10px;color:#b91c1c;font-size:20px;">Final Reminder: Payment Due in ~2 Hours</h2>
+      <p style="margin:0 0 14px;color:#334155;font-size:14px;line-height:1.5;">
+        Hi {{guestName}}, your unpaid reservation for <strong>{{hotelName}}</strong> (Ref: <strong>{{bookingReference}}</strong>) will be <strong>automatically cancelled in about 2 hours</strong> if payment is not received.
+      </p>
+      <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:14px;font-size:13px;color:#7f1d1d;margin-bottom:16px;">
+        <div><strong>Telitrip Auto-Cancel Time:</strong> {{autoCancelAt}}</div>
+        <div style="margin-top:4px;"><strong>Hotelbeds Real Cancellation Deadline:</strong> {{hotelbedsDeadline}}</div>
+      </div>
+      ${ctaButton('Complete Payment Now', '{{dashboardUrl}}')}
+    `, 'Urgent Payment Reminder'),
+    textContent: 'FINAL WARNING: Booking {{bookingReference}} ({{hotelName}}) will auto-cancel on {{autoCancelAt}}. Hotelbeds deadline: {{hotelbedsDeadline}}.',
+    variables: [
+      { key: 'guestName', description: 'Guest full name', required: false, defaultValue: 'Traveler' },
+      { key: 'bookingReference', description: 'Booking reference', required: true, defaultValue: '' },
+      { key: 'hotelName', description: 'Hotel name', required: true, defaultValue: '' },
+      { key: 'autoCancelAt', description: 'Telitrip auto-cancel timestamp', required: true, defaultValue: '' },
+      { key: 'hotelbedsDeadline', description: 'Real Hotelbeds free-cancellation deadline', required: false, defaultValue: 'Not specified' },
+      { key: 'dashboardUrl', description: 'Account dashboard link', required: false, defaultValue: 'https://telitrip.com/account' }
+    ],
+    sampleData: { guestName: 'Ahmed Khan', bookingReference: '220-1234567', hotelName: 'Landmark Grand Hotel', autoCancelAt: '24 Dec 2026, 02:00 PM PKT', hotelbedsDeadline: '24 Dec 2026, 04:00 PM PKT', dashboardUrl: 'https://telitrip.com/account' },
+    isDefault: true,
+    isActive: true
   }
 ];
 

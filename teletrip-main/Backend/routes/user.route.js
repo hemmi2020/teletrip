@@ -7,6 +7,7 @@ const authMiddleware = require('../middlewares/auth.middleware');
 const { validateRequest } = require('../middlewares/validation.middleware');
 const userModel = require('../models/user.model');
 const { verifyGoogleIdToken } = require('../utils/googleAuth.util');
+const { issueAndSendEmailOtp, verifyEmailOtpForUser } = require('../utils/emailOtp.util');
 
 // Strict brute-force protection on authentication & sensitive account endpoints
 const authLimiter = rateLimit({
@@ -159,6 +160,37 @@ router.post('/google-auth', authLimiter, async (req, res) => {
 
 router.get('/profile', authMiddleware.authUser, userController.getUserProfile);
 router.post('/logout', authMiddleware.authUser, userController.logoutUser);
+
+// Email OTP Verification
+router.post('/send-email-otp', authLimiter, authMiddleware.authUser, async (req, res) => {
+  try {
+    const user = await userModel.findById(req.user._id);
+    const result = await issueAndSendEmailOtp(user);
+    return res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    return res.status(err.statusCode || 500).json({
+      success: false,
+      message: err.message || 'Failed to send verification code.'
+    });
+  }
+});
+
+router.post('/verify-email-otp', authLimiter, authMiddleware.authUser, async (req, res) => {
+  try {
+    const user = await userModel.findById(req.user._id);
+    const result = await verifyEmailOtpForUser(user, req.body?.otp);
+    return res.status(200).json({
+      success: true,
+      message: result.alreadyVerified ? 'Email is already verified.' : 'Email verified successfully!',
+      user: result.user.toJSON ? result.user.toJSON() : result.user
+    });
+  } catch (err) {
+    return res.status(err.statusCode || 400).json({
+      success: false,
+      message: err.message || 'Invalid verification code.'
+    });
+  }
+});
 
 // Dashboard profile & bookings routes
 router.put(

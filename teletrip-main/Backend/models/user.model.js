@@ -200,6 +200,18 @@ profilePicture: {
   
   emailVerificationToken: String,
   emailVerificationExpires: Date,
+  emailVerificationOtpHash: String,
+  emailVerificationOtpExpires: Date,
+  emailVerificationOtpAttempts: { type: Number, default: 0 },
+  emailVerificationOtpLastSentAt: Date,
+
+  // Per-user Pay-on-Site / free booking restrictions (Admin CMS controlled)
+  bookingRestrictions: {
+    payOnSiteAllowed: { type: Boolean, default: true },
+    maxUnpaidBookings: { type: Number, default: null }, // null = use global default
+    autoCancelDaysOverride: { type: Number, default: null }, // null = use global default
+    restrictionNote: { type: String, default: '' }
+  },
   
   phoneVerificationCode: String,
   phoneVerificationExpires: Date,
@@ -736,6 +748,9 @@ userSchema.methods.toJSON = function() {
   delete userObject.passwordResetToken;
   delete userObject.passwordResetExpires;
   delete userObject.emailVerificationToken;
+  delete userObject.emailVerificationOtpHash;
+  delete userObject.emailVerificationOtpExpires;
+  delete userObject.emailVerificationOtpAttempts;
   delete userObject.phoneVerificationCode;
   delete userObject.twoFactorSecret;
   delete userObject.twoFactorBackupCodes;

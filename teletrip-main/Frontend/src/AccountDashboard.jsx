@@ -1,6 +1,7 @@
 import React, { useState, useContext, useEffect, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import PushOptInBanner from './components/PushOptInBanner';
+import EmailOtpVerificationCard from './components/EmailOtpVerificationCard';
 import {
   isPushSupported,
   getCurrentPushSubscription,
@@ -788,8 +789,58 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
           </>
         )}
 
+        {/* Auto-cancel & real cancellation deadlines for unpaid bookings */}
+        {isUnpaidLocked && (booking.autoCancelAt || booking.hotelbedsCancellationDeadline) && (
+          <div className="mb-3 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
+            {booking.autoCancelAt && (() => {
+              const msLeft = new Date(booking.autoCancelAt).getTime() - Date.now();
+              const isExpired = msLeft <= 0;
+              const days = Math.floor(msLeft / (1000 * 60 * 60 * 24));
+              const hours = Math.floor((msLeft % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+              const mins = Math.floor((msLeft % (1000 * 60 * 60)) / (1000 * 60));
+              const countdownText = isExpired
+                ? 'Deadline passed'
+                : days > 0
+                  ? `${days}d ${hours}h left to pay`
+                  : `${hours}h ${mins}m left to pay`;
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 font-semibold">
+                    <Clock className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                    <span>
+                      Auto-cancel deadline:{' '}
+                      {new Date(booking.autoCancelAt).toLocaleString(undefined, {
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </p>
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${isExpired ? 'bg-red-200 text-red-900' : 'bg-red-600 text-white'}`}>
+                    {countdownText}
+                  </span>
+                </div>
+              );
+            })()}
+            {booking.hotelbedsCancellationDeadline && (
+              <p className="text-[11px] text-red-700 pl-5">
+                Hotel free-cancellation deadline:{' '}
+                {new Date(booking.hotelbedsCancellationDeadline).toLocaleString(undefined, {
+                  year: 'numeric',
+                  month: 'short',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="flex flex-wrap justify-end gap-2.5">
-          {!isUnpaidLocked && (
+          {!isUnpaidLocked ? (
             <button
               type="button"
               onClick={() => setShowDetails(!showDetails)}
@@ -798,8 +849,18 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
               <Eye className="w-4 h-4" />
               <span>{showDetails ? 'Hide Details' : 'View Details'}</span>
             </button>
+          ) : (
+            <button
+              type="button"
+              disabled
+              title="Complete payment to unlock full details, voucher, and other options"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm text-slate-400 border border-slate-200 bg-slate-50 rounded-lg font-medium cursor-not-allowed opacity-70"
+            >
+              <Eye className="w-4 h-4" />
+              <span>Details Locked</span>
+            </button>
           )}
-          {isPaidBooking && onVoucher && (
+          {isPaidBooking && onVoucher ? (
             <button
               type="button"
               onClick={() => onVoucher(booking)}
@@ -808,18 +869,28 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
               <Download className="w-4 h-4" />
               <span>Voucher</span>
             </button>
-          )}
+          ) : isUnpaidLocked ? (
+            <button
+              type="button"
+              disabled
+              title="Voucher is available only after payment is completed"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm text-slate-400 border border-slate-200 bg-slate-50 rounded-lg font-medium cursor-not-allowed opacity-70"
+            >
+              <Download className="w-4 h-4" />
+              <span>Voucher (Paid Only)</span>
+            </button>
+          ) : null}
           {isUnpaidLocked && (
             <button
               type="button"
               onClick={() => onPayNow(booking)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-semibold cursor-pointer shadow-sm"
             >
               <DollarSign className="w-4 h-4" />
               <span>Pay Now</span>
             </button>
           )}
-          {canCancel && (
+          {canCancel && isPaidBooking && (
             <button
               type="button"
               onClick={() => onCancelRequest(booking)}
@@ -837,27 +908,103 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
           )}
         </div>
 
-        {showDetails && (
+        {showDetails && !isUnpaidLocked && (
           <div className="mt-4 pt-4 border-t border-slate-200 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs sm:text-sm">
+            {/* Hotel & Reference */}
+            <div className="bg-slate-50 rounded-lg p-3.5 border border-slate-200/70 space-y-1">
+              <h5 className="font-bold text-slate-900 mb-1.5">Hotel &amp; Confirmation</h5>
+              <p className="text-slate-800 font-semibold">{booking.hotelBooking?.hotelName || 'Hotel Booking'}</p>
+              {(booking.hotelBooking?.hotelAddress?.fullAddress || booking.hotelBooking?.hotelAddress?.city) && (
+                <p className="text-slate-600 text-xs">
+                  {booking.hotelBooking?.hotelAddress?.fullAddress || [booking.hotelBooking?.hotelAddress?.street, booking.hotelBooking?.hotelAddress?.city, booking.hotelBooking?.hotelAddress?.country].filter(Boolean).join(', ')}
+                </p>
+              )}
+              {booking.hotelBooking?.hotelPhone && (
+                <p className="text-slate-600 text-xs">Phone: {booking.hotelBooking.hotelPhone}</p>
+              )}
+              <p className="text-slate-700 text-xs pt-1">
+                Reference: <span className="font-mono font-bold text-slate-900">{booking.bookingReference}</span>
+              </p>
+              {booking.hotelBooking?.confirmationNumber && (
+                <p className="text-slate-700 text-xs">
+                  Supplier Ref: <span className="font-mono font-semibold text-blue-700">{booking.hotelBooking.confirmationNumber}</span>
+                </p>
+              )}
+              {booking.backup?.hotelbedsBookingData?.booking?.hotel?.hotelConfirmationNumber && (
+                <p className="text-emerald-700 text-xs font-semibold">
+                  Hotel Confirmation (HCN): {booking.backup.hotelbedsBookingData.booking.hotel.hotelConfirmationNumber}
+                </p>
+              )}
+            </div>
+
+            {/* Guest & Stay */}
+            <div className="bg-slate-50 rounded-lg p-3.5 border border-slate-200/70 space-y-1">
+              <h5 className="font-bold text-slate-900 mb-1.5">Guest &amp; Stay Details</h5>
+              <p className="text-slate-800 font-semibold">
+                {booking.guestInfo?.primaryGuest?.firstName} {booking.guestInfo?.primaryGuest?.lastName}
+              </p>
+              {booking.guestInfo?.primaryGuest?.email && (
+                <p className="text-slate-600 text-xs">{booking.guestInfo.primaryGuest.email}</p>
+              )}
+              {booking.guestInfo?.primaryGuest?.phone && (
+                <p className="text-slate-600 text-xs">{booking.guestInfo.primaryGuest.phone}</p>
+              )}
+              <p className="text-slate-700 text-xs pt-1">
+                Check-in:{' '}
+                <span className="font-semibold">
+                  {booking.hotelBooking?.checkIn ? new Date(booking.hotelBooking.checkIn).toLocaleDateString() : 'N/A'}
+                </span>
+                {' • '}Check-out:{' '}
+                <span className="font-semibold">
+                  {booking.hotelBooking?.checkOut ? new Date(booking.hotelBooking.checkOut).toLocaleDateString() : 'N/A'}
+                </span>
+              </p>
+              <p className="text-slate-700 text-xs">
+                Duration: <span className="font-semibold">{booking.hotelBooking?.nights || booking.travelDates?.duration || 1} Night(s)</span>
+              </p>
+              {booking.hotelBooking?.remark && (
+                <p className="text-slate-600 text-xs pt-1 italic">Note: {booking.hotelBooking.remark}</p>
+              )}
+            </div>
+
+            {/* Rooms */}
             {booking.hotelBooking?.rooms?.map((room, idx) => (
-              <div key={idx} className="bg-slate-50 rounded-lg p-3 border border-slate-100">
-                <h5 className="font-bold text-slate-900 mb-1">Room {idx + 1}</h5>
-                <p className="text-slate-700">{room.roomName}</p>
-                <p className="text-slate-500 text-xs">{room.boardName}</p>
-                <p className="text-slate-900 font-semibold mt-1">
+              <div key={idx} className="bg-slate-50 rounded-lg p-3.5 border border-slate-200/70">
+                <h5 className="font-bold text-slate-900 mb-1">Room {idx + 1}: {room.roomName}</h5>
+                <p className="text-slate-600 text-xs">Board: {room.boardName || 'Room Only'}</p>
+                {room.rateClass && (
+                  <p className="text-slate-600 text-xs">Rate Type: {room.rateClass === 'NRF' ? 'Non-Refundable' : 'Refundable'}</p>
+                )}
+                <p className="text-slate-900 font-semibold text-xs mt-1">
                   {room.adults} Adult(s){room.children > 0 && ` • ${room.children} Child(ren)`}
                 </p>
+                {room.rateComments && (
+                  <p className="text-[11px] text-slate-500 mt-1.5 border-t border-slate-200 pt-1.5">{room.rateComments}</p>
+                )}
               </div>
             ))}
-            <div className="bg-slate-50 rounded-lg p-3 border border-slate-100">
-              <h5 className="font-bold text-slate-900 mb-1">Payment</h5>
-              <p className="text-slate-700">
-                Method: {booking.hotelBooking?.rooms?.[0]?.paymentType === 'AT_WEB' ? 'Card (Online)' : 'Pay at Office'}
+
+            {/* Payment & Cancellation */}
+            <div className="bg-slate-50 rounded-lg p-3.5 border border-slate-200/70 space-y-1">
+              <h5 className="font-bold text-slate-900 mb-1.5">Payment &amp; Policy</h5>
+              <p className="text-slate-700 text-xs">
+                Method: <span className="font-semibold">{booking.payment?.method === 'pay_on_site' ? 'Pay on Site' : 'Online Payment (Card / HBL)'}</span>
               </p>
-              <p className="text-slate-700">
-                Status:{' '}
-                {isPaidBooking ? 'Paid' : booking.status === 'pending' ? 'Awaiting Payment' : booking.status}
+              <p className="text-slate-700 text-xs">
+                Payment Status:{' '}
+                <span className="font-semibold text-emerald-700">
+                  {isPaidBooking ? 'Paid' : booking.status === 'pending' ? 'Awaiting Payment' : booking.status}
+                </span>
               </p>
+              <p className="text-slate-700 text-xs">
+                Total Paid: <span className="font-bold text-slate-900">{convertPKR(booking.pricing?.totalAmount || booking.totalAmount || 0)}</span>
+              </p>
+              {booking.hotelbedsCancellationDeadline && (
+                <p className="text-slate-600 text-xs pt-1">
+                  Free cancellation until:{' '}
+                  <span className="font-semibold">{new Date(booking.hotelbedsCancellationDeadline).toLocaleString()}</span>
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -2767,6 +2914,22 @@ const AccountDashboard = () => {
                       </p>
                     </div>
                   </div>
+                  <EmailOtpVerificationCard
+                    email={profile?.email || user?.email}
+                    isVerified={Boolean(profile?.isEmailVerified)}
+                    onVerified={(updatedUser) => {
+                      if (updatedUser) {
+                        setProfile(prev => ({ ...prev, ...updatedUser, isEmailVerified: true }));
+                        if (setUser) setUser(prev => ({ ...prev, ...updatedUser, isEmailVerified: true }));
+                        try {
+                          const existing = JSON.parse(localStorage.getItem('userData') || '{}');
+                          localStorage.setItem('userData', JSON.stringify({ ...existing, isEmailVerified: true }));
+                        } catch { /* ignore */ }
+                      } else {
+                        setProfile(prev => ({ ...prev, isEmailVerified: true }));
+                      }
+                    }}
+                  />
                 </div>
 
                 {/* Change / Set Password */}

@@ -18,6 +18,12 @@ const hotelbedsTransfersService = require('../services/hotelbedsTransfersService
 const activitiesService = require('../services/activities.service');
 const PricingEngine = require('../services/pricingEngine.service');
 const currencyService = require('../services/currency.service');
+const {
+  getBookingPolicySettings,
+  getEffectiveUserBookingPolicy,
+  analyzeCancellationPolicy,
+  computeAutoCancelAt
+} = require('../utils/bookingRules.util');
 
 // HBLPay Configuration - Strictly read from environment (no hardcoded credentials)
 const HBL_CHANNEL = process.env.HBL_CHANNEL || 'HBLPay_Teli_Website';
@@ -2367,7 +2373,38 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     }
   }
 
-  // Enforce maximum 2 unpaid bookings per account (paid online bookings are unlimited)
+  // Enforce dynamic per-user/global restrictions for Pay-on-Site (free-cancellation) bookings
+  const globalPolicy = await getBookingPolicySettings();
+  const userPolicy = getEffectiveUserBookingPolicy(req.user, globalPolicy);
+
+  if (globalPolicy.requireEmailVerificationForPayOnSite && !req.user.isEmailVerified) {
+    return ApiResponse.error(
+      res,
+      'Please verify your email address via OTP in your Dashboard before making a Pay-on-Site reservation.',
+      403
+    );
+  }
+
+  if (!userPolicy.payOnSiteAllowed) {
+    return ApiResponse.error(
+      res,
+      userPolicy.restrictionNote || 'Pay-on-Site / free-cancellation reservations are disabled for your account. Please pay online or contact support.',
+      403
+    );
+  }
+
+  const cancellationInfo = analyzeCancellationPolicy(
+    bookingData,
+    bookingData.hotelbedsBookingRequest?.rooms || []
+  );
+  if (cancellationInfo.isNrf) {
+    return ApiResponse.error(
+      res,
+      'Non-refundable (NRF) bookings require immediate online payment and cannot be reserved with Pay-on-Site.',
+      400
+    );
+  }
+
   const unpaidFilter = {
     $or: [{ user: userId }, { userId }],
     status: { $nin: ['cancelled', 'expired', 'refunded', 'completed'] },
@@ -2377,13 +2414,18 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     unpaidFilter._id = { $ne: bookingRecord._id };
   }
   const unpaidBookingsCount = await bookingModel.countDocuments(unpaidFilter);
-  if (unpaidBookingsCount >= 2) {
+  if (unpaidBookingsCount >= userPolicy.maxUnpaidBookings) {
     return ApiResponse.error(
       res,
-      'You have reached the maximum limit of 2 unpaid bookings per account. Please complete payment for your existing bookings or contact us for assistance.',
+      `You have reached the maximum limit of ${userPolicy.maxUnpaidBookings} unpaid booking${userPolicy.maxUnpaidBookings === 1 ? '' : 's'} per account. Please complete payment for your existing bookings or contact us for assistance.`,
       400
     );
   }
+
+  const computedAutoCancelAt = computeAutoCancelAt(
+    userPolicy.autoCancelDays,
+    cancellationInfo.earliestDeadline
+  );
 
   const isTransfer = (bookingData.bookingType || req.body.bookingType) === 'transfer' ||
     (typeof bookingId === 'string' && bookingId.startsWith('TRANSFER_')) ||
@@ -2738,6 +2780,67 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
       }
     }
 
+    // Immediately send free-cancellation Pay-on-Site hotel booking to Hotelbeds (when enabled)
+    let confirmedHotelbedsRef = newBooking.hotelBooking?.confirmationNumber || null;
+    let confirmedHotelbedsData = newBooking.backup?.hotelbedsBookingData || null;
+    if (
+      !isTransfer &&
+      globalPolicy.sendPayOnSiteToHotelbeds &&
+      !confirmedHotelbedsRef &&
+      hotelbedsBookingRequest
+    ) {
+      try {
+        console.log('🏨 [PAY-ON-SITE] Confirming free-cancellation booking with Hotelbeds...');
+        const hbResult = await confirmBookingWithHotelbeds(hotelbedsBookingRequest);
+        if (hbResult && hbResult.success && hbResult.hotelbedsReference) {
+          confirmedHotelbedsRef = hbResult.hotelbedsReference;
+          confirmedHotelbedsData = hbResult.hotelbedsData;
+          newBooking = await bookingModel.findByIdAndUpdate(
+            newBooking._id,
+            {
+              status: 'confirmed',
+              confirmedAt: new Date(),
+              bookingReference: confirmedHotelbedsRef,
+              'backup.clientReference': newBooking.backup?.clientReference || newBooking.bookingReference,
+              'hotelBooking.confirmationNumber': confirmedHotelbedsRef,
+              'backup.hotelbedsBookingData': confirmedHotelbedsData,
+              isFreeCancellation: true,
+              autoCancelAt: computedAutoCancelAt,
+              hotelbedsCancellationDeadline: cancellationInfo.earliestDeadline || null,
+              updatedAt: new Date()
+            },
+            { new: true }
+          );
+          console.log('✅ [PAY-ON-SITE] Hotelbeds confirmed & reference synced:', confirmedHotelbedsRef);
+        } else {
+          const errMsg = hbResult?.error || 'Hotelbeds booking confirmation failed';
+          console.error('❌ [PAY-ON-SITE] Hotelbeds booking failed:', errMsg);
+          await bookingModel.findByIdAndUpdate(newBooking._id, {
+            status: 'on_hold',
+            'backup.hotelbedsError': errMsg,
+            isFreeCancellation: true,
+            autoCancelAt: computedAutoCancelAt,
+            updatedAt: new Date()
+          });
+        }
+      } catch (hbErr) {
+        console.error('❌ [PAY-ON-SITE] Hotelbeds exception:', hbErr.message);
+        await bookingModel.findByIdAndUpdate(newBooking._id, {
+          status: 'on_hold',
+          'backup.hotelbedsError': hbErr.message,
+          isFreeCancellation: true,
+          autoCancelAt: computedAutoCancelAt,
+          updatedAt: new Date()
+        });
+      }
+    } else if (!newBooking.autoCancelAt) {
+      await bookingModel.findByIdAndUpdate(newBooking._id, {
+        isFreeCancellation: cancellationInfo.isFreeCancellation,
+        autoCancelAt: computedAutoCancelAt
+      });
+      newBooking.autoCancelAt = computedAutoCancelAt;
+    }
+
     // Save Payment AFTER Booking is resolved/created so failed Booking.create never orphans a Payment
     const payment = new paymentModel({
       paymentId,
@@ -2764,7 +2867,7 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
       userDetails: userData,
       bookingDetails: bookingData,
       createdAt: new Date(),
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      expiresAt: computedAutoCancelAt,
       gateway: {
         provider: 'Pay on Site',
         orderRefNumber: orderId,
@@ -2775,7 +2878,8 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
         ipAddress: req.ip,
         userAgent: req.get('User-Agent'),
         paymentType: 'pay_on_site',
-        pendingHotelbedsConfirmation: Boolean(hotelbedsBookingRequest) || isTransfer,
+        pendingHotelbedsConfirmation: !confirmedHotelbedsRef && (Boolean(hotelbedsBookingRequest) || isTransfer),
+        ...(confirmedHotelbedsRef ? { hotelbedsReference: confirmedHotelbedsRef, hotelbedsBookingData: confirmedHotelbedsData } : {}),
         ...(hotelbedsBookingRequest ? { hotelbedsBookingRequest } : {})
       },
       initiatedAt: new Date()
@@ -2801,14 +2905,17 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
       success: true,
       bookingId: newBooking._id,
       bookingReference: newBooking.bookingReference,
-      hotelbedsReference: null,
+      hotelbedsReference: confirmedHotelbedsRef,
+      autoCancelAt: computedAutoCancelAt,
       paymentId,
       orderId,
       amount: paymentAmount,
       currency: 'PKR',
       paymentMethod: 'pay_on_site',
-      status: 'pending',
-      message: 'Booking reserved! Please visit the Telitrip office to complete payment. Your booking will be confirmed once payment is received.',
+      status: confirmedHotelbedsRef ? 'confirmed' : 'pending',
+      message: confirmedHotelbedsRef
+        ? 'Booking confirmed with hotel! Please complete payment before the auto-cancel deadline to keep your reservation.'
+        : 'Booking reserved! Please visit the Telitrip office to complete payment. Your booking will be confirmed once payment is received.',
       instructions: [
         'Your booking is reserved',
         'Payment must be completed at the Telitrip office before travel',

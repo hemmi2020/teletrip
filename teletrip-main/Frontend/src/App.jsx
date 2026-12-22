@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { CartProvider, UserProvider } from './components/CartSystem';
 import WhatsAppWidget from './components/WhatsAppWidget';
@@ -164,12 +164,21 @@ const GlobalPushPrompt = () => {
   );
 };
 
+const ScrollToTop = () => {
+  const { pathname, search } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [pathname, search]);
+  return null;
+};
+
 const App = () => {
   return (
     <ErrorBoundary>
       <HelmetProvider>
         <CurrencyProvider>
             <BrowserRouter>
+              <ScrollToTop />
               <UserProvider>
                 <CartProvider>
                   <AnnouncementBar />

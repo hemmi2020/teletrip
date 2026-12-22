@@ -6,6 +6,8 @@ import {
 } from 'lucide-react';
 import { AdminDashboardAPI } from '../services/adminApi';
 import { useCurrency } from '../context/CurrencyContext';
+import axios from 'axios';
+import { getApiUrl } from '../utils/apiConfig';
 
 // Modal Wrapper Component
 const Modal = ({ isOpen, onClose, title, children, size = 'lg' }) => {
@@ -43,6 +45,8 @@ const Modal = ({ isOpen, onClose, title, children, size = 'lg' }) => {
 export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStatus, onDeleteUser }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [otpFeedback, setOtpFeedback] = useState('');
   const [formData, setFormData] = useState({});
   const [userDetails, setUserDetails] = useState(null);
   const [userBookings, setUserBookings] = useState([]);
@@ -66,6 +70,12 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
       state: u?.address?.state || '',
       country: u?.address?.country || '',
       postalCode: u?.address?.postalCode || '',
+    },
+    bookingRestrictions: {
+      payOnSiteAllowed: u?.bookingRestrictions?.payOnSiteAllowed !== false,
+      maxUnpaidBookings: u?.bookingRestrictions?.maxUnpaidBookings ?? '',
+      autoCancelDaysOverride: u?.bookingRestrictions?.autoCancelDaysOverride ?? '',
+      restrictionNote: u?.bookingRestrictions?.restrictionNote || '',
     },
     newPassword: '',
   });
@@ -122,11 +132,33 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
         dateOfBirth: formData.dateOfBirth || null,
         loyaltyPoints: Number(formData.loyaltyPoints) || 0,
         address: formData.address,
+        bookingRestrictions: {
+          payOnSiteAllowed: Boolean(formData.bookingRestrictions?.payOnSiteAllowed),
+          maxUnpaidBookings: formData.bookingRestrictions?.maxUnpaidBookings === '' ? null : Number(formData.bookingRestrictions.maxUnpaidBookings),
+          autoCancelDaysOverride: formData.bookingRestrictions?.autoCancelDaysOverride === '' ? null : Number(formData.bookingRestrictions.autoCancelDaysOverride),
+          restrictionNote: formData.bookingRestrictions?.restrictionNote || '',
+        },
         ...(formData.newPassword?.trim() ? { newPassword: formData.newPassword.trim() } : {}),
       });
       setIsEditing(false);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSendOtp = async () => {
+    setSendingOtp(true);
+    setOtpFeedback('');
+    try {
+      const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+      const res = await axios.post(`${getApiUrl()}/admin/users/${activeUser._id}/send-verification-otp`, {}, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setOtpFeedback(res.data?.message || 'Verification OTP sent!');
+    } catch (err) {
+      setOtpFeedback(err.response?.data?.message || 'Failed to send verification OTP.');
+    } finally {
+      setSendingOtp(false);
     }
   };
 
@@ -280,17 +312,104 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
               <input type="text" placeholder="State / Province" value={formData.address.state} onChange={(e) => setFormData({ ...formData, address: { ...formData.address, state: e.target.value } })} className="px-3 py-2 text-sm border rounded-lg bg-white" />
               <input type="text" placeholder="Country" value={formData.address.country} onChange={(e) => setFormData({ ...formData, address: { ...formData.address, country: e.target.value } })} className="px-3 py-2 text-sm border rounded-lg bg-white" />
             </div>
-            <div className="md:col-span-2 flex items-center gap-2 pt-1">
-              <input
-                id="user-email-verified"
-                type="checkbox"
-                checked={formData.isEmailVerified}
-                onChange={(e) => setFormData({ ...formData, isEmailVerified: e.target.checked })}
-                className="w-4 h-4 text-blue-600 rounded"
-              />
-              <label htmlFor="user-email-verified" className="text-sm font-medium text-gray-700 cursor-pointer">
-                Mark email as verified
-              </label>
+            <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2">
+                <input
+                  id="user-email-verified"
+                  type="checkbox"
+                  checked={formData.isEmailVerified}
+                  onChange={(e) => setFormData({ ...formData, isEmailVerified: e.target.checked })}
+                  className="w-4 h-4 text-blue-600 rounded"
+                />
+                <label htmlFor="user-email-verified" className="text-sm font-medium text-gray-700 cursor-pointer">
+                  Mark email as verified
+                </label>
+              </div>
+              {!formData.isEmailVerified && (
+                <button
+                  type="button"
+                  onClick={handleSendOtp}
+                  disabled={sendingOtp}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer disabled:opacity-60"
+                >
+                  {sendingOtp ? 'Sending OTP...' : 'Send Verification OTP Email'}
+                </button>
+              )}
+            </div>
+            {otpFeedback && (
+              <div className="md:col-span-2 text-xs px-3 py-2 rounded-lg bg-blue-50 text-blue-800 border border-blue-200">
+                {otpFeedback}
+              </div>
+            )}
+
+            {/* Free Booking / Pay-on-Site Restrictions */}
+            <div className="md:col-span-2 mt-2 p-4 rounded-xl bg-white border border-blue-200/80 space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-blue-800">
+                  Free Booking / Pay-on-Site Restrictions
+                </h4>
+                <label className="flex items-center gap-2 text-xs font-semibold text-gray-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(formData.bookingRestrictions?.payOnSiteAllowed)}
+                    onChange={(e) => setFormData({
+                      ...formData,
+                      bookingRestrictions: { ...formData.bookingRestrictions, payOnSiteAllowed: e.target.checked }
+                    })}
+                    className="w-4 h-4 text-blue-600 rounded"
+                  />
+                  Allow Pay-on-Site Bookings
+                </label>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                    Max Unpaid Bookings (blank = global default)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Global default"
+                    value={formData.bookingRestrictions?.maxUnpaidBookings ?? ''}
+                    onChange={(e) => setFormData({
+                      ...formData,
+                      bookingRestrictions: { ...formData.bookingRestrictions, maxUnpaidBookings: e.target.value }
+                    })}
+                    className="w-full px-3 py-1.5 text-sm border rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                    Auto-Cancel Days Override (blank = global default)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    placeholder="Global default"
+                    value={formData.bookingRestrictions?.autoCancelDaysOverride ?? ''}
+                    onChange={(e) => setFormData({
+                      ...formData,
+                      bookingRestrictions: { ...formData.bookingRestrictions, autoCancelDaysOverride: e.target.value }
+                    })}
+                    className="w-full px-3 py-1.5 text-sm border rounded-lg bg-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                  Restriction Note (shown if Pay-on-Site is blocked)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Optional reason shown to the user"
+                  value={formData.bookingRestrictions?.restrictionNote || ''}
+                  onChange={(e) => setFormData({
+                    ...formData,
+                    bookingRestrictions: { ...formData.bookingRestrictions, restrictionNote: e.target.value }
+                  })}
+                  className="w-full px-3 py-1.5 text-sm border rounded-lg bg-white"
+                />
+              </div>
             </div>
           </div>
         ) : (

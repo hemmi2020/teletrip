@@ -198,6 +198,103 @@ router.put('/users/:userId/status',
 );
 
 /**
+ * @route   POST /api/v1/admin/users/:userId/send-verification-otp
+ * @desc    Send or resend email verification OTP to a user
+ * @access  Private (Admin only)
+ */
+router.post('/users/:userId/send-verification-otp',
+  ...requireAdmin,
+  [param('userId').isMongoId().withMessage('Valid user ID is required')],
+  validateRequest,
+  async (req, res) => {
+    try {
+      const UserModel = require('../models/user.model');
+      const { issueAndSendEmailOtp } = require('../utils/emailOtp.util');
+      const user = await UserModel.findById(req.params.userId);
+      if (!user) {
+        return res.status(404).json({ success: false, message: 'User not found' });
+      }
+      const result = await issueAndSendEmailOtp(user, { bypassCooldown: true });
+      return res.status(200).json({ success: true, ...result });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({
+        success: false,
+        message: err.message || 'Failed to send verification OTP'
+      });
+    }
+  }
+);
+
+/**
+ * @route   GET /api/admin/settings/booking-policy
+ * @desc    Get global booking policy settings (auto-cancel days, unpaid limit, OTP gate, Hotelbeds sync)
+ * @access  Private (Admin only)
+ */
+router.get('/settings/booking-policy', ...requireAdmin, async (req, res) => {
+  const { getBookingPolicySettings } = require('../utils/bookingRules.util');
+  const data = await getBookingPolicySettings();
+  return res.json({ success: true, data });
+});
+
+/**
+ * @route   PUT /api/admin/settings/booking-policy
+ * @desc    Update global booking policy settings
+ * @access  Private (Admin only)
+ */
+router.put('/settings/booking-policy', ...requireAdmin, async (req, res) => {
+  try {
+    const SystemSettings = require('../models/systemsetting.model');
+    const { DEFAULT_BOOKING_POLICY } = require('../utils/bookingRules.util');
+    const bodyVal = req.body || {};
+    const nextValue = {
+      defaultMaxUnpaidBookings: Number.isFinite(Number(bodyVal.defaultMaxUnpaidBookings))
+        ? Math.max(0, Number(bodyVal.defaultMaxUnpaidBookings))
+        : DEFAULT_BOOKING_POLICY.defaultMaxUnpaidBookings,
+      defaultAutoCancelDays: Number.isFinite(Number(bodyVal.defaultAutoCancelDays))
+        ? Math.max(1, Number(bodyVal.defaultAutoCancelDays))
+        : DEFAULT_BOOKING_POLICY.defaultAutoCancelDays,
+      requireEmailVerificationForPayOnSite:
+        typeof bodyVal.requireEmailVerificationForPayOnSite === 'boolean'
+          ? bodyVal.requireEmailVerificationForPayOnSite
+          : DEFAULT_BOOKING_POLICY.requireEmailVerificationForPayOnSite,
+      sendPayOnSiteToHotelbeds:
+        typeof bodyVal.sendPayOnSiteToHotelbeds === 'boolean'
+          ? bodyVal.sendPayOnSiteToHotelbeds
+          : DEFAULT_BOOKING_POLICY.sendPayOnSiteToHotelbeds,
+    };
+    const doc = await SystemSettings.findOneAndUpdate(
+      { key: 'booking_policy_settings' },
+      { key: 'booking_policy_settings', value: nextValue, updatedBy: req.user._id || req.user.id },
+      { upsert: true, new: true }
+    );
+    return res.json({ success: true, data: doc.value, message: 'Booking policy settings saved' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to save booking policy settings' });
+  }
+});
+
+/**
+ * @route   POST /api/admin/settings/booking-policy/run-auto-cancel
+ * @desc    Manually trigger unpaid booking warning emails/push & auto-cancellation check
+ * @access  Private (Admin only)
+ */
+router.post('/settings/booking-policy/run-auto-cancel', ...requireAdmin, async (req, res) => {
+  try {
+    const { processExpiredUnpaidBookings } = require('../services/unpaidAutoCancel.service');
+    const summary = await processExpiredUnpaidBookings();
+    return res.json({
+      success: true,
+      data: summary,
+      message: summary?.skipped
+        ? 'Auto-cancel check is already running.'
+        : `Completed: ${summary.warningsSent} 24h warning(s), ${summary.urgentWarningsSent} 2h urgent warning(s), ${summary.cancelled} booking(s) cancelled.`
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to run auto-cancel check' });
+  }
+});
+
+/**
  * @route   DELETE /api/v1/admin/users/:userId
  * @desc    Delete user (soft delete)
  * @access  Private (Admin & Super Admin)

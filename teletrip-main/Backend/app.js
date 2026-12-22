@@ -178,6 +178,12 @@ app.get('/api/settings/announcement', async (req, res) => {
   }
 });
 
+const { getBookingPolicySettings } = require('./utils/bookingRules.util');
+app.get('/api/settings/booking-policy', async (req, res) => {
+  const policy = await getBookingPolicySettings();
+  res.json({ success: true, data: policy });
+});
+
 // Site lock removed — search & booking are gated by authenticated user accounts
 
 // Routes 

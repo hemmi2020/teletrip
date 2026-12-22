@@ -51,6 +51,7 @@ import CurrencySettings from './components/CurrencySettings';
 import WhatsAppSettings from './components/WhatsAppSettings';
 import HeroAnnouncementSettings from './components/HeroAnnouncementSettings';
 import EmailSettings from './components/EmailSettings';
+import BookingPolicySettings from './components/BookingPolicySettings';
 import HotelApprovalWorkflow from './components/HotelApprovalWorkflow';
 import RoomInventoryManager from './components/RoomInventoryManager';
 import PricingCalendar from './components/PricingCalendar';
@@ -1169,6 +1170,7 @@ const AdminDashboard = () => {
     if (activeTab === 'settings') {
       return (
         <div className="space-y-6">
+          <BookingPolicySettings showToast={showToast} />
           <EmailSettings showToast={showToast} />
           <CurrencySettings showToast={showToast} />
           <WhatsAppSettings showToast={showToast} />

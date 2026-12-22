@@ -249,6 +249,10 @@ const Header = () => {
           </div>
         </div>
       </header>
+      {/* Spacer so the fixed header never hides the first section on inner pages (mobile & desktop) */}
+      {!isHomePage && (
+        <div className="h-[88px] sm:h-[104px] w-full shrink-0" aria-hidden="true" />
+      )}
 
       {/* Mobile Menu — z-[101] to sit above header pill */}
       <div className={`fixed inset-0 z-[101] flex flex-col transition-all duration-300 md:hidden ${isMobileMenuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`} style={{ background: 'rgba(15,23,42,0.97)', backdropFilter: 'blur(20px)' }}>

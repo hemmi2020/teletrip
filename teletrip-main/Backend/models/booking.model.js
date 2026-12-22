@@ -545,6 +545,13 @@ const bookingSchema = new mongoose.Schema({
   confirmedAt: Date,
   completedAt: Date,
   expiresAt: Date,
+  autoCancelAt: { type: Date, index: true },
+  autoCancelReason: String,
+  autoCancelledAt: Date,
+  autoCancelWarningSentAt: Date,
+  autoCancelUrgentWarningSentAt: Date,
+  hotelbedsCancellationDeadline: Date,
+  isFreeCancellation: { type: Boolean, default: false },
 
   // Booking Management Fields
   messages: [new mongoose.Schema({

@@ -11,6 +11,12 @@ const { getHotelContent } = require('../services/hotelbeds.content.service');
 const PricingEngine = require('../services/pricingEngine.service');
 const currencyService = require('../services/currency.service');
 const activitiesService = require('../services/activities.service');
+const {
+  getBookingPolicySettings,
+  getEffectiveUserBookingPolicy,
+  analyzeCancellationPolicy,
+  computeAutoCancelAt
+} = require('../utils/bookingRules.util');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
 const fetch = require('node-fetch');
@@ -190,18 +196,46 @@ module.exports.createBooking = asyncErrorHandler(async (req, res) => {
   // Get user ID from JWT token (already available in req.user)
   const userId = req.user._id;
 
-  // Enforce max 2 unpaid bookings per account for pay-on-site requests
+  // Enforce dynamic per-user/global restrictions for pay-on-site requests
   const reqPayMethod = String(req.body.paymentMethod || '').toLowerCase();
   if (reqPayMethod === 'pay_on_site' || reqPayMethod === 'pay-on-site') {
+    const globalPolicy = await getBookingPolicySettings();
+    const userPolicy = getEffectiveUserBookingPolicy(req.user, globalPolicy);
+
+    if (globalPolicy.requireEmailVerificationForPayOnSite && !req.user.isEmailVerified) {
+      return ApiResponse.error(
+        res,
+        'Please verify your email address via OTP in your Dashboard before making a Pay-on-Site reservation.',
+        403
+      );
+    }
+
+    if (!userPolicy.payOnSiteAllowed) {
+      return ApiResponse.error(
+        res,
+        userPolicy.restrictionNote || 'Pay-on-Site / free-cancellation reservations are disabled for your account. Please pay online or contact support.',
+        403
+      );
+    }
+
+    const { isNrf } = analyzeCancellationPolicy(req.body, req.body.rooms);
+    if (isNrf) {
+      return ApiResponse.error(
+        res,
+        'Non-refundable (NRF) bookings require immediate online payment and cannot be reserved with Pay-on-Site.',
+        400
+      );
+    }
+
     const unpaidBookingsCount = await bookingModel.countDocuments({
       $or: [{ user: userId }, { userId }],
       status: { $nin: ['cancelled', 'expired', 'refunded', 'completed'] },
       'payment.status': { $nin: ['completed', 'paid'] }
     });
-    if (unpaidBookingsCount >= 2) {
+    if (unpaidBookingsCount >= userPolicy.maxUnpaidBookings) {
       return ApiResponse.error(
         res,
-        'You have reached the maximum limit of 2 unpaid bookings per account. Please complete payment for your existing bookings or contact us for assistance.',
+        `You have reached the maximum limit of ${userPolicy.maxUnpaidBookings} unpaid booking${userPolicy.maxUnpaidBookings === 1 ? '' : 's'} per account. Please complete payment for your existing bookings or contact us for assistance.`,
         400
       );
     }
@@ -1032,6 +1066,11 @@ module.exports.generateVoucher = asyncErrorHandler(async (req, res) => {
 
   if (!booking) {
     return ApiResponse.notFound(res, 'Booking not found');
+  }
+
+  const paymentStatus = String(booking.payment?.status || '').toLowerCase();
+  if (paymentStatus !== 'paid' && paymentStatus !== 'completed') {
+    return ApiResponse.error(res, 'Booking voucher is only available after payment is completed.', 403);
   }
 
   if (booking.status !== 'confirmed' && booking.status !== 'completed') {

@@ -4,6 +4,7 @@ const app = require('./app');
 const { corsOriginValidator } = require('./config/cors.config');
 const { startEmailLifecycleScheduler } = require('./services/emailScheduler.service');
 const { startScheduledReportRunner } = require('./services/scheduledReportRunner.service');
+const { startUnpaidAutoCancelScheduler } = require('./services/unpaidAutoCancel.service');
 
 const port = process.env.PORT || 3000;
 
@@ -40,4 +41,5 @@ server.listen(port, () => {
   console.log(`[Socket] Socket.IO ready on port ${port}`);
   startEmailLifecycleScheduler();
   startScheduledReportRunner();
+  startUnpaidAutoCancelScheduler();
 });

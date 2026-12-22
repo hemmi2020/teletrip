@@ -569,6 +569,30 @@ const updateUser = asyncErrorHandler(async (req, res) => {
 
   if (typeof isEmailVerified === 'boolean') {
     targetUser.isEmailVerified = isEmailVerified;
+    if (isEmailVerified) {
+      targetUser.emailVerificationOtpHash = undefined;
+      targetUser.emailVerificationOtpExpires = undefined;
+      targetUser.emailVerificationOtpAttempts = 0;
+    }
+  }
+
+  if (req.body.bookingRestrictions && typeof req.body.bookingRestrictions === 'object') {
+    const br = req.body.bookingRestrictions;
+    const current = targetUser.bookingRestrictions?.toObject
+      ? targetUser.bookingRestrictions.toObject()
+      : (targetUser.bookingRestrictions || {});
+    targetUser.bookingRestrictions = {
+      payOnSiteAllowed: typeof br.payOnSiteAllowed === 'boolean'
+        ? br.payOnSiteAllowed
+        : (current.payOnSiteAllowed !== false),
+      maxUnpaidBookings: (br.maxUnpaidBookings === '' || br.maxUnpaidBookings === null || br.maxUnpaidBookings === undefined)
+        ? null
+        : Math.max(0, Number(br.maxUnpaidBookings)),
+      autoCancelDaysOverride: (br.autoCancelDaysOverride === '' || br.autoCancelDaysOverride === null || br.autoCancelDaysOverride === undefined)
+        ? null
+        : Math.max(1, Number(br.autoCancelDaysOverride)),
+      restrictionNote: br.restrictionNote !== undefined ? String(br.restrictionNote).trim() : (current.restrictionNote || '')
+    };
   }
 
   if (role) {

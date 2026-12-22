@@ -318,6 +318,92 @@ export const BookingDetailSheet = ({
             </div>
           </div>
 
+          {/* Cancellation Deadlines & Hotelbeds Comparison */}
+          <div className="rounded-xl border border-amber-200/90 p-4 bg-amber-50/30 shadow-2xs space-y-3">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+              Cancellation Deadlines &amp; Hotelbeds Comparison
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                <span className="text-slate-400 block text-[11px]">Real Hotelbeds Cancellation Deadline:</span>
+                <span className="font-bold text-slate-900">
+                  {booking.hotelbedsCancellationDeadline
+                    ? new Date(booking.hotelbedsCancellationDeadline).toLocaleString()
+                    : (booking.hotelBooking?.rooms?.[0]?.cancellationPolicies?.[0]?.from
+                      ? new Date(booking.hotelBooking.rooms[0].cancellationPolicies[0].from).toLocaleString()
+                      : 'Not specified / NRF')}
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                <span className="text-slate-400 block text-[11px]">Telitrip Auto-Cancel Time:</span>
+                <span className="font-bold text-red-700">
+                  {booking.autoCancelAt ? new Date(booking.autoCancelAt).toLocaleString() : 'N/A (Paid or no timer)'}
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                <span className="text-slate-400 block text-[11px]">Original Client Reference (TT):</span>
+                <span className="font-mono font-semibold text-slate-800">
+                  {booking.backup?.clientReference || booking.bookingReference || 'N/A'}
+                </span>
+              </div>
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+                <span className="text-slate-400 block text-[11px]">Expiry Warning Email &amp; Push:</span>
+                <span className={`font-semibold ${booking.autoCancelWarningSentAt ? 'text-emerald-700' : 'text-slate-600'}`}>
+                  {booking.autoCancelWarningSentAt
+                    ? `Sent ${new Date(booking.autoCancelWarningSentAt).toLocaleString()}`
+                    : 'Not sent yet'}
+                </span>
+              </div>
+            </div>
+
+            {booking.backup?.hotelbedsBookingData?.booking && (
+              <div className="p-3 rounded-lg bg-white border border-slate-200 text-[11px] space-y-1.5">
+                <div className="font-bold text-slate-800 uppercase tracking-wide text-[10px]">
+                  Supplier Snapshot (Hotelbeds API)
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-slate-700">
+                  <div>
+                    <span className="text-slate-400 block">HB Status:</span>
+                    <span className="font-bold">{booking.backup.hotelbedsBookingData.booking.status || 'N/A'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">HB Reference:</span>
+                    <span className="font-mono font-bold text-blue-700">
+                      {booking.backup.hotelbedsBookingData.booking.reference || 'N/A'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">HB Total Net:</span>
+                    <span className="font-bold">
+                      {booking.backup.hotelbedsBookingData.booking.currency || supplierCurrency}{' '}
+                      {booking.backup.hotelbedsBookingData.booking.totalNet || supplierNet}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Holder:</span>
+                    <span className="font-semibold">
+                      {booking.backup.hotelbedsBookingData.booking.holder?.name} {booking.backup.hotelbedsBookingData.booking.holder?.surname}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Hotel Code:</span>
+                    <span className="font-mono font-semibold">
+                      {booking.backup.hotelbedsBookingData.booking.hotel?.code || booking.hotelBooking?.hotelCode || 'N/A'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block">Rate Class:</span>
+                    <span className="font-semibold">
+                      {booking.backup.hotelbedsBookingData.booking.hotel?.rooms?.[0]?.rates?.[0]?.rateClass ||
+                        booking.hotelBooking?.rooms?.[0]?.rateClass || 'N/A'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Hotel Confirmation Number (HCN) Personal Client Email */}
           <form onSubmit={handleSendHcn} className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
