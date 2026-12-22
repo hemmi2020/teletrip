@@ -516,6 +516,34 @@ function parseDecryptedParams(decryptedString) {
 
 // ==================== SHARED PAYMENT VERIFICATION & FINALIZATION HELPERS ====================
 async function resolveVerifiedPaymentAmount({ quoteId, rateKey, items, bookingRecord, bookingData }) {
+  // Already-confirmed reserved booking (Pay Later / Free Cancellation with Hotelbeds ref):
+  // Always charge the locked server-saved PKR total instead of re-validating an expired quote.
+  const isConfirmedReserved = Boolean(
+    bookingRecord && (
+      bookingRecord.hotelBooking?.confirmationNumber ||
+      bookingRecord.backup?.hotelbedsBookingData?.booking?.reference ||
+      bookingRecord.transferBooking?.confirmationNumber ||
+      bookingRecord.activityBooking?.confirmationNumber
+    )
+  );
+  if (isConfirmedReserved) {
+    const lockedAmount = Math.ceil(Number(
+      bookingRecord.currencyConversion?.totalPKR ||
+      bookingRecord.pricing?.totalAmount ||
+      bookingRecord.totalAmount ||
+      0
+    ));
+    if (Number.isFinite(lockedAmount) && lockedAmount > 0) {
+      return {
+        valid: true,
+        amountPkr: lockedAmount,
+        currency: 'PKR',
+        lockedFromBooking: true,
+        quote: null
+      };
+    }
+  }
+
   const itemList = Array.isArray(items) ? items : [];
   const itemRateKeys = itemList.map(i => i?.rateKey).filter(Boolean);
   const itemQuoteIds = itemList.map(i => i?.quoteId).filter(Boolean);
@@ -772,6 +800,8 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
     'payment.paymentDate': now,
     ...(transactionId ? { 'payment.transactionId': transactionId } : {}),
     'payment.method': 'HBLPay',
+    autoCancelAt: null,
+    autoCancelWarningSentAt: null,
     updatedAt: now
   };
   if (lockedPayment.currencyConversion) {
@@ -779,6 +809,21 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
   }
 
   booking = await bookingModel.findByIdAndUpdate(lockedPayment.bookingId, bookingPaymentUpdate, { new: true });
+
+  // Supersede any pending pay_on_site payment records linked to this booking
+  try {
+    await paymentModel.updateMany(
+      {
+        bookingId: lockedPayment.bookingId,
+        _id: { $ne: lockedPayment._id },
+        paymentMethod: 'pay_on_site',
+        status: { $in: ['pending', 'initiated'] }
+      },
+      { status: 'cancelled', updatedAt: now }
+    );
+  } catch (supErr) {
+    console.warn('⚠️ Non-fatal error cancelling superseded pay_on_site payment:', supErr.message);
+  }
 
   const isHotelBooking = booking && (
     booking.bookingType === 'hotel' ||
@@ -1554,6 +1599,13 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
     if (['cancelled', 'refunded', 'expired'].includes(bookingRecord.status)) {
       return ApiResponse.error(res, `This booking cannot be paid (status: ${bookingRecord.status})`, 400);
     }
+    if (bookingRecord.autoCancelAt && new Date(bookingRecord.autoCancelAt) <= new Date()) {
+      return ApiResponse.error(
+        res,
+        'This reservation has passed its payment deadline and can no longer be paid. Please search again for a new room.',
+        400
+      );
+    }
   } catch (error) {
     console.error('❌ Error finding booking:', error.message);
     return ApiResponse.error(res, 'Database error while finding booking: ' + error.message, 500);
@@ -1576,36 +1628,39 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
   const currency = serverVerified.currency || 'PKR';
 
   // Sync updated rateKeys & verified retail amount on existing reserved booking before payment
-  try {
-    const bookingUpdate = {
-      'pricing.totalAmount': paymentAmount,
-      'pricing.basePrice': paymentAmount,
-      'pricing.currency': currency,
-      updatedAt: new Date()
-    };
-    const hbRooms = bookingData?.hotelbedsBookingRequest?.rooms;
-    if (Array.isArray(hbRooms) && hbRooms.length > 0 && Array.isArray(bookingRecord.hotelBooking?.rooms)) {
-      const updatedRooms = bookingRecord.hotelBooking.rooms.map((rm, rIdx) => {
-        const plainRoom = typeof rm.toObject === 'function' ? rm.toObject() : { ...rm };
-        const matchedReqRoom = hbRooms[rIdx];
-        const matchedItem = bookingData.items?.[rIdx];
-        return {
-          ...plainRoom,
-          rateKey: matchedReqRoom?.rateKey || matchedItem?.rateKey || plainRoom.rateKey,
-          ...(matchedItem?.rateComments ? { rateComments: matchedItem.rateComments } : {})
-        };
-      });
-      bookingUpdate['hotelBooking.rooms'] = updatedRooms;
-    }
-    if (req.body?.currencyConversion) {
-      bookingUpdate.currencyConversion = {
-        ...bookingRecord.currencyConversion,
-        totalPKR: paymentAmount
+  // (Skip overwriting locked pricing/rateKeys for already-confirmed Hotelbeds reserved bookings)
+  if (!serverVerified.lockedFromBooking) {
+    try {
+      const bookingUpdate = {
+        'pricing.totalAmount': paymentAmount,
+        'pricing.basePrice': paymentAmount,
+        'pricing.currency': currency,
+        updatedAt: new Date()
       };
+      const hbRooms = bookingData?.hotelbedsBookingRequest?.rooms;
+      if (Array.isArray(hbRooms) && hbRooms.length > 0 && Array.isArray(bookingRecord.hotelBooking?.rooms)) {
+        const updatedRooms = bookingRecord.hotelBooking.rooms.map((rm, rIdx) => {
+          const plainRoom = typeof rm.toObject === 'function' ? rm.toObject() : { ...rm };
+          const matchedReqRoom = hbRooms[rIdx];
+          const matchedItem = bookingData.items?.[rIdx];
+          return {
+            ...plainRoom,
+            rateKey: matchedReqRoom?.rateKey || matchedItem?.rateKey || plainRoom.rateKey,
+            ...(matchedItem?.rateComments ? { rateComments: matchedItem.rateComments } : {})
+          };
+        });
+        bookingUpdate['hotelBooking.rooms'] = updatedRooms;
+      }
+      if (req.body?.currencyConversion) {
+        bookingUpdate.currencyConversion = {
+          ...bookingRecord.currencyConversion,
+          totalPKR: paymentAmount
+        };
+      }
+      await bookingModel.findByIdAndUpdate(bookingRecord._id, bookingUpdate);
+    } catch (syncErr) {
+      console.warn('⚠️ Non-fatal error syncing updated rateKeys on booking before HBLPay:', syncErr.message);
     }
-    await bookingModel.findByIdAndUpdate(bookingRecord._id, bookingUpdate);
-  } catch (syncErr) {
-    console.warn('⚠️ Non-fatal error syncing updated rateKeys on booking before HBLPay:', syncErr.message);
   }
 
   try {
@@ -2367,6 +2422,13 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     }
     if (['cancelled', 'refunded', 'expired'].includes(bookingRecord.status)) {
       return ApiResponse.error(res, `This booking cannot be paid (status: ${bookingRecord.status})`, 400);
+    }
+    if (bookingRecord.autoCancelAt && new Date(bookingRecord.autoCancelAt) <= new Date()) {
+      return ApiResponse.error(
+        res,
+        'This reservation has passed its payment deadline and can no longer be paid. Please search again for a new room.',
+        400
+      );
     }
     if (['confirmed', 'cancelled', 'expired', 'refunded', 'completed'].includes(bookingRecord.status)) {
       return ApiResponse.error(res, `Cannot create Pay on Site payment for ${bookingRecord.status} booking`, 400);

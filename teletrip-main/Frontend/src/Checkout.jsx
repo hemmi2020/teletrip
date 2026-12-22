@@ -1124,8 +1124,8 @@ const Checkout = () => {
         },
         amount: verifiedAmount,
         currency: 'PKR',
-        quoteId: activeQuoteId,
-        rateKey: freshPrimaryRateKey,
+        quoteId: isConfirmedReservedBooking ? null : activeQuoteId,
+        rateKey: isConfirmedReservedBooking ? null : freshPrimaryRateKey,
         bookingId: bookingId,
         orderId: `ORDER_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
       };
@@ -2444,8 +2444,61 @@ const handlePaymentSubmit = () => {
                   </div>
                 )}
 
-                {/* Primary Guest Information Form */}
-                {renderBillingForm()}
+                {/* Primary Guest Information Form (read-only summary for already-confirmed reserved bookings) */}
+                {isConfirmedReservedBooking ? (
+                  <div className="bento-card p-5 sm:p-6 bg-white rounded-2xl border border-gray-200/80 shadow-2xs space-y-4">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-base font-bold text-gray-900 flex items-center gap-2">
+                        <User className="w-4 h-4 text-blue-600" />
+                        <span>Saved Guest Details</span>
+                      </h3>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        <CheckCircle className="w-3 h-3" />
+                        Confirmed &amp; Locked
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-slate-400 block">Lead Guest</span>
+                        <span className="font-bold text-slate-900 text-sm">
+                          {billingInfo.firstName} {billingInfo.lastName}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-slate-400 block">Email for Official Voucher</span>
+                        <span className="font-semibold text-slate-900 truncate block">
+                          {billingInfo.email || '—'}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-slate-400 block">Mobile Phone</span>
+                        <span className="font-semibold text-slate-900 tabular-nums">
+                          {billingInfo.phone || '—'}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+                        <span className="text-slate-400 block">Billing City</span>
+                        <span className="font-semibold text-slate-900">
+                          {billingInfo.city || '—'}
+                        </span>
+                      </div>
+                    </div>
+                    {existingBooking?.autoCancelAt && (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2">
+                        <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <span>
+                          Complete payment before{' '}
+                          <strong className="tabular-nums">
+                            {new Date(existingBooking.autoCancelAt).toLocaleString()}
+                          </strong>{' '}
+                          to avoid automatic cancellation and immediately unlock your hotel details and voucher.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  renderBillingForm()
+                )}
               </div>
 
               {/* Mobile Order 6: Teli Trip Guarantee & Cancellation Terms */}

@@ -681,22 +681,36 @@ const getAllBookings = asyncErrorHandler(async (req, res) => {
 
   const query = {};
   
-  // Search functionality
+  // Search functionality (PNR, Hotelbeds ref, HCN, Hotel, Guest)
   if (search && search.trim()) {
     const safeSearch = escapeRegex(search);
     if (safeSearch) {
       query.$or = [
         { bookingReference: { $regex: safeSearch, $options: 'i' } },
+        { 'hotelBooking.confirmationNumber': { $regex: safeSearch, $options: 'i' } },
+        { 'hotelBooking.reference': { $regex: safeSearch, $options: 'i' } },
+        { 'backup.hotelbedsBookingData.booking.reference': { $regex: safeSearch, $options: 'i' } },
+        { 'hotelBooking.hotel.name': { $regex: safeSearch, $options: 'i' } },
+        { 'hotelBooking.hotelConfirmationNumber': { $regex: safeSearch, $options: 'i' } },
         { 'guestInfo.primaryGuest.firstName': { $regex: safeSearch, $options: 'i' } },
         { 'guestInfo.primaryGuest.lastName': { $regex: safeSearch, $options: 'i' } },
-        { 'guestInfo.primaryGuest.email': { $regex: safeSearch, $options: 'i' } }
+        { 'guestInfo.primaryGuest.email': { $regex: safeSearch, $options: 'i' } },
+        { 'holder.name': { $regex: safeSearch, $options: 'i' } },
+        { 'holder.surname': { $regex: safeSearch, $options: 'i' } },
+        { 'holder.email': { $regex: safeSearch, $options: 'i' } }
       ];
     }
   }
 
   // Filters
   if (status && status.trim()) {
-    query.status = status;
+    const statuses = status.split(',').map(s => s.trim()).filter(Boolean);
+    query.status = statuses.length > 1 ? { $in: statuses } : statuses[0];
+  }
+  if (req.query.payLater === 'true' || req.query.payLater === '1') {
+    query.status = { $nin: ['cancelled', 'expired', 'refunded'] };
+    query['payment.method'] = 'pay_on_site';
+    query['payment.status'] = { $ne: 'completed' };
   }
   if (hotelId && hotelId.trim()) {
     query['hotelBooking.hotelId'] = hotelId;
@@ -722,8 +736,11 @@ const getAllBookings = asyncErrorHandler(async (req, res) => {
     'createdAt'
   );
 
+  const now = new Date();
+  const in24h = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+
   // ✅ FIXED: Use 'user' instead of 'userId' for populate
-  const [bookings, totalBookings] = await Promise.all([
+  const [bookings, totalBookings, statusAgg, payLaterCount, urgentAutoCancelCount] = await Promise.all([
     Booking
       .find(query)
       .populate('user', 'fullname email')  // Changed from 'userId' to 'user'
@@ -731,8 +748,35 @@ const getAllBookings = asyncErrorHandler(async (req, res) => {
       .skip(skip)
       .limit(limitNum)
       .lean(),
-    Booking.countDocuments(query)
+    Booking.countDocuments(query),
+    Booking.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+    Booking.countDocuments({
+      status: { $nin: ['cancelled', 'expired', 'refunded'] },
+      'payment.method': 'pay_on_site',
+      'payment.status': { $ne: 'completed' }
+    }),
+    Booking.countDocuments({
+      status: { $nin: ['cancelled', 'expired', 'refunded'] },
+      'payment.status': { $ne: 'completed' },
+      autoCancelAt: { $gt: now, $lte: in24h }
+    })
   ]);
+
+  const byStatus = statusAgg.reduce((acc, row) => {
+    if (row._id) acc[row._id] = row.count;
+    return acc;
+  }, {});
+  const allCount = statusAgg.reduce((sum, row) => sum + (row.count || 0), 0);
+  const counts = {
+    all: allCount,
+    pay_later: payLaterCount,
+    urgent_auto_cancel: urgentAutoCancelCount,
+    confirmed: byStatus.confirmed || 0,
+    pending: (byStatus.pending || 0) + (byStatus.on_hold || 0) + (byStatus.failed || 0),
+    cancellation_requested: byStatus.cancellation_requested || 0,
+    cancelled: (byStatus.cancelled || 0) + (byStatus.refund_pending || 0) + (byStatus.refunded || 0),
+    completed: (byStatus.completed || 0) + (byStatus.expired || 0)
+  };
 
   // Attach linked pay_on_site payment info in a single batched query
   const bookingIds = bookings.map(b => b._id);
@@ -764,6 +808,7 @@ const getAllBookings = asyncErrorHandler(async (req, res) => {
 
   const result = {
     bookings: enrichedBookings,
+    counts,
     pagination: {
       page: pageNum,
       limit: limitNum,

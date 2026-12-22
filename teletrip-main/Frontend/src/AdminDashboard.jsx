@@ -159,6 +159,7 @@ const AdminDashboard = () => {
     }, { replace: true });
   }, [setSearchParams]);
   const [inspectBooking, setInspectBooking] = useState(null);
+  const [inspectBookingTab, setInspectBookingTab] = useState('overview');
   const [subFilter, setSubFilter] = useState('all');
   const [loading, setLoading] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -488,15 +489,39 @@ const AdminDashboard = () => {
         showToast(result.error, 'error');
       }
     } else if (activeTab === 'bookings') {
-      const result = await AdminDashboardAPI.getAllBookings(filters);
+      const bookingParams = {
+        ...filters,
+        status: Array.isArray(filters.status) ? filters.status.join(',') : (filters.status || '')
+      };
+      if (subFilter === 'pay_later') {
+        bookingParams.payLater = 'true';
+        bookingParams.status = '';
+      } else if (subFilter === 'confirmed') {
+        bookingParams.status = 'confirmed';
+      } else if (subFilter === 'pending') {
+        bookingParams.status = 'pending,on_hold,failed';
+      } else if (subFilter === 'cancellation_requested') {
+        bookingParams.status = 'cancellation_requested';
+      } else if (subFilter === 'cancelled') {
+        bookingParams.status = 'cancelled,refund_pending,refunded';
+      } else if (subFilter === 'completed') {
+        bookingParams.status = 'completed,expired';
+      }
+      const result = await AdminDashboardAPI.getAllBookings(bookingParams);
       if (result.success) {
-        // ✅ FIXED: Map the bookings array to docs format
+        const docs = result.data.bookings || [];
         setData({
-          docs: result.data.bookings || [],
+          docs,
+          counts: result.data.counts || null,
           totalDocs: result.data.pagination?.total || 0,
           totalPages: result.data.pagination?.pages || 1,
           page: result.data.pagination?.page || 1,
-          limit: result.data.pagination?.limit || 10
+          limit: result.data.pagination?.limit || filters.limit || 10
+        });
+        setInspectBooking(prev => {
+          if (!prev) return null;
+          const updated = docs.find(d => d._id === prev._id);
+          return updated || prev;
         });
       } else {
         showToast(result.error, 'error');
@@ -550,7 +575,7 @@ const AdminDashboard = () => {
   } finally {
     setLoading(false);
   }
-}, [activeTab, filters, showToast, generateAnalyticsData]);
+}, [activeTab, filters, subFilter, showToast, generateAnalyticsData]);
 
   // Bulk action handlers
   const bulkHandlers = createBulkHandlers(
@@ -561,11 +586,11 @@ const AdminDashboard = () => {
     setSelectedIds
   );
 
-  // Reset selection when tab changes
+  // Reset selection when tab or booking sub-filter changes
   useEffect(() => {
     setSelectedIds([]);
     setSelectAll(false);
-  }, [activeTab]);
+  }, [activeTab, subFilter]);
 
   // Load data based on active tab
   useEffect(() => {
@@ -1298,12 +1323,35 @@ const AdminDashboard = () => {
       return (
         <FullWidthBookingsTable
           bookings={data.docs || []}
+          counts={data.counts || null}
           loading={loading}
-          onViewBooking={(b) => setInspectBooking(b)}
+          page={data.page || 1}
+          totalPages={data.totalPages || 1}
+          totalDocs={data.totalDocs || 0}
+          limit={data.limit || filters.limit || 10}
+          searchQuery={filters.search || ''}
+          onPageChange={handlePageChange}
+          onLimitChange={(newLimit) => setFilters(prev => ({ ...prev, limit: newLimit, page: 1 }))}
+          onSearchChange={(q) => setFilters(prev => ({ ...prev, search: q, page: 1 }))}
+          onViewBooking={(b, tab = 'overview') => {
+            setInspectBookingTab(tab);
+            setInspectBooking(b);
+          }}
           onOpenVoucher={(b) => setVoucherBooking(b)}
-          onSendHcn={(b) => setInspectBooking(b)}
+          onSendHcn={(b) => {
+            setInspectBookingTab('hcn');
+            setInspectBooking(b);
+          }}
           activeSubFilter={subFilter}
-          onSubFilterChange={setSubFilter}
+          onSubFilterChange={(tab) => {
+            setSubFilter(tab);
+            setFilters(prev => ({ ...prev, page: 1 }));
+          }}
+          selectedIds={selectedIds}
+          onSelectItem={bulkHandlers.handleSelectItem}
+          onSelectAll={bulkHandlers.handleSelectAll}
+          onDeselectAll={bulkHandlers.handleDeselectAll}
+          onBulkAction={bulkHandlers.handleBulkAction}
           onRefresh={() => loadData()}
         />
       );
@@ -1465,6 +1513,7 @@ const AdminDashboard = () => {
       <BookingDetailSheet
         booking={inspectBooking}
         open={Boolean(inspectBooking)}
+        initialTab={inspectBookingTab}
         onOpenChange={(open) => {
           if (!open) setInspectBooking(null);
         }}
@@ -1475,7 +1524,6 @@ const AdminDashboard = () => {
           loadData();
         }}
         onPayOnSiteConfirmed={() => {
-          setInspectBooking(null);
           loadData();
         }}
         showToast={showToast}
