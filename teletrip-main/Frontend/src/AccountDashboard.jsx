@@ -2,6 +2,7 @@ import React, { useState, useContext, useEffect, useCallback } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import PushOptInBanner from './components/PushOptInBanner';
 import EmailOtpVerificationCard from './components/EmailOtpVerificationCard';
+import SavedTravelersCard from './components/SavedTravelersCard';
 import {
   isPushSupported,
   getCurrentPushSubscription,
@@ -39,6 +40,7 @@ import {
   Plus,
   Trash2,
   Bell,
+  MessageSquare,
   Camera,
   Loader2,
   Building2,
@@ -906,6 +908,15 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
               </span>
             </button>
           )}
+          <a
+            href={`https://wa.me/923001234567?text=${encodeURIComponent(`Hi Telitrip Support, I need help with booking ${booking.bookingReference || booking._id} (${booking.hotelBooking?.hotelName || 'Hotel Booking'}).`)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm text-emerald-700 border border-emerald-200 bg-emerald-50/60 hover:bg-emerald-50 rounded-lg font-medium"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Help</span>
+          </a>
         </div>
 
         {showDetails && !isUnpaidLocked && (
@@ -1746,13 +1757,73 @@ const AccountDashboard = () => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleTabChange('bookings')}
+                      onClick={() => {
+                        setBookingFilters((prev) => ({ ...prev, status: 'pending', page: 1 }));
+                        handleTabChange('bookings');
+                      }}
                       className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg shrink-0 cursor-pointer"
                     >
-                      View Bookings
+                      Review Unpaid
                     </button>
                   </div>
                 )}
+
+                {/* Next Upcoming Trip Spotlight Card */}
+                {(() => {
+                  const nowMs = Date.now();
+                  const upcoming = (bookings.docs || [])
+                    .filter((b) => {
+                      if (['cancelled', 'refunded', 'expired'].includes(b.status)) return false;
+                      const ci = b.hotelBooking?.checkIn || b.checkIn;
+                      return ci && new Date(ci).getTime() >= nowMs - 24 * 60 * 60 * 1000;
+                    })
+                    .sort((a, b) => new Date(a.hotelBooking?.checkIn || a.checkIn) - new Date(b.hotelBooking?.checkIn || b.checkIn))[0];
+                  if (!upcoming) return null;
+                  const ciDate = new Date(upcoming.hotelBooking?.checkIn || upcoming.checkIn);
+                  const daysAway = Math.max(0, Math.ceil((ciDate.getTime() - nowMs) / (1000 * 60 * 60 * 24)));
+                  const isPaid = upcoming.payment?.status === 'completed' || upcoming.payment?.status === 'paid' || upcoming.paymentStatus === 'paid';
+                  return (
+                    <div className="bg-gradient-to-r from-[#042770] to-[#1d4ed8] text-white rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full bg-white/20 text-white">
+                            Next Upcoming Trip
+                          </span>
+                          <span className="text-[11px] font-semibold text-blue-100">
+                            {daysAway === 0 ? 'Check-in Today' : `In ${daysAway} day${daysAway === 1 ? '' : 's'}`}
+                          </span>
+                        </div>
+                        <h3 className="text-base sm:text-lg font-extrabold truncate">
+                          {upcoming.hotelBooking?.hotelName || upcoming.hotelName || 'Hotel Stay'}
+                        </h3>
+                        <p className="text-xs text-blue-100">
+                          Ref: <span className="font-mono font-semibold text-white">{upcoming.bookingReference}</span>
+                          {' · '}
+                          Check-in {ciDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {!isPaid ? (
+                          <button
+                            type="button"
+                            onClick={() => handlePayNow(upcoming)}
+                            className="px-4 py-2 rounded-lg bg-white text-[#042770] hover:bg-blue-50 text-xs font-bold cursor-pointer"
+                          >
+                            Pay Now
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setVoucherBooking(upcoming)}
+                            className="px-4 py-2 rounded-lg bg-white text-[#042770] hover:bg-blue-50 text-xs font-bold cursor-pointer"
+                          >
+                            View Voucher
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <DashboardStats stats={dashboardStats} loading={loading} />
 
@@ -1963,11 +2034,49 @@ const AccountDashboard = () => {
                   </div>
                 </div>
 
+                {/* Quick Filter Pills */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: '', label: 'All Bookings' },
+                    { id: 'pending', label: 'Unpaid / Pending' },
+                    { id: 'confirmed', label: 'Confirmed' },
+                    { id: 'completed', label: 'Completed' },
+                    { id: 'cancelled', label: 'Cancelled' },
+                  ].map((pill) => {
+                    const active = (bookingFilters.status || '') === pill.id;
+                    return (
+                      <button
+                        key={pill.id || 'all'}
+                        type="button"
+                        onClick={() => {
+                          const next = { ...bookingFilters, status: pill.id, page: 1 };
+                          setBookingFilters(next);
+                          loadTabData('bookings', next);
+                        }}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300 hover:text-slate-900'
+                        }`}
+                      >
+                        {pill.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
                 {loading && <LoadingSpinner text="Loading bookings..." />}
 
                 {!loading && bookings.docs?.length > 0 ? (
                   <div className="space-y-4">
-                    {bookings.docs.map((booking) => (
+                    {[...bookings.docs]
+                      .sort((a, b) => {
+                        if (bookingFilters.status === 'pending' && a.autoCancelAt && b.autoCancelAt) {
+                          return new Date(a.autoCancelAt) - new Date(b.autoCancelAt);
+                        }
+                        return 0;
+                      })
+                      .map((booking) => (
                       <BookingCard
                         key={booking._id}
                         booking={booking}
@@ -2403,6 +2512,8 @@ const AccountDashboard = () => {
                     </div>
                   </div>
                 )}
+
+                <SavedTravelersCard />
               </div>
             )}
 
