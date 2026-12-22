@@ -171,8 +171,11 @@ export const BookingDetailSheet = ({
                       0;
 
   const supplierCurrency = (
-    booking.currencyConversion?.originalCurrency || 
-    booking.hotelBooking?.currency || 
+    booking.backup?.hotelbedsBookingData?.booking?.currency ||
+    (booking.hotelBooking?.currency && booking.hotelBooking.currency.toUpperCase() !== 'PKR' ? booking.hotelBooking.currency : null) ||
+    (booking.currencyConversion?.fromCurrency && booking.currencyConversion.fromCurrency.toUpperCase() !== 'PKR' ? booking.currencyConversion.fromCurrency : null) ||
+    booking.currencyConversion?.originalCurrency ||
+    booking.hotelBooking?.currency ||
     'AED'
   ).toUpperCase();
 
