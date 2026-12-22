@@ -1018,6 +1018,7 @@ const AccountDashboard = () => {
   const { user, setUser } = useContext(UserDataContext);
 
   const [activeTab, setActiveTab] = useState('overview');
+  const [avatarError, setAvatarError] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -1518,21 +1519,71 @@ const AccountDashboard = () => {
                 {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
               </button>
               <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-base sm:text-xl font-bold text-slate-900 truncate">Customer Dashboard</h1>
-                  {profile?.customerId && (
-                    <span className="hidden sm:inline-flex px-2 py-0.5 text-[11px] font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200 rounded-md">
-                      ID #{profile.customerId}
-                    </span>
-                  )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-base sm:text-xl font-bold text-slate-900 truncate">
+                    Welcome back, {displayFirstName || displayName}
+                  </h1>
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange('security')}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-full border cursor-pointer transition-colors ${
+                      profile?.isEmailVerified
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                        : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                    }`}
+                  >
+                    {profile?.isEmailVerified ? '✓ Email Verified' : 'Verify Email →'}
+                  </button>
                 </div>
                 <p className="text-xs text-slate-500 truncate hidden xs:block">
-                  Manage trips, checkout details, receipts &amp; preferences
+                  {user?.email || profile?.email}
+                  {profile?.createdAt ? ` · Member since ${new Date(profile.createdAt).getFullYear()}` : ''}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+              {(() => {
+                const unpaidCount = dashboardStats?.pendingPayOnSite?.count || 0;
+                const payOnSiteBlocked = profile?.bookingRestrictions?.payOnSiteAllowed === false;
+                const unpaidLimit = profile?.bookingRestrictions?.maxUnpaidBookings ?? 2;
+                if (payOnSiteBlocked) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleTabChange('bookings')}
+                      className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-semibold cursor-pointer hover:bg-rose-100"
+                    >
+                      Pay-on-Site Restricted
+                    </button>
+                  );
+                }
+                if (unpaidCount > 0) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => handleTabChange('bookings')}
+                      className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-semibold cursor-pointer hover:bg-amber-100"
+                    >
+                      Unpaid: {unpaidCount}/{unpaidLimit}
+                    </button>
+                  );
+                }
+                return null;
+              })()}
+
+              <button
+                type="button"
+                onClick={() => handleTabChange('notifications')}
+                title="Notifications"
+                className="relative p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
+              >
+                <Bell className="w-4 h-4" />
+                {Array.isArray(notifications) && notifications.some((n) => !n.read) && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500" />
+                )}
+              </button>
+
               <button
                 type="button"
                 onClick={() => navigate('/home')}
@@ -1544,8 +1595,13 @@ const AccountDashboard = () => {
 
               <div className="relative">
                 <div className="w-9 h-9 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-sm overflow-hidden border border-slate-200">
-                  {profile?.profilePicture ? (
-                    <img src={profile.profilePicture} alt={displayName} className="w-full h-full object-cover" />
+                  {profile?.profilePicture && !avatarError ? (
+                    <img
+                      src={profile.profilePicture}
+                      alt=""
+                      onError={() => setAvatarError(true)}
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <span>{avatarLetter}</span>
                   )}
@@ -1601,16 +1657,8 @@ const AccountDashboard = () => {
               mobileMenuOpen ? 'block fixed top-[116px] bottom-0 left-0 z-40' : 'hidden'
             } lg:block lg:sticky lg:top-[65px] lg:h-[calc(100vh-65px)] w-64 bg-white border-r border-slate-200/90 overflow-y-auto shrink-0 shadow-2xs`}
           >
-            <div className="p-3 border-b border-slate-100 flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Navigation</span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700">
-                Account Suite
-              </span>
-            </div>
-
             <div className="px-3.5 py-3 border-b border-slate-100">
-              <p className="text-xs font-bold text-slate-900 truncate">{displayName}</p>
-              <p className="text-[11px] text-slate-500 truncate">{user?.email}</p>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Navigation</span>
             </div>
 
             <nav className="p-3 space-y-1">
