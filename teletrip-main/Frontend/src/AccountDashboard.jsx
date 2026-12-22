@@ -934,13 +934,15 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
                 <p className="text-slate-600 text-xs">Phone: {booking.hotelBooking.hotelPhone}</p>
               )}
               <p className="text-slate-700 text-xs pt-1">
-                Reference: <span className="font-mono font-bold text-slate-900">{booking.bookingReference}</span>
+                Booking Reference:{' '}
+                <span className="font-mono font-bold text-slate-900">
+                  {booking.hotelBooking?.confirmationNumber ||
+                    booking.backup?.hotelbedsBookingData?.booking?.reference ||
+                    booking.transferBooking?.reference ||
+                    booking.activityBooking?.reference ||
+                    booking.bookingReference}
+                </span>
               </p>
-              {booking.hotelBooking?.confirmationNumber && (
-                <p className="text-slate-700 text-xs">
-                  Supplier Ref: <span className="font-mono font-semibold text-blue-700">{booking.hotelBooking.confirmationNumber}</span>
-                </p>
-              )}
               {booking.backup?.hotelbedsBookingData?.booking?.hotel?.hotelConfirmationNumber && (
                 <p className="text-emerald-700 text-xs font-semibold">
                   Hotel Confirmation (HCN): {booking.backup.hotelbedsBookingData.booking.hotel.hotelConfirmationNumber}

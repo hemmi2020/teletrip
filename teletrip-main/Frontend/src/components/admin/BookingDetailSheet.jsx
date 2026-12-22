@@ -159,8 +159,15 @@ export const BookingDetailSheet = ({
 
   const guestEmail = booking.holder?.email || booking.user?.email || 'N/A';
   const guestPhone = booking.holder?.phone || booking.user?.phone || 'N/A';
-  const pnr = booking.bookingReference || booking.bookingId || booking._id;
-  const supplierRef = booking.hotelBooking?.reference || booking.supplierReference || 'N/A';
+  const supplierRef =
+    booking.hotelBooking?.confirmationNumber ||
+    booking.backup?.hotelbedsBookingData?.booking?.reference ||
+    booking.backup?.hotelbedsBookingData?.reference ||
+    booking.hotelBooking?.reference ||
+    booking.transferBooking?.reference ||
+    booking.activityBooking?.reference ||
+    null;
+  const pnr = supplierRef || booking.bookingReference || booking.bookingId || booking._id;
 
   const totalPKR = booking.currencyConversion?.totalPKR 
     ? Math.round(booking.currencyConversion.totalPKR) 
@@ -223,7 +230,7 @@ export const BookingDetailSheet = ({
                 {hotelName}
               </SheetTitle>
               <SheetDescription className="text-xs text-slate-500 mt-0.5">
-                Supplier Reference: <span className="font-mono font-semibold text-slate-700">{supplierRef}</span>
+                Booking Reference: <span className="font-mono font-semibold text-slate-700">{pnr}</span>
               </SheetDescription>
             </div>
 
@@ -351,13 +358,7 @@ export const BookingDetailSheet = ({
                   {booking.autoCancelAt ? new Date(booking.autoCancelAt).toLocaleString() : 'N/A (Paid or no timer)'}
                 </span>
               </div>
-              <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                <span className="text-slate-400 block text-[11px]">Original Client Reference (TT):</span>
-                <span className="font-mono font-semibold text-slate-800">
-                  {booking.backup?.clientReference || booking.bookingReference || 'N/A'}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-lg bg-white border border-slate-200">
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200 sm:col-span-2">
                 <span className="text-slate-400 block text-[11px]">Expiry Warning Email &amp; Push:</span>
                 <span className={`font-semibold ${booking.autoCancelWarningSentAt ? 'text-emerald-700' : 'text-slate-600'}`}>
                   {booking.autoCancelWarningSentAt

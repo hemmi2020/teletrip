@@ -166,7 +166,15 @@ export const FullWidthBookingsTable = ({
                 filteredBookings.map((b) => {
                   const statusConfig = getBookingStatusConfig(b.status);
                   const paymentConfig = getPaymentStatusConfig(b.paymentDetails?.status || b.paymentStatus);
-                  const pnr = b.bookingReference || b.bookingId || b._id;
+                  const pnr =
+                    b.hotelBooking?.confirmationNumber ||
+                    b.backup?.hotelbedsBookingData?.booking?.reference ||
+                    b.backup?.hotelbedsBookingData?.reference ||
+                    b.transferBooking?.reference ||
+                    b.activityBooking?.reference ||
+                    b.bookingReference ||
+                    b.bookingId ||
+                    b._id;
                   const isSelected = selectedIds.includes(b._id);
 
                   const guestName = b.holder 

@@ -1,6 +1,7 @@
 const Notification = require('../models/notification.model');
 const emailService = require('./email.service');
 const pushService = require('./push.service');
+const { getDisplayBookingReference } = require('../utils/bookingRef.util');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'https://telitrip.com';
 
@@ -158,7 +159,7 @@ function extractBookingVars(booking = {}) {
 
   return {
     userName,
-    bookingReference: b.bookingReference || b.bookingId || '',
+    bookingReference: getDisplayBookingReference(b, b.bookingId || ''),
     hotelName,
     hotelAddress: b.hotelBooking?.hotelAddress?.street || b.hotelBooking?.hotelAddress?.city || 'See voucher',
     roomName: roomsArr.map(r => `${r.roomName || r.name || 'Room'} (${r.boardName || 'Room Only'})`).join(', ') || b.roomType || 'Standard Room',
