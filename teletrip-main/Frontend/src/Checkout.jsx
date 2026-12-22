@@ -91,6 +91,23 @@ const Checkout = () => {
   const [existingBookingError, setExistingBookingError] = useState('');
   const [showExistingVoucher, setShowExistingVoucher] = useState(false);
 
+  const isConfirmedReservedBooking = Boolean(
+    existingBooking &&
+    (existingBooking.hotelBooking?.confirmationNumber ||
+      existingBooking.backup?.hotelbedsBookingData?.booking?.reference ||
+      existingBooking.status === 'confirmed')
+  );
+  const existingBookingSavedTotal = existingBooking
+    ? Math.round(
+        parseFloat(
+          existingBooking.currencyConversion?.totalPKR ||
+            existingBooking.pricing?.totalAmount ||
+            existingBooking.totalAmount ||
+            0
+        )
+      )
+    : 0;
+
   // Get cart data from navigation state, existing bookingId, or current cart
   const rawCheckoutItems = useMemo(() => {
     if (existingBookingId) {
@@ -496,6 +513,26 @@ const Checkout = () => {
 
     const validateRatesOnEntry = async () => {
       if (holdExpired || checkoutItems.length === 0) return;
+
+      // Skip live CheckRate for reserved bookings already confirmed on Hotelbeds
+      if (isConfirmedReservedBooking) {
+        const lockedTotal = existingBookingSavedTotal || computeItemsTotal(checkoutItems);
+        const lockedSplit = checkoutItems.reduce(
+          (acc, item) => {
+            const split = computeItemFareSplit(item, serviceChargePercentage ?? 1);
+            return {
+              baseFarePkr: acc.baseFarePkr + split.baseFarePkr,
+              taxesAndFeesPkr: acc.taxesAndFeesPkr + split.taxesAndFeesPkr,
+            };
+          },
+          { baseFarePkr: 0, taxesAndFeesPkr: 0 }
+        );
+        setRateValidationError(null);
+        setIsValidatingRates(false);
+        setTotalAmount(lockedTotal);
+        setFareBreakdown(lockedSplit);
+        return;
+      }
 
       const nonHotelItems = checkoutItems.filter(
         (item) => item.type === 'activity' || item.type === 'transfer' || !item.rateKey
@@ -1804,7 +1841,9 @@ const handlePaymentSubmit = () => {
   );
 
   const renderOrderSummary = () => {
-    const roundedTotal = Math.round(parseFloat(totalAmount) || 0);
+    const roundedTotal = Math.round(
+      parseFloat(totalAmount) || (isConfirmedReservedBooking ? existingBookingSavedTotal : 0) || 0
+    );
     const derivedSplit = checkoutItems.reduce(
       (acc, item) => {
         const split = computeItemFareSplit(item, serviceChargePercentage ?? 1);
@@ -2226,7 +2265,9 @@ const handlePaymentSubmit = () => {
             </h1>
             <p className="text-xs sm:text-sm text-gray-500 mt-1">
               {existingBooking
-                ? `Reference: ${existingBooking.bookingReference} · Verifying live room availability & rates with supplier`
+                ? isConfirmedReservedBooking
+                  ? `Reference: ${existingBooking.bookingReference} · Confirmed with hotel — proceed directly to payment to unlock your voucher`
+                  : `Reference: ${existingBooking.bookingReference} · Verifying live room availability & rates with supplier`
                 : 'Complete your booking with transparent live PKR rates'}
             </p>
           </div>
