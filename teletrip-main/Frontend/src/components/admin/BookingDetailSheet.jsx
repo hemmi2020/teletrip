@@ -248,9 +248,9 @@ export const BookingDetailSheet = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-full max-w-5xl max-h-[92vh] overflow-hidden p-0 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl">
+      <DialogContent className="w-[95vw] sm:w-full max-w-5xl max-h-[92vh] overflow-hidden p-0 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl">
         {/* Sticky Command Header */}
-        <div className="px-6 py-4 bg-slate-50/90 border-b border-slate-200 flex items-center justify-between gap-4 pr-12 flex-wrap shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-slate-50/90 border-b border-slate-200 flex items-center justify-between gap-3 pr-12 flex-wrap shrink-0">
           <div className="flex items-center gap-2.5 flex-wrap">
             <button
               type="button"
@@ -313,9 +313,9 @@ export const BookingDetailSheet = ({
         </div>
 
         {/* Split-Pane Body */}
-        <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden grid grid-cols-1 lg:grid-cols-12">
           {/* Left Column (8/12): Scannable Booking Details */}
-          <div className="lg:col-span-8 p-6 space-y-5 lg:border-r border-slate-200">
+          <div className="lg:col-span-8 min-w-0 p-4 sm:p-6 space-y-4 sm:space-y-5 lg:border-r border-slate-200">
             <div>
               <DialogTitle className="text-xl font-extrabold text-slate-900 tracking-tight">
                 {hotelName}
@@ -380,26 +380,26 @@ export const BookingDetailSheet = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="bg-white rounded-lg border border-slate-200 p-3">
+                <div className="bg-white rounded-lg border border-slate-200 p-3 min-w-0">
                   <span className="text-[10px] text-slate-400 uppercase font-semibold block">
                     Customer Total
                   </span>
-                  <span className="text-lg font-extrabold text-blue-700 tabular-nums">
+                  <span className="text-base sm:text-lg font-extrabold text-blue-700 tabular-nums break-words">
                     PKR {pricing.totalPKR.toLocaleString()}
                   </span>
                 </div>
-                <div className="bg-white rounded-lg border border-slate-200 p-3">
+                <div className="bg-white rounded-lg border border-slate-200 p-3 min-w-0">
                   <span className="text-[10px] text-slate-400 uppercase font-semibold block">
                     Supplier Net
                   </span>
-                  <span className="text-lg font-bold text-slate-800 tabular-nums">
+                  <span className="text-base sm:text-lg font-bold text-slate-800 tabular-nums break-words">
                     {pricing.supplierNet > 0
                       ? `${pricing.supplierCurrency} ${pricing.supplierNet}`
                       : '—'}
                   </span>
                 </div>
                 <div
-                  className={`bg-white rounded-lg border p-3 ${
+                  className={`bg-white rounded-lg border p-3 min-w-0 ${
                     pricing.marginPKR == null
                       ? 'border-slate-200'
                       : pricing.marginPKR >= 0
@@ -411,7 +411,7 @@ export const BookingDetailSheet = ({
                     Est. Margin
                   </span>
                   <span
-                    className={`text-lg font-extrabold tabular-nums ${
+                    className={`text-base sm:text-lg font-extrabold tabular-nums break-words ${
                       pricing.marginPKR == null
                         ? 'text-slate-400'
                         : pricing.marginPKR >= 0
@@ -541,11 +541,11 @@ export const BookingDetailSheet = ({
           </div>
 
           {/* Right Column (4/12): Permanent Ops Sidebar */}
-          <div className="lg:col-span-4 bg-slate-50/70 p-5 space-y-4">
+          <div className="lg:col-span-4 min-w-0 bg-slate-50/70 p-4 sm:p-5 space-y-4 border-t lg:border-t-0 border-slate-200">
             {/* Collect Payment (Pay on Site / Pay Later) */}
             {isPayOnSiteBooking && (
               <div
-                className={`rounded-xl border p-4 space-y-2.5 ${
+                className={`rounded-xl border p-4 space-y-2.5 overflow-hidden ${
                   inactive
                     ? 'border-rose-200 bg-rose-50/60'
                     : isPaid
@@ -553,12 +553,12 @@ export const BookingDetailSheet = ({
                       : 'border-amber-200 bg-amber-50/70'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                    <CreditCard className="w-3.5 h-3.5 text-amber-600" />
+                    <CreditCard className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                     Collect Payment
                   </span>
-                  <Badge variant={inactive ? 'destructive' : isPaid ? 'emerald' : 'secondary'}>
+                  <Badge variant={inactive ? 'destructive' : isPaid ? 'emerald' : 'secondary'} className="shrink-0">
                     {inactive ? booking.status : isPaid ? 'Paid' : 'Pending'}
                   </Badge>
                 </div>

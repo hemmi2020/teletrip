@@ -86,7 +86,8 @@ const DialogContent = React.forwardRef(
           role="dialog"
           aria-modal="true"
           className={cn(
-            "relative z-50 w-full max-w-lg rounded-2xl bg-white p-6 text-slate-900 shadow-xl border border-slate-200/90 duration-200 animate-in fade-in-0 zoom-in-95",
+            "relative z-50 w-full rounded-2xl bg-white p-6 text-slate-900 shadow-xl border border-slate-200/90 duration-200 animate-in fade-in-0 zoom-in-95",
+            !/\bmax-w-/.test(className || "") && "max-w-lg",
             className
           )}
           {...props}
