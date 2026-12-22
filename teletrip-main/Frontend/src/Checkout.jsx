@@ -2091,9 +2091,9 @@ const handlePaymentSubmit = () => {
   }
 
   if (existingBookingId && existingBooking && (
+    existingBooking.payment?.status === 'paid' ||
     existingBooking.payment?.status === 'completed' ||
-    existingBooking.paymentStatus === 'paid' ||
-    existingBooking.status === 'confirmed'
+    existingBooking.paymentStatus === 'paid'
   )) {
     return (
       <>
