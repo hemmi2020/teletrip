@@ -340,7 +340,9 @@ const Checkout = () => {
           email: guest.email || loaded.user?.email || prev.email,
           phone: guest.phone || loaded.user?.phone || prev.phone,
           address: guest.address || prev.address || '123 Main Street',
-          city: loaded.hotelBooking?.hotelAddress?.city || prev.city || 'Karachi',
+          city: prev.city || loaded.user?.address?.city || 'Karachi',
+          state: prev.state || loaded.user?.address?.state || 'SD',
+          country: 'PK',
           specialRequests: loaded.hotelBooking?.specialRequests || prev.specialRequests,
         }));
 
@@ -1067,8 +1069,8 @@ const Checkout = () => {
           phone: billingInfo.phone.trim().replace(/\s+/g, ''),
           address: billingInfo.address.trim(),
           city: billingInfo.city.trim(),
-          state: billingInfo.state,
-          country: billingInfo.country,
+          state: (billingInfo.state && billingInfo.state.trim()) || 'SD',
+          country: (billingInfo.country && billingInfo.country.toUpperCase() === 'PK') ? 'PK' : 'PK',
           postalCode: billingInfo.postalCode || ''
         },
         bookingData: {
@@ -1242,8 +1244,8 @@ const handlePayOnSiteBooking = async () => {
           phone: billingInfo.phone.trim().replace(/\s+/g, ''),
           address: billingInfo.address.trim(),
           city: billingInfo.city.trim(),
-          state: billingInfo.state,
-          country: billingInfo.country,
+          state: (billingInfo.state && billingInfo.state.trim()) || 'SD',
+          country: (billingInfo.country && billingInfo.country.toUpperCase() === 'PK') ? 'PK' : 'PK',
           postalCode: billingInfo.postalCode || ''
         },
         bookingData: {
@@ -1386,8 +1388,8 @@ const handlePayOnSiteBooking = async () => {
           phone: billingInfo.phone.trim().replace(/\s+/g, ''),
           address: billingInfo.address.trim(),
           city: billingInfo.city.trim(),
-          state: billingInfo.state,
-          country: billingInfo.country,
+          state: (billingInfo.state && billingInfo.state.trim()) || 'SD',
+          country: (billingInfo.country && billingInfo.country.toUpperCase() === 'PK') ? 'PK' : 'PK',
           postalCode: billingInfo.postalCode || ''
         },
         bookingData: {
