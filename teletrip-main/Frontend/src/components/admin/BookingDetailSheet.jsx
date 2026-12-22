@@ -25,6 +25,7 @@ export const BookingDetailSheet = ({
   const DEFAULT_HCN_MESSAGE = 'Please show this Hotel Confirmation Number (HCN) at the hotel reception upon arrival to fast-track your check-in and ensure smooth entry.';
   const [showRawJson, setShowRawJson] = useState(false);
   const [transitioning, setTransitioning] = useState(false);
+  const [transitionError, setTransitionError] = useState('');
   const [adminNote, setAdminNote] = useState('');
   const [simulatingCancellation, setSimulatingCancellation] = useState(false);
   const [simulationResult, setSimulationResult] = useState(null);
@@ -184,11 +185,14 @@ export const BookingDetailSheet = ({
 
     try {
       setTransitioning(true);
+      setTransitionError('');
       await onStatusTransition(booking._id, action.targetStatus, adminNote);
       if (showToast) showToast(`Booking status updated to ${action.targetStatus}`, 'success');
       setAdminNote('');
     } catch (err) {
-      if (showToast) showToast(err.message || 'Transition failed', 'error');
+      const msg = err?.response?.data?.message || err?.message || 'Transition failed';
+      setTransitionError(msg);
+      if (showToast) showToast(msg, 'error');
     } finally {
       setTransitioning(false);
     }
@@ -654,6 +658,13 @@ export const BookingDetailSheet = ({
               <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
               State Machine Status Transition Controls
             </h4>
+
+            {transitionError && (
+              <div className="mb-3 rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span className="font-medium">{transitionError}</span>
+              </div>
+            )}
 
             {statusConfig.actions.length === 0 ? (
               <p className="text-xs text-slate-400 italic">

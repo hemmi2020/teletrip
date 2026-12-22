@@ -61,7 +61,7 @@ const bookingSchema = new mongoose.Schema({
   
   status: {
     type: String,
-    enum: ['pending', 'confirmed', 'cancelled', 'completed', 'refunded', 'expired', 'on_hold'],
+    enum: ['pending', 'confirmed', 'modified', 'cancellation_requested', 'cancelled', 'refund_pending', 'completed', 'refunded', 'expired', 'on_hold'],
     default: 'pending',
     index: true // Index for status-based queries
   },

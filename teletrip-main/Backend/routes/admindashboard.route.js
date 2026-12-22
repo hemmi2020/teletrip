@@ -30,7 +30,7 @@ const userDeleteValidation = [
 
 const bookingStatusValidation = [
   param('bookingId').isMongoId().withMessage('Valid booking ID is required'),
-  body('status').isIn(['pending', 'confirmed', 'completed', 'cancelled']).withMessage('Invalid status'),
+  body('status').isIn(['pending', 'confirmed', 'modified', 'cancellation_requested', 'cancelled', 'refund_pending', 'completed', 'refunded', 'expired', 'on_hold']).withMessage('Invalid status'),
   body('notes').optional().trim().isLength({ max: 1000 }).withMessage('Notes cannot exceed 1000 characters')
 ];
 
