@@ -1069,8 +1069,24 @@ const Checkout = () => {
           phone: billingInfo.phone.trim().replace(/\s+/g, ''),
           address: billingInfo.address.trim(),
           city: billingInfo.city.trim(),
-          state: (billingInfo.state && billingInfo.state.trim()) || 'SD',
-          country: (billingInfo.country && billingInfo.country.toUpperCase() === 'PK') ? 'PK' : 'PK',
+          state: (() => {
+            const s = String(billingInfo.state || '').trim().toLowerCase();
+            const map = {
+              sd: 'SD', sindh: 'SD',
+              pb: 'PB', punjab: 'PB',
+              kp: 'KP', kpk: 'KP', 'khyber pakhtunkhwa': 'KP',
+              ba: 'BA', balochistan: 'BA',
+              is: 'IS', ict: 'IS', islamabad: 'IS',
+            };
+            if (map[s]) return map[s];
+            const c = String(billingInfo.city || '').trim().toLowerCase();
+            if (c.includes('islamabad')) return 'IS';
+            if (c.includes('lahore') || c.includes('rawalpindi') || c.includes('faisalabad') || c.includes('multan')) return 'PB';
+            if (c.includes('peshawar')) return 'KP';
+            if (c.includes('quetta')) return 'BA';
+            return 'SD';
+          })(),
+          country: 'PK',
           postalCode: billingInfo.postalCode || ''
         },
         bookingData: {
@@ -1244,8 +1260,24 @@ const handlePayOnSiteBooking = async () => {
           phone: billingInfo.phone.trim().replace(/\s+/g, ''),
           address: billingInfo.address.trim(),
           city: billingInfo.city.trim(),
-          state: (billingInfo.state && billingInfo.state.trim()) || 'SD',
-          country: (billingInfo.country && billingInfo.country.toUpperCase() === 'PK') ? 'PK' : 'PK',
+          state: (() => {
+            const s = String(billingInfo.state || '').trim().toLowerCase();
+            const map = {
+              sd: 'SD', sindh: 'SD',
+              pb: 'PB', punjab: 'PB',
+              kp: 'KP', kpk: 'KP', 'khyber pakhtunkhwa': 'KP',
+              ba: 'BA', balochistan: 'BA',
+              is: 'IS', ict: 'IS', islamabad: 'IS',
+            };
+            if (map[s]) return map[s];
+            const c = String(billingInfo.city || '').trim().toLowerCase();
+            if (c.includes('islamabad')) return 'IS';
+            if (c.includes('lahore') || c.includes('rawalpindi') || c.includes('faisalabad') || c.includes('multan')) return 'PB';
+            if (c.includes('peshawar')) return 'KP';
+            if (c.includes('quetta')) return 'BA';
+            return 'SD';
+          })(),
+          country: 'PK',
           postalCode: billingInfo.postalCode || ''
         },
         bookingData: {
@@ -1388,8 +1420,24 @@ const handlePayOnSiteBooking = async () => {
           phone: billingInfo.phone.trim().replace(/\s+/g, ''),
           address: billingInfo.address.trim(),
           city: billingInfo.city.trim(),
-          state: (billingInfo.state && billingInfo.state.trim()) || 'SD',
-          country: (billingInfo.country && billingInfo.country.toUpperCase() === 'PK') ? 'PK' : 'PK',
+          state: (() => {
+            const s = String(billingInfo.state || '').trim().toLowerCase();
+            const map = {
+              sd: 'SD', sindh: 'SD',
+              pb: 'PB', punjab: 'PB',
+              kp: 'KP', kpk: 'KP', 'khyber pakhtunkhwa': 'KP',
+              ba: 'BA', balochistan: 'BA',
+              is: 'IS', ict: 'IS', islamabad: 'IS',
+            };
+            if (map[s]) return map[s];
+            const c = String(billingInfo.city || '').trim().toLowerCase();
+            if (c.includes('islamabad')) return 'IS';
+            if (c.includes('lahore') || c.includes('rawalpindi') || c.includes('faisalabad') || c.includes('multan')) return 'PB';
+            if (c.includes('peshawar')) return 'KP';
+            if (c.includes('quetta')) return 'BA';
+            return 'SD';
+          })(),
+          country: 'PK',
           postalCode: billingInfo.postalCode || ''
         },
         bookingData: {

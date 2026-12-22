@@ -174,11 +174,32 @@ const validatePaymentInitiation = [
     .isLength({ min: 2, max: 50 })
     .withMessage('City is required (2-50 characters)'),
   body('userData.state')
-    .notEmpty()
+    .customSanitizer((val, { req }) => {
+      const s = String(val || '').trim().toLowerCase();
+      const map = {
+        sd: 'SD', sindh: 'SD',
+        pb: 'PB', punjab: 'PB',
+        kp: 'KP', kpk: 'KP', 'khyber pakhtunkhwa': 'KP',
+        ba: 'BA', balochistan: 'BA',
+        is: 'IS', ict: 'IS', islamabad: 'IS',
+      };
+      if (map[s]) return map[s];
+      const c = String(req.body?.userData?.city || '').trim().toLowerCase();
+      if (c.includes('islamabad')) return 'IS';
+      if (c.includes('lahore') || c.includes('rawalpindi') || c.includes('faisalabad') || c.includes('multan')) return 'PB';
+      if (c.includes('peshawar')) return 'KP';
+      if (c.includes('quetta')) return 'BA';
+      return 'SD';
+    })
     .isIn(['IS', 'BA', 'KP', 'PB', 'SD'])
     .withMessage('Valid state is required'),
   body('userData.country')
     .optional()
+    .customSanitizer((val) => {
+      const c = String(val || '').trim().toUpperCase();
+      if (!c || c === 'PK' || c === 'PAK' || c === 'PAKISTAN') return 'PK';
+      return c;
+    })
     .isIn(['PK'])
     .withMessage('Country must be PK'),
   body('bookingData.items')
