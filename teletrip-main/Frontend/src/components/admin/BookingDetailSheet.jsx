@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Dialog, DialogContent, DialogTitle, DialogDescription
 } from '../ui/dialog';
@@ -19,18 +19,11 @@ import { AdminDashboardAPI } from '../../services/adminApi';
 import {
   User, Calendar, DollarSign, ShieldCheck, Clock, Copy, Check,
   AlertTriangle, FileText, CheckCircle2, Printer, Send, CreditCard,
-  Loader2, LayoutGrid, Sliders, Mail, Code2
+  Loader2, Code2, ChevronDown, ChevronRight
 } from 'lucide-react';
 
 const DEFAULT_HCN_MESSAGE =
   'Please show this Hotel Confirmation Number (HCN) at the hotel reception upon arrival to fast-track your check-in and ensure smooth entry.';
-
-const DRAWER_TABS = [
-  { id: 'overview', label: 'Overview', icon: LayoutGrid },
-  { id: 'actions', label: 'Payment & Actions', icon: Sliders },
-  { id: 'hcn', label: 'HCN Email', icon: Mail },
-  { id: 'raw', label: 'Raw JSON', icon: Code2 }
-];
 
 export const BookingDetailSheet = ({
   booking,
@@ -43,7 +36,9 @@ export const BookingDetailSheet = ({
   onPayOnSiteConfirmed,
   showToast
 }) => {
-  const [activeTab, setActiveTab] = useState(initialTab);
+  const hcnInputRef = useRef(null);
+  const [showRawJson, setShowRawJson] = useState(false);
+  const [showHcnMessage, setShowHcnMessage] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
   const [transitioning, setTransitioning] = useState(false);
@@ -74,7 +69,11 @@ export const BookingDetailSheet = ({
     setPayOnSiteNote('');
     setCopiedRef(false);
     setCopiedJson(false);
-    setActiveTab(initialTab || 'overview');
+    setShowRawJson(initialTab === 'raw');
+    setShowHcnMessage(false);
+    if (initialTab === 'hcn') {
+      setTimeout(() => hcnInputRef.current?.focus(), 120);
+    }
   }, [booking?._id, initialTab]);
 
   // Keep HCN synced if parent updates it after sending
@@ -108,15 +107,32 @@ export const BookingDetailSheet = ({
     booking.backup?.hotelbedsBookingData?.booking?.hotel?.name ||
     'Hotel Reservation';
 
+  const destination =
+    booking.hotelBooking?.hotel?.destinationName ||
+    booking.backup?.hotelbedsBookingData?.booking?.hotel?.destinationName ||
+    booking.hotelBooking?.destination ||
+    '';
+
   const roomName =
     booking.hotelBooking?.rooms?.[0]?.name ||
     booking.roomType ||
     'Standard Room';
 
+  const boardName =
+    booking.hotelBooking?.rooms?.[0]?.rates?.[0]?.boardName ||
+    booking.backup?.hotelbedsBookingData?.booking?.hotel?.rooms?.[0]?.rates?.[0]?.boardName ||
+    '';
+
   const checkIn = booking.hotelBooking?.checkIn || booking.checkIn;
   const checkOut = booking.hotelBooking?.checkOut || booking.checkOut;
   const cancellationPolicies = booking.hotelBooking?.rooms?.[0]?.cancellationPolicies || [];
   const hbBooking = booking.backup?.hotelbedsBookingData?.booking || null;
+
+  const nights = (() => {
+    if (!checkIn || !checkOut) return null;
+    const diff = Math.round((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24));
+    return diff > 0 ? diff : null;
+  })();
 
   const handleCopyRef = () => {
     navigator.clipboard.writeText(String(pnr));
@@ -232,66 +248,55 @@ export const BookingDetailSheet = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="w-full max-w-3xl max-h-[90vh] overflow-hidden p-0 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl"
-      >
-        {/* Sticky Header */}
-        <div className="p-5 pb-0 border-b border-slate-200 bg-slate-50/80 shrink-0">
-          <div className="flex items-start justify-between gap-4 pr-8">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={handleCopyRef}
-                  className="inline-flex items-center gap-1.5 text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-200/80 hover:bg-slate-200 text-slate-900 tabular-nums transition-colors cursor-pointer"
-                  title="Copy booking reference"
-                >
-                  <span>{pnr}</span>
-                  {copiedRef ? (
-                    <Check className="w-3 h-3 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3 h-3 text-slate-500" />
-                  )}
-                </button>
-                <span
-                  className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${statusConfig.badgeClass}`}
-                >
-                  {statusConfig.label}
-                </span>
-                <span
-                  className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold border ${paymentConfig.badgeClass}`}
-                >
-                  Payment: {paymentConfig.label}
-                </span>
-                {autoCancel && (
-                  <span
-                    className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold border tabular-nums ${
-                      autoCancel.isOverdue || autoCancel.isUrgent
-                        ? 'bg-rose-50 text-rose-700 border-rose-200'
-                        : 'bg-amber-50 text-amber-700 border-amber-200'
-                    }`}
-                  >
-                    <Clock className="w-3 h-3" />
-                    {autoCancel.label}
-                  </span>
-                )}
-              </div>
-              <DialogTitle className="text-lg font-extrabold text-slate-900 tracking-tight truncate">
-                {hotelName}
-              </DialogTitle>
-              <DialogDescription className="text-xs text-slate-500 mt-0.5 truncate">
-                {guest.name}
-                {guest.email ? ` • ${guest.email}` : ''}
-              </DialogDescription>
-            </div>
+      <DialogContent className="w-full max-w-5xl max-h-[92vh] overflow-hidden p-0 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-2xl">
+        {/* Sticky Command Header */}
+        <div className="px-6 py-4 bg-slate-50/90 border-b border-slate-200 flex items-center justify-between gap-4 pr-12 flex-wrap shrink-0">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={handleCopyRef}
+              className="inline-flex items-center gap-1.5 text-xs font-mono font-bold px-2.5 py-1 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-900 tabular-nums transition-colors cursor-pointer"
+              title="Copy booking reference"
+            >
+              <span>{pnr}</span>
+              {copiedRef ? (
+                <Check className="w-3 h-3 text-emerald-600" />
+              ) : (
+                <Copy className="w-3 h-3 text-slate-400" />
+              )}
+            </button>
+            <span
+              className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${statusConfig.badgeClass}`}
+            >
+              {statusConfig.label}
+            </span>
+            <span
+              className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold border ${paymentConfig.badgeClass}`}
+            >
+              Payment: {paymentConfig.label}
+            </span>
+            {autoCancel && (
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold border tabular-nums ${
+                  autoCancel.isOverdue || autoCancel.isUrgent
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                }`}
+              >
+                <Clock className="w-3 h-3" />
+                {autoCancel.label}
+              </span>
+            )}
+          </div>
 
+          <div className="flex items-center gap-2">
             {onOpenVoucher && (
               <Button
                 variant="outline"
                 size="sm"
                 disabled={!isPaid || inactive}
                 onClick={() => onOpenVoucher(booking)}
-                className="shrink-0 flex items-center gap-1.5 text-xs font-semibold cursor-pointer active:scale-[0.96] transition-transform disabled:opacity-45"
+                className="h-8 text-xs font-semibold cursor-pointer active:scale-[0.96] transition-transform disabled:opacity-45"
                 title={
                   inactive
                     ? 'Voucher unavailable for cancelled/expired bookings'
@@ -300,691 +305,515 @@ export const BookingDetailSheet = ({
                       : 'Voucher unlocks once payment is completed'
                 }
               >
-                <Printer className="w-3.5 h-3.5" />
-                Voucher
+                <Printer className="w-3.5 h-3.5 mr-1.5" />
+                {isPaid && !inactive ? 'Voucher' : 'Voucher (Paid Only)'}
               </Button>
             )}
           </div>
-
-          {/* Drawer Tabs */}
-          <div className="flex items-center gap-1 mt-4 overflow-x-auto scrollbar-none">
-            {DRAWER_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-1.5 px-3 py-2 text-xs font-bold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
-                    isActive
-                      ? 'border-blue-600 text-blue-600 bg-white/70 rounded-t-lg'
-                      : 'border-transparent text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  {tab.label}
-                  {tab.id === 'hcn' && booking.hotelBooking?.hotelConfirmationNumber && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
         </div>
 
-        {/* Scrollable Tab Content */}
-        <div className="p-5 space-y-5 flex-1 overflow-y-auto text-sm text-slate-700">
-          {activeTab === 'overview' && (
-            <>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Guest Information */}
-              <div className="rounded-xl border border-slate-200/90 p-4 bg-white shadow-2xs">
-                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-1.5">
+        {/* Split-Pane Body */}
+        <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12">
+          {/* Left Column (8/12): Scannable Booking Details */}
+          <div className="lg:col-span-8 p-6 space-y-5 lg:border-r border-slate-200">
+            <div>
+              <DialogTitle className="text-xl font-extrabold text-slate-900 tracking-tight">
+                {hotelName}
+              </DialogTitle>
+              <DialogDescription className="text-xs text-slate-500 mt-0.5">
+                {[destination, roomName, boardName].filter(Boolean).join(' · ')}
+              </DialogDescription>
+            </div>
+
+            {/* Guest + Stay Side-by-Side */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-slate-200 p-4 space-y-1.5 bg-white">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-2">
                   <User className="w-3.5 h-3.5 text-blue-600" />
-                  Guest Contact Details
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <span className="text-slate-400 block">Lead Guest</span>
-                    <span className="font-bold text-slate-900 text-sm">{guest.name}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Email Address</span>
-                    <span className="font-semibold text-slate-900 truncate block">
-                      {guest.email || 'N/A'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Phone Number</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">
-                      {guest.phone || 'N/A'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Rooms</span>
-                    <span className="font-semibold text-slate-900 tabular-nums">
-                      {booking.hotelBooking?.rooms?.length || 1} Room(s)
-                    </span>
-                  </div>
+                  Lead Guest
                 </div>
+                <p className="text-sm font-bold text-slate-900">{guest.name}</p>
+                <p className="text-xs text-slate-600 truncate">{guest.email || 'No email'}</p>
+                <p className="text-xs text-slate-600 tabular-nums">{guest.phone || 'No phone'}</p>
               </div>
 
-              {/* Stay & Room Details */}
-              <div className="rounded-xl border border-slate-200/90 p-4 bg-white shadow-2xs">
-                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-200 p-4 space-y-1.5 bg-white">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-2">
                   <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                  Reservation &amp; Room Specs
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <span className="text-slate-400 block">Check-In</span>
-                    <span className="font-bold text-slate-900 tabular-nums">
-                      {checkIn
-                        ? new Date(checkIn).toLocaleDateString(undefined, {
-                            weekday: 'short',
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric'
-                          })
-                        : 'N/A'}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Check-Out</span>
-                    <span className="font-bold text-slate-900 tabular-nums">
-                      {checkOut
-                        ? new Date(checkOut).toLocaleDateString(undefined, {
-                            weekday: 'short',
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric'
-                          })
-                        : 'N/A'}
-                    </span>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <span className="text-slate-400 block">Room Category</span>
-                    <span className="font-semibold text-slate-900">{roomName}</span>
-                  </div>
+                  Stay Schedule
                 </div>
-              </div>
-              </div>
-
-              {/* Financial Breakdown */}
-              <div className="rounded-xl border border-slate-200/90 p-4 bg-white shadow-2xs">
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                    <DollarSign className="w-3.5 h-3.5 text-blue-600" />
-                    Financial &amp; Currency Reconciliation
-                  </h4>
-                  {pricing.exchangeRate && (
-                    <span className="text-[10px] font-mono font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded tabular-nums">
-                      1 {pricing.supplierCurrency} = {pricing.exchangeRate.toFixed(2)} PKR
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                    <span className="text-slate-400 block text-[11px]">Customer Total</span>
-                    <span className="text-base font-extrabold text-blue-700 tabular-nums">
-                      PKR {pricing.totalPKR.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100">
-                    <span className="text-slate-400 block text-[11px]">Supplier Net Cost</span>
-                    <span className="text-base font-bold text-slate-800 tabular-nums">
-                      {pricing.supplierNet > 0
-                        ? `${pricing.supplierCurrency} ${pricing.supplierNet}`
-                        : '—'}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 col-span-2 sm:col-span-1">
-                    <span className="text-slate-400 block text-[11px]">Estimated Margin</span>
-                    <span
-                      className={`text-base font-bold tabular-nums ${
-                        pricing.marginPKR == null
-                          ? 'text-slate-500'
-                          : pricing.marginPKR >= 0
-                            ? 'text-emerald-600'
-                            : 'text-rose-600'
-                      }`}
-                    >
-                      {pricing.marginPKR != null
-                        ? `PKR ${pricing.marginPKR.toLocaleString()}`
-                        : '—'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Unified Cancellation Deadlines & Hotelbeds Snapshot */}
-              <div className="rounded-xl border border-amber-200/90 p-4 bg-amber-50/30 shadow-2xs space-y-3">
-                <h4 className="text-[11px] font-bold uppercase tracking-wider text-amber-900 flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                  Cancellation Deadlines &amp; Hotelbeds Snapshot
-                </h4>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                    <span className="text-slate-400 block text-[11px]">Real Hotelbeds Deadline</span>
-                    <span className="font-bold text-slate-900 tabular-nums">
-                      {cancellationDeadline
-                        ? new Date(cancellationDeadline).toLocaleString()
-                        : 'Not specified / NRF'}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-white border border-slate-200">
-                    <span className="text-slate-400 block text-[11px]">Telitrip Auto-Cancel</span>
-                    <span className="font-bold text-rose-700 tabular-nums">
-                      {booking.autoCancelAt
-                        ? new Date(booking.autoCancelAt).toLocaleString()
-                        : 'N/A (Paid or no timer)'}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-white border border-slate-200 sm:col-span-2">
-                    <span className="text-slate-400 block text-[11px]">Expiry Warning Email &amp; Push</span>
-                    <span
-                      className={`font-semibold tabular-nums ${
-                        booking.autoCancelWarningSentAt ? 'text-emerald-700' : 'text-slate-600'
-                      }`}
-                    >
-                      {booking.autoCancelWarningSentAt
-                        ? `Sent ${new Date(booking.autoCancelWarningSentAt).toLocaleString()}`
-                        : 'Not sent yet'}
-                    </span>
-                  </div>
-                </div>
-
-                {cancellationPolicies.length > 0 && (
-                  <div className="p-3 rounded-lg bg-white border border-amber-200/80 space-y-1.5 text-xs">
-                    <div className="font-bold text-amber-900 uppercase tracking-wide text-[10px]">
-                      Penalty Schedule
-                    </div>
-                    {cancellationPolicies.map((p, idx) => (
-                      <div
-                        key={idx}
-                        className="flex justify-between items-center py-1 border-b border-amber-100 last:border-0 tabular-nums"
-                      >
-                        <span className="text-slate-600">From: {new Date(p.from).toLocaleString()}</span>
-                        <span className="font-bold text-amber-900">
-                          {pricing.supplierCurrency} {p.amount}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {hbBooking && (
-                  <div className="p-3 rounded-lg bg-white border border-slate-200 text-[11px] space-y-2">
-                    <div className="font-bold text-slate-800 uppercase tracking-wide text-[10px]">
-                      Supplier Snapshot (Hotelbeds API)
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-slate-700">
-                      <div>
-                        <span className="text-slate-400 block">HB Status</span>
-                        <span className="font-bold">{hbBooking.status || 'N/A'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">HB Reference</span>
-                        <span className="font-mono font-bold text-blue-700 tabular-nums">
-                          {hbBooking.reference || 'N/A'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">HB Total Net</span>
-                        <span className="font-bold tabular-nums">
-                          {hbBooking.currency || pricing.supplierCurrency}{' '}
-                          {hbBooking.totalNet || pricing.supplierNet}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">Holder</span>
-                        <span className="font-semibold">
-                          {hbBooking.holder?.name} {hbBooking.holder?.surname}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">Hotel Code</span>
-                        <span className="font-mono font-semibold tabular-nums">
-                          {hbBooking.hotel?.code || booking.hotelBooking?.hotelCode || 'N/A'}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">Rate Class</span>
-                        <span className="font-semibold">
-                          {hbBooking.hotel?.rooms?.[0]?.rates?.[0]?.rateClass ||
-                            booking.hotelBooking?.rooms?.[0]?.rateClass ||
-                            'N/A'}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+                <p className="text-sm font-bold text-slate-900 tabular-nums">
+                  {checkIn
+                    ? new Date(checkIn).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+                    : 'N/A'}{' '}
+                  –{' '}
+                  {checkOut
+                    ? new Date(checkOut).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+                    : 'N/A'}
+                </p>
+                <p className="text-xs text-slate-600 tabular-nums">
+                  {nights ? `${nights} night${nights > 1 ? 's' : ''} · ` : ''}
+                  {booking.hotelBooking?.rooms?.length || 1} room(s)
+                </p>
+                {cancellationDeadline ? (
+                  <p className="text-[11px] text-amber-700 font-semibold tabular-nums">
+                    Free cancel until {new Date(cancellationDeadline).toLocaleString()}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-slate-400">Deadline: Not specified / NRF</p>
                 )}
               </div>
-            </>
-          )}
+            </div>
 
-          {activeTab === 'actions' && (
-            <>
-              {/* Pay on Site — Collect Payment & Confirm on Hotelbeds */}
-              {isPayOnSiteBooking && (
+            {/* Financial Reconciliation */}
+            <div className="rounded-xl border border-slate-200 p-4 bg-slate-50/50 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <DollarSign className="w-3.5 h-3.5 text-blue-600" />
+                  Financial Reconciliation
+                </span>
+                {pricing.exchangeRate && (
+                  <span className="text-[10px] font-mono bg-white border border-slate-200 px-2 py-0.5 rounded text-slate-600 tabular-nums">
+                    1 {pricing.supplierCurrency} = {pricing.exchangeRate.toFixed(2)} PKR
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="bg-white rounded-lg border border-slate-200 p-3">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                    Customer Total
+                  </span>
+                  <span className="text-lg font-extrabold text-blue-700 tabular-nums">
+                    PKR {pricing.totalPKR.toLocaleString()}
+                  </span>
+                </div>
+                <div className="bg-white rounded-lg border border-slate-200 p-3">
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                    Supplier Net
+                  </span>
+                  <span className="text-lg font-bold text-slate-800 tabular-nums">
+                    {pricing.supplierNet > 0
+                      ? `${pricing.supplierCurrency} ${pricing.supplierNet}`
+                      : '—'}
+                  </span>
+                </div>
                 <div
-                  className={`rounded-xl border p-4 shadow-2xs space-y-3 ${
-                    inactive
-                      ? 'border-rose-200 bg-rose-50/60'
-                      : isPaid
-                        ? 'border-emerald-200 bg-emerald-50/60'
-                        : 'border-amber-200 bg-amber-50/60'
+                  className={`bg-white rounded-lg border p-3 ${
+                    pricing.marginPKR == null
+                      ? 'border-slate-200'
+                      : pricing.marginPKR >= 0
+                        ? 'border-emerald-200'
+                        : 'border-rose-200'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
-                      <CreditCard className="w-3.5 h-3.5 text-amber-600" />
-                      Pay on Site / Pay Later
-                    </h4>
-                    <Badge
-                      variant={
-                        inactive ? 'destructive' : isPaid ? 'emerald' : 'secondary'
-                      }
-                    >
-                      {inactive
-                        ? `Disabled (${booking.status})`
-                        : isPaid
-                          ? 'Paid'
-                          : 'Payment Pending'}
-                    </Badge>
-                  </div>
-
-                  {inactive ? (
-                    <p className="text-xs text-rose-700 font-medium">
-                      Pay-on-Site confirmation is disabled because this booking is already{' '}
-                      <strong>{booking.status}</strong>.
-                    </p>
-                  ) : isPaid ? (
-                    <p className="text-xs text-emerald-700 font-medium flex items-center gap-1.5 flex-wrap">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>Payment received and confirmed.</span>
-                      {supplierRef && (
-                        <span className="font-mono font-bold tabular-nums">Ref: {supplierRef}</span>
-                      )}
-                    </p>
-                  ) : (
-                    <>
-                      {payOnSitePayment?.metadata?.hotelbedsError && (
-                        <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700 flex items-start gap-2">
-                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                          <div>
-                            <span className="font-bold block">Last Hotelbeds Confirmation Failed</span>
-                            <span>{payOnSitePayment.metadata.hotelbedsError}</span>
-                          </div>
-                        </div>
-                      )}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Payment Method
-                          </label>
-                          <select
-                            value={payOnSiteMethod}
-                            onChange={(e) => setPayOnSiteMethod(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
-                          >
-                            <option value="cash">Cash</option>
-                            <option value="card">Card (Swipe/Insert)</option>
-                            <option value="bank_transfer">Bank Transfer</option>
-                            <option value="easypaisa">Easypaisa</option>
-                            <option value="jazzcash">JazzCash</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                            Receipt / Note (optional)
-                          </label>
-                          <input
-                            type="text"
-                            value={payOnSiteNote}
-                            onChange={(e) => setPayOnSiteNote(e.target.value)}
-                            placeholder="e.g. Receipt #1234"
-                            className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
-                          />
-                        </div>
-                      </div>
-                      <Button
-                        type="button"
-                        disabled={confirmingPayOnSite || !payOnSitePayment?._id}
-                        onClick={handleConfirmPayOnSite}
-                        className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition-transform"
-                      >
-                        {confirmingPayOnSite ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            Confirming with Hotelbeds...
-                          </>
-                        ) : (
-                          <>
-                            <Check className="w-3.5 h-3.5" />
-                            Mark Payment Received &amp; Confirm on Hotelbeds
-                          </>
-                        )}
-                      </Button>
-                    </>
-                  )}
+                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                    Est. Margin
+                  </span>
+                  <span
+                    className={`text-lg font-extrabold tabular-nums ${
+                      pricing.marginPKR == null
+                        ? 'text-slate-400'
+                        : pricing.marginPKR >= 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-600'
+                    }`}
+                  >
+                    {pricing.marginPKR != null
+                      ? `${pricing.marginPKR >= 0 ? '+' : ''}PKR ${pricing.marginPKR.toLocaleString()}`
+                      : '—'}
+                  </span>
                 </div>
-              )}
+              </div>
+            </div>
 
-              {/* Bedsonline APITUDE Cancellation Simulator */}
-              {Boolean(supplierRef) && !inactive && (
-                <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-indigo-900 flex items-center gap-1.5">
-                        <ShieldCheck className="w-4 h-4 text-indigo-600" />
-                        Bedsonline Cancellation Simulator
-                      </h4>
-                      <p className="text-[11px] text-indigo-700 mt-0.5">
-                        Preview live penalty charges from Hotelbeds without cancelling the reservation.
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={simulatingCancellation}
-                      onClick={handleSimulateCancellation}
-                      className="bg-white border-indigo-300 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold shrink-0 cursor-pointer active:scale-[0.96] transition-transform"
-                    >
-                      {simulatingCancellation ? 'Simulating...' : 'Simulate Penalty'}
-                    </Button>
-                  </div>
-
-                  {simulationResult && (
-                    <div className="p-3 bg-white rounded-lg border border-indigo-200 text-xs text-slate-800 space-y-1.5">
-                      <div className="flex justify-between items-center font-bold text-slate-900 border-b pb-1.5">
-                        <span>Simulation Status</span>
-                        <Badge variant="emerald">
-                          {simulationResult.booking?.status || 'SIMULATED'}
-                        </Badge>
-                      </div>
-                      <div className="flex justify-between tabular-nums">
-                        <span className="text-slate-500">Supplier Penalty</span>
-                        <span className="font-bold text-rose-600">
-                          {simulationResult.booking?.cancellationAmount != null
-                            ? `${simulationResult.booking?.currency || 'EUR'} ${simulationResult.booking?.cancellationAmount}`
-                            : '0.00 (Free Cancellation)'}
-                        </span>
-                      </div>
-                      {simulationResult.booking?.cancellationReference && (
-                        <div className="flex justify-between">
-                          <span className="text-slate-500">Simulation Ref</span>
-                          <span className="font-mono text-slate-700 tabular-nums">
-                            {simulationResult.booking.cancellationReference}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
+            {/* Deadlines & Hotelbeds Snapshot */}
+            <div className="rounded-xl border border-slate-200 p-4 space-y-3 bg-white">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                Hotelbeds Supplier Snapshot &amp; Deadlines
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase">HB Status</span>
+                  <strong className="text-emerald-700">{hbBooking?.status || 'N/A'}</strong>
                 </div>
-              )}
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase">Rate Class</span>
+                  <strong className="text-slate-900">
+                    {hbBooking?.hotel?.rooms?.[0]?.rates?.[0]?.rateClass ||
+                      booking.hotelBooking?.rooms?.[0]?.rateClass ||
+                      'N/A'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase">Hotel Code</span>
+                  <strong className="font-mono tabular-nums text-slate-900">
+                    {hbBooking?.hotel?.code || booking.hotelBooking?.hotelCode || 'N/A'}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase">Auto-Cancel</span>
+                  <strong className="text-rose-700 tabular-nums">
+                    {booking.autoCancelAt
+                      ? new Date(booking.autoCancelAt).toLocaleString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })
+                      : 'N/A'}
+                  </strong>
+                </div>
+              </div>
 
-              {/* State Machine Transition Controls with Inline Confirmation */}
-              <div className="rounded-xl border border-slate-200/90 p-4 bg-slate-50/50 shadow-2xs space-y-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-                  Status Transition Controls
-                </h4>
-
-                {transitionError && (
-                  <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700 flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span className="font-medium">{transitionError}</span>
-                  </div>
+              <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px] flex-wrap">
+                <span className="text-slate-500">
+                  Expiry Warning:{' '}
+                  <strong className={booking.autoCancelWarningSentAt ? 'text-emerald-700' : 'text-slate-700'}>
+                    {booking.autoCancelWarningSentAt
+                      ? `Sent ${new Date(booking.autoCancelWarningSentAt).toLocaleString()}`
+                      : 'Not sent yet'}
+                  </strong>
+                </span>
+                {hbBooking?.holder && (
+                  <span className="text-slate-500">
+                    Holder: <strong className="text-slate-800">{hbBooking.holder.name} {hbBooking.holder.surname}</strong>
+                  </span>
                 )}
+              </div>
 
-                {statusConfig.actions.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic">
-                    Booking is in terminal state ({statusConfig.label}). No further transitions are permitted.
+              {cancellationPolicies.length > 0 && (
+                <div className="pt-2 border-t border-slate-100 space-y-1 text-xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">
+                    Penalty Schedule
+                  </span>
+                  {cancellationPolicies.map((p, idx) => (
+                    <div key={idx} className="flex justify-between items-center text-[11px] tabular-nums">
+                      <span className="text-slate-600">From: {new Date(p.from).toLocaleString()}</span>
+                      <span className="font-bold text-amber-900">
+                        {pricing.supplierCurrency} {p.amount}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Collapsible Raw JSON */}
+            <div className="rounded-xl border border-slate-200 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowRawJson(!showRawJson)}
+                className="w-full flex items-center justify-between px-4 py-2.5 text-xs font-bold text-slate-700 bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Code2 className="w-3.5 h-3.5 text-slate-500" />
+                  Raw Booking &amp; Supplier JSON Payload
+                </span>
+                {showRawJson ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+              </button>
+              {showRawJson && (
+                <div className="border-t border-slate-200">
+                  <div className="flex justify-end px-3 py-1.5 bg-slate-900 border-b border-slate-800">
+                    <button
+                      type="button"
+                      onClick={handleCopyJson}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      {copiedJson ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" /> Copy JSON
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="p-3 bg-slate-900 text-slate-100 max-h-64 overflow-auto text-[11px] font-mono">
+                    <pre>{JSON.stringify(booking, null, 2)}</pre>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Column (4/12): Permanent Ops Sidebar */}
+          <div className="lg:col-span-4 bg-slate-50/70 p-5 space-y-4">
+            {/* Collect Payment (Pay on Site / Pay Later) */}
+            {isPayOnSiteBooking && (
+              <div
+                className={`rounded-xl border p-4 space-y-2.5 ${
+                  inactive
+                    ? 'border-rose-200 bg-rose-50/60'
+                    : isPaid
+                      ? 'border-emerald-200 bg-emerald-50/60'
+                      : 'border-amber-200 bg-amber-50/70'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <CreditCard className="w-3.5 h-3.5 text-amber-600" />
+                    Collect Payment
+                  </span>
+                  <Badge variant={inactive ? 'destructive' : isPaid ? 'emerald' : 'secondary'}>
+                    {inactive ? booking.status : isPaid ? 'Paid' : 'Pending'}
+                  </Badge>
+                </div>
+
+                {inactive ? (
+                  <p className="text-[11px] text-rose-700">
+                    Disabled because booking is <strong>{booking.status}</strong>.
+                  </p>
+                ) : isPaid ? (
+                  <p className="text-[11px] text-emerald-700 font-medium flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    Payment received &amp; confirmed.
                   </p>
                 ) : (
                   <>
-                    <div className="flex gap-2 flex-wrap">
-                      {statusConfig.actions.map((action) => (
-                        <Button
-                          key={action.id}
-                          variant={
-                            action.variant === 'destructive'
-                              ? 'destructive'
-                              : action.variant === 'primary'
-                                ? 'default'
-                                : 'outline'
-                          }
-                          size="sm"
-                          disabled={transitioning}
-                          onClick={() => {
-                            setTransitionError('');
-                            setPendingAction(action);
-                          }}
-                          className="text-xs font-bold cursor-pointer active:scale-[0.96] transition-transform"
-                        >
-                          {action.label}
-                        </Button>
-                      ))}
-                    </div>
-
-                    <input
-                      type="text"
-                      placeholder="Optional transition reason / admin audit note..."
-                      value={adminNote}
-                      onChange={(e) => setAdminNote(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 bg-white"
-                    />
-
-                    {/* Inline Confirmation Panel (replaces window.confirm) */}
-                    {pendingAction && (
-                      <div
-                        className={`rounded-xl border p-3.5 space-y-2.5 text-xs ${
-                          pendingAction.targetStatus === 'cancelled'
-                            ? 'bg-rose-50 border-rose-200 text-rose-900'
-                            : 'bg-blue-50 border-blue-200 text-blue-900'
-                        }`}
-                      >
-                        <div className="flex items-start gap-2">
-                          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                          <div className="space-y-1">
-                            <p className="font-bold">
-                              Confirm transition to &ldquo;{pendingAction.label}&rdquo;?
-                            </p>
-                            {pendingAction.targetStatus === 'cancelled' ? (
-                              <p className="text-[11px] leading-relaxed">
-                                This will cancel reference{' '}
-                                <strong className="font-mono">{supplierRef || pnr}</strong> directly
-                                on Hotelbeds first. Local status only updates if Hotelbeds confirms
-                                (or reports it already cancelled).
-                              </p>
-                            ) : (
-                              <p className="text-[11px]">
-                                The booking status will update to{' '}
-                                <strong>{pendingAction.targetStatus}</strong> and be recorded in the
-                                audit trail.
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-end gap-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={transitioning}
-                            onClick={() => setPendingAction(null)}
-                            className="h-7 text-xs bg-white cursor-pointer"
-                          >
-                            Back
-                          </Button>
-                          <Button
-                            type="button"
-                            variant={
-                              pendingAction.targetStatus === 'cancelled' ? 'destructive' : 'default'
-                            }
-                            size="sm"
-                            disabled={transitioning}
-                            onClick={() => executeTransition(pendingAction)}
-                            className="h-7 text-xs font-bold cursor-pointer"
-                          >
-                            {transitioning ? (
-                              <>
-                                <Loader2 className="w-3 h-3 mr-1 animate-spin" />
-                                Processing...
-                              </>
-                            ) : (
-                              `Yes, ${pendingAction.label}`
-                            )}
-                          </Button>
-                        </div>
+                    {payOnSitePayment?.metadata?.hotelbedsError && (
+                      <div className="rounded-lg bg-rose-50 border border-rose-200 p-2 text-[11px] text-rose-700">
+                        {payOnSitePayment.metadata.hotelbedsError}
                       </div>
                     )}
+                    <select
+                      value={payOnSiteMethod}
+                      onChange={(e) => setPayOnSiteMethod(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    >
+                      <option value="cash">Cash</option>
+                      <option value="card">Card (POS)</option>
+                      <option value="bank_transfer">Bank Transfer</option>
+                      <option value="easypaisa">Easypaisa</option>
+                      <option value="jazzcash">JazzCash</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={payOnSiteNote}
+                      onChange={(e) => setPayOnSiteNote(e.target.value)}
+                      placeholder="Receipt / Note (optional)"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                    />
+                    <Button
+                      type="button"
+                      disabled={confirmingPayOnSite || !payOnSitePayment?._id}
+                      onClick={handleConfirmPayOnSite}
+                      className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold h-8 cursor-pointer active:scale-[0.98] transition-transform"
+                    >
+                      {confirmingPayOnSite ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                          Confirming...
+                        </>
+                      ) : (
+                        'Mark Paid & Confirm'
+                      )}
+                    </Button>
                   </>
                 )}
               </div>
-            </>
-          )}
+            )}
 
-          {activeTab === 'hcn' && (
+            {/* Fast-Track HCN Email */}
             <form
               onSubmit={handleSendHcn}
-              className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-3"
+              className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 space-y-2.5"
             >
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-blue-900 flex items-center gap-1.5">
-                    <Send className="w-3.5 h-3.5 text-blue-600" />
-                    Personal Hotel Confirmation Number (HCN) Email
-                  </h4>
-                  <p className="text-[11px] text-blue-700 mt-0.5">
-                    HCN is kept off the public voucher and emailed privately to the guest for
-                    fast-track check-in.
-                  </p>
-                </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-blue-900">
+                  <Send className="w-3.5 h-3.5 text-blue-600" />
+                  Fast-Track HCN
+                </span>
                 {booking.hotelBooking?.hcnSentAt && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 tabular-nums">
-                    <CheckCircle2 className="w-3 h-3" />
-                    Sent{' '}
-                    {new Date(booking.hotelBooking.hcnSentAt).toLocaleDateString('en-GB', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric'
-                    })}
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    Sent
                   </span>
                 )}
               </div>
 
-              {inactive && (
-                <div className="rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700 font-medium">
-                  Sending HCN emails is disabled for <strong>{booking.status}</strong> bookings.
-                </div>
-              )}
+              <input
+                ref={hcnInputRef}
+                type="text"
+                disabled={inactive}
+                value={hcnInput}
+                onChange={(e) => setHcnInput(e.target.value)}
+                placeholder="e.g. HTL-982341"
+                className="w-full px-2.5 py-1.5 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100"
+              />
+              <input
+                type="email"
+                disabled={inactive}
+                value={hcnRecipient}
+                onChange={(e) => setHcnRecipient(e.target.value)}
+                placeholder="client@example.com"
+                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100"
+              />
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    HCN (Hotel Confirmation Number) *
-                  </label>
-                  <input
-                    type="text"
-                    disabled={inactive}
-                    value={hcnInput}
-                    onChange={(e) => setHcnInput(e.target.value)}
-                    placeholder="e.g. HTL-982341"
-                    className="w-full px-3 py-2 text-xs font-mono font-bold rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 disabled:bg-slate-100 disabled:text-slate-400"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Client Email *
-                  </label>
-                  <input
-                    type="email"
-                    disabled={inactive}
-                    value={hcnRecipient}
-                    onChange={(e) => setHcnRecipient(e.target.value)}
-                    placeholder="client@example.com"
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 disabled:bg-slate-100 disabled:text-slate-400"
-                  />
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowHcnMessage(!showHcnMessage)}
+                className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer block"
+              >
+                {showHcnMessage ? 'Hide email message' : 'Customize email message'}
+              </button>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Personal Fast-Track Email Message
-                </label>
+              {showHcnMessage && (
                 <textarea
-                  rows={3}
+                  rows={2}
                   disabled={inactive}
                   value={hcnMessage}
                   onChange={(e) => setHcnMessage(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 disabled:bg-slate-100 disabled:text-slate-400"
+                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:bg-slate-100"
                 />
-              </div>
+              )}
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                {booking.hotelBooking?.hotelConfirmationNumber ? (
-                  <span className="text-[11px] text-slate-600 tabular-nums">
-                    Saved HCN:{' '}
-                    <strong className="font-mono text-slate-900">
-                      {booking.hotelBooking.hotelConfirmationNumber}
-                    </strong>
-                  </span>
-                ) : (
-                  <span className="text-[11px] text-slate-500">No HCN saved yet</span>
-                )}
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={sendingHcn || inactive}
-                  className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer active:scale-[0.96] transition-transform"
-                >
-                  <Send className="w-3.5 h-3.5 mr-1.5" />
-                  {sendingHcn
-                    ? 'Sending...'
-                    : booking.hotelBooking?.hcnSentAt
-                      ? 'Update & Resend HCN'
-                      : 'Send HCN Email'}
-                </Button>
-              </div>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={sendingHcn || inactive}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold h-8 cursor-pointer active:scale-[0.98] transition-transform"
+              >
+                {sendingHcn
+                  ? 'Sending...'
+                  : booking.hotelBooking?.hcnSentAt
+                    ? 'Resend HCN Email'
+                    : 'Email HCN to Guest'}
+              </Button>
             </form>
-          )}
 
-          {activeTab === 'raw' && (
-            <div className="border border-slate-200 rounded-xl overflow-hidden">
-              <div className="flex items-center justify-between px-3.5 py-2.5 bg-slate-50 border-b border-slate-200">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                  <FileText className="w-3.5 h-3.5 text-slate-500" />
-                  Raw Booking &amp; Supplier JSON Payload
-                </span>
+            {/* Supplier Simulator & Status Controls (Danger Zone) */}
+            <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-slate-500" />
+                Actions &amp; Danger Zone
+              </div>
+
+              {Boolean(supplierRef) && !inactive && (
                 <Button
                   type="button"
-                  variant="outline"
                   size="sm"
-                  onClick={handleCopyJson}
-                  className="h-7 px-2.5 text-xs font-semibold cursor-pointer"
+                  variant="outline"
+                  disabled={simulatingCancellation}
+                  onClick={handleSimulateCancellation}
+                  className="w-full border-indigo-200 text-indigo-700 bg-indigo-50/50 hover:bg-indigo-100 text-xs font-semibold h-8 cursor-pointer"
                 >
-                  {copiedJson ? (
-                    <>
-                      <Check className="w-3 h-3 mr-1 text-emerald-600" />
-                      Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3 mr-1" />
-                      Copy JSON
-                    </>
-                  )}
+                  {simulatingCancellation ? 'Simulating...' : 'Simulate Penalty (HBX)'}
                 </Button>
-              </div>
-              <div className="p-3 bg-slate-900 text-slate-100 max-h-[65vh] overflow-auto text-xs font-mono">
-                <pre>{JSON.stringify(booking, null, 2)}</pre>
-              </div>
+              )}
+
+              {simulationResult && (
+                <div className="p-2.5 rounded-lg bg-indigo-50/50 border border-indigo-200 text-[11px] space-y-1">
+                  <div className="flex justify-between font-bold text-slate-900">
+                    <span>Penalty:</span>
+                    <span className="text-rose-600 tabular-nums">
+                      {simulationResult.booking?.cancellationAmount != null
+                        ? `${simulationResult.booking?.currency || 'EUR'} ${simulationResult.booking?.cancellationAmount}`
+                        : '0.00 (Free)'}
+                    </span>
+                  </div>
+                  {simulationResult.booking?.cancellationReference && (
+                    <div className="text-[10px] font-mono text-slate-600 truncate">
+                      Sim Ref: {simulationResult.booking.cancellationReference}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {transitionError && (
+                <div className="rounded-lg bg-rose-50 border border-rose-200 p-2 text-[11px] text-rose-700 flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>{transitionError}</span>
+                </div>
+              )}
+
+              {statusConfig.actions.length === 0 ? (
+                <p className="text-[11px] text-slate-400 italic">
+                  Terminal state ({statusConfig.label}). No further transitions allowed.
+                </p>
+              ) : (
+                <div className="space-y-2 pt-1">
+                  {statusConfig.actions.map((action) => (
+                    <Button
+                      key={action.id}
+                      type="button"
+                      variant={
+                        action.variant === 'destructive'
+                          ? 'destructive'
+                          : action.variant === 'primary'
+                            ? 'default'
+                            : 'outline'
+                      }
+                      size="sm"
+                      disabled={transitioning}
+                      onClick={() => {
+                        setTransitionError('');
+                        setPendingAction(action);
+                      }}
+                      className="w-full text-xs font-bold h-8 cursor-pointer active:scale-[0.98] transition-transform"
+                    >
+                      {action.label}
+                    </Button>
+                  ))}
+
+                  <input
+                    type="text"
+                    placeholder="Audit note / reason..."
+                    value={adminNote}
+                    onChange={(e) => setAdminNote(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  />
+
+                  {pendingAction && (
+                    <div
+                      className={`rounded-lg border p-2.5 space-y-2 text-[11px] ${
+                        pendingAction.targetStatus === 'cancelled'
+                          ? 'bg-rose-50 border-rose-200 text-rose-900'
+                          : 'bg-blue-50 border-blue-200 text-blue-900'
+                      }`}
+                    >
+                      <p className="font-bold">
+                        Confirm &ldquo;{pendingAction.label}&rdquo;?
+                      </p>
+                      {pendingAction.targetStatus === 'cancelled' && (
+                        <p className="leading-snug">
+                          Cancels <strong className="font-mono">{supplierRef || pnr}</strong> on Hotelbeds first.
+                        </p>
+                      )}
+                      <div className="flex gap-1.5 justify-end">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={transitioning}
+                          onClick={() => setPendingAction(null)}
+                          className="h-7 text-[11px] bg-white cursor-pointer"
+                        >
+                          Back
+                        </Button>
+                        <Button
+                          type="button"
+                          variant={pendingAction.targetStatus === 'cancelled' ? 'destructive' : 'default'}
+                          size="sm"
+                          disabled={transitioning}
+                          onClick={() => executeTransition(pendingAction)}
+                          className="h-7 text-[11px] font-bold cursor-pointer"
+                        >
+                          {transitioning ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            'Confirm'
+                          )}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>
