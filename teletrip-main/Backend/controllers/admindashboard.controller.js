@@ -825,6 +825,38 @@ const updateBookingStatus = asyncErrorHandler(async (req, res) => {
     return ApiResponse.error(res, 'Booking not found', 404);
   }
 
+  // Cancel on Hotelbeds supplier portal FIRST when transitioning to 'cancelled'
+  let hbCancelRef = null;
+  let hbCancelWarning = null;
+  if (status === 'cancelled' && booking.status !== 'cancelled') {
+    const { getSupplierReference } = require('../utils/bookingRef.util');
+    const hbRef = getSupplierReference(booking);
+    if (hbRef && (!booking.bookingType || booking.bookingType === 'hotel')) {
+      const { cancelBookingWithHotelbeds } = require('../services/hotelbeds.booking.service');
+      booking.backup = booking.backup || {};
+      const cancelRes = await cancelBookingWithHotelbeds(hbRef, 'CANCELLATION');
+      if (cancelRes?.success) {
+        hbCancelRef = cancelRes.cancellationReference;
+        booking.backup.hotelbedsCancellationData = cancelRes.cancellationData;
+        booking.backup.cancellationReference = hbCancelRef;
+        booking.backup.hotelbedsCancellationError = undefined;
+      } else {
+        const errStr = String(cancelRes?.error || 'Hotelbeds cancellation failed');
+        const isAlreadyCancelled = /already\s*cancel|cancelled|not\s*found/i.test(errStr);
+        booking.backup.hotelbedsCancellationError = errStr;
+        if (!isAlreadyCancelled) {
+          await booking.save();
+          return ApiResponse.error(
+            res,
+            `Failed to cancel booking ${hbRef} on Hotelbeds: ${errStr}. Booking status was NOT changed to Cancelled.`,
+            502
+          );
+        }
+        hbCancelWarning = errStr;
+      }
+    }
+  }
+
   // Enforce explicit Finite State Machine
   try {
     await transitionBookingState(booking, status, {
@@ -856,7 +888,22 @@ const updateBookingStatus = asyncErrorHandler(async (req, res) => {
     }
   }
 
-  return ApiResponse.success(res, booking, 'Booking status updated successfully');
+  if (status === 'cancelled') {
+    await Payment.updateMany(
+      { bookingId: booking._id, status: { $in: ['pending', 'initiated'] } },
+      { status: 'expired', updatedAt: new Date() }
+    );
+  }
+
+  const msg = status === 'cancelled'
+    ? hbCancelRef
+      ? `Booking cancelled on Hotelbeds (Cancel Ref: ${hbCancelRef}) and updated in Telitrip.`
+      : hbCancelWarning
+        ? `Booking marked cancelled locally (Hotelbeds reported: ${hbCancelWarning}).`
+        : 'Booking cancelled successfully.'
+    : 'Booking status updated successfully';
+
+  return ApiResponse.success(res, booking, msg);
 });
 
 const sendBookingHcnEmail = asyncErrorHandler(async (req, res) => {

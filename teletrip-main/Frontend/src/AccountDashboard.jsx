@@ -892,19 +892,23 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
               <span>Pay Now</span>
             </button>
           )}
-          {canCancel && isPaidBooking && (
+          {canCancel && (
             <button
               type="button"
               onClick={() => onCancelRequest(booking)}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm border rounded-lg font-medium cursor-pointer ${
-                freeCancellation
-                  ? 'text-emerald-700 border-emerald-300 hover:bg-emerald-50'
+                freeCancellation || !isPaidBooking
+                  ? 'text-rose-600 border-rose-200 hover:bg-rose-50'
                   : 'text-red-600 border-red-300 hover:bg-red-50'
               }`}
             >
               <XCircle className="w-4 h-4" />
               <span>
-                {freeCancellation ? 'Cancel & Full Refund' : `Cancel (Refund: ${convertPKR(refundAmount)})`}
+                {!isPaidBooking
+                  ? 'Cancel Reservation'
+                  : freeCancellation
+                    ? 'Cancel & Full Refund'
+                    : `Cancel (Refund: ${convertPKR(refundAmount)})`}
               </span>
             </button>
           )}
