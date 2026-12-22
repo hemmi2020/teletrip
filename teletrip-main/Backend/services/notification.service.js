@@ -247,17 +247,31 @@ class NotificationService {
     const to = email || resolveBookingRecipientEmail(booking);
     if (!to) return { success: false, error: 'Recipient email missing' };
 
+    const cleanAmountNumeric = String(vars.totalAmount || '').replace(/^PKR\s+/i, '').trim();
+    const autoCancelAtStr = booking?.autoCancelAt
+      ? new Date(booking.autoCancelAt).toLocaleString('en-PK', {
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'Asia/Karachi',
+        }) + ' PKT'
+      : '';
+
     const result = await emailService.sendTemplatedEmail(
       'pay_on_site_confirmation',
       to,
       {
         userName: vars.userName,
+        hotelName: vars.hotelName,
         bookingReference: vars.bookingReference,
         checkInDate: vars.checkInDate,
         checkOutDate: vars.checkOutDate,
-        totalAmount: vars.totalAmount,
+        totalAmount: cleanAmountNumeric || vars.totalAmount,
         currency: 'PKR',
         paymentId: payment?.paymentId || 'Pending',
+        autoCancelAt: autoCancelAtStr,
         payNowUrl: vars.payNowUrl
       },
       { bookingId: booking?._id ? String(booking._id) : undefined }
