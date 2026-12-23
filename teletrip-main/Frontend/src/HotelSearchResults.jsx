@@ -1577,16 +1577,67 @@ const HotelSearchResults = () => {
     return formatFullDate(dateStr, dateStr);
   };
 
+  const [locationAltHotels, setLocationAltHotels] = useState([]);
+
+  useEffect(() => {
+    const cityTerm = (cityParam || "").trim();
+    if (loading || hotels.length > 0 || cityTerm.length < 2) {
+      setLocationAltHotels([]);
+      return;
+    }
+
+    let cancelled = false;
+    const baseUrl = getApiUrl();
+    const url = `${baseUrl}/hotels/search-by-name?q=${encodeURIComponent(cityTerm)}&city=${encodeURIComponent(cityTerm)}&limit=8`;
+    const headers = {};
+    const token = localStorage.getItem("token");
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    fetch(url, { headers })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (cancelled) return;
+        const raw = Array.isArray(json?.data) ? json.data : [];
+        const currentHotelName = (hotelNameParam || unavailableHotelName || "").toLowerCase().trim();
+        const cityLower = cityTerm.toLowerCase();
+        const filtered = raw
+          .filter((h) => {
+            const name = (h?.name || "").toLowerCase().trim();
+            if (currentHotelName && name === currentHotelName) return false;
+            const dest = (h?.destinationName || h?.city || h?.zoneName || "").toLowerCase();
+            return !dest || dest.includes(cityLower) || cityLower.includes(dest);
+          })
+          .slice(0, 4)
+          .map((h) => ({
+            code: h.code || h.hotelCode || "",
+            name: h.name || h.hotelName || "",
+            destinationName: h.destinationName || h.city || cityTerm,
+            zoneName: h.zoneName || h.destinationName || h.city || cityTerm
+          }))
+          .filter((h) => h.name);
+        setLocationAltHotels(filtered);
+      })
+      .catch(() => {
+        if (!cancelled) setLocationAltHotels([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, hotels.length, cityParam, hotelNameParam, unavailableHotelName]);
+
   const handleShiftDates = (days) => {
     try {
-      const inDate = checkInParam ? new Date(checkInParam) : new Date();
-      const outDate = checkOutParam ? new Date(checkOutParam) : addDays(new Date(), 2);
-      const newIn = addDays(inDate, days);
-      const newOut = addDays(outDate, days);
+      const inDate = checkInParam ? new Date(`${checkInParam}T00:00:00`) : new Date();
+      const outDate = checkOutParam ? new Date(`${checkOutParam}T00:00:00`) : addDays(inDate, 2);
+      const safeIn = Number.isNaN(inDate.getTime()) ? new Date() : inDate;
+      const safeOut = Number.isNaN(outDate.getTime()) ? addDays(safeIn, 2) : outDate;
+      const newIn = addDays(safeIn, days);
+      const newOut = addDays(safeOut, days);
       const newParams = new URLSearchParams(searchParams);
       newParams.set("checkIn", format(newIn, "yyyy-MM-dd"));
       newParams.set("checkOut", format(newOut, "yyyy-MM-dd"));
-      navigate(`/hotels?${newParams.toString()}`);
+      navigate(`/hotel-search-results?${newParams.toString()}`);
     } catch (e) {
       console.error("Date shift error:", e);
     }
@@ -1601,7 +1652,7 @@ const HotelSearchResults = () => {
       const newParams = new URLSearchParams(searchParams);
       newParams.set("checkIn", format(nextFri, "yyyy-MM-dd"));
       newParams.set("checkOut", format(nextSun, "yyyy-MM-dd"));
-      navigate(`/hotels?${newParams.toString()}`);
+      navigate(`/hotel-search-results?${newParams.toString()}`);
     } catch (e) {
       console.error("Next weekend error:", e);
     }
@@ -1611,29 +1662,33 @@ const HotelSearchResults = () => {
     const newParams = new URLSearchParams(searchParams);
     newParams.delete("hotelName");
     newParams.delete("hotelCode");
-    navigate(`/hotels?${newParams.toString()}`);
+    navigate(`/hotel-search-results?${newParams.toString()}`);
   };
 
   const handleSelectAlternativeHotel = (altHotel) => {
     const newParams = new URLSearchParams(searchParams);
     newParams.set("hotelName", altHotel.name);
     if (altHotel.code) {
-      newParams.set("hotelCode", altHotel.code);
+      newParams.set("hotelCode", String(altHotel.code));
+    } else {
+      newParams.delete("hotelCode");
     }
-    navigate(`/hotels?${newParams.toString()}`);
+    navigate(`/hotel-search-results?${newParams.toString()}`);
   };
 
   const alternativeHotels = useMemo(() => {
+    if (locationAltHotels.length > 0) return locationAltHotels.slice(0, 4);
+
     const cityLower = (cityParam || "").toLowerCase().trim();
+    if (!cityLower) return [];
+
     const matches = TOP_HOTELS.filter((h) =>
       (h.destinationName && h.destinationName.toLowerCase().includes(cityLower)) ||
       (h.zoneName && h.zoneName.toLowerCase().includes(cityLower)) ||
-      (h.name && h.name.toLowerCase().includes(cityLower)) ||
-      (countryParam && h.countryCode && h.countryCode.toLowerCase() === countryParam.toLowerCase())
+      (h.name && h.name.toLowerCase().includes(cityLower))
     );
-    if (matches.length > 0) return matches.slice(0, 4);
-    return TOP_HOTELS.slice(0, 4);
-  }, [cityParam, countryParam]);
+    return matches.slice(0, 4);
+  }, [locationAltHotels, cityParam]);
 
   const activeFilterCount = selectedAmenities.length + selectedAccommodationTypes.length + selectedBoards.length + selectedCategories.length + selectedZones.length + selectedReviewRatings.length + selectedPromos.length + selectedDiscounts.length + selectedChains.length + selectedEstablishment.length + (hotelNameSearch ? 1 : 0) + (selectedCancellation ? 1 : 0) + (priceMin ? 1 : 0) + (priceMax ? 1 : 0) + (selectedSight ? 1 : 0) + (addressSearch ? 1 : 0);
 
