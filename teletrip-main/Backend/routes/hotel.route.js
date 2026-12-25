@@ -13,6 +13,7 @@ const Review = require('../models/review.model');
 const User = require('../models/user.model');
 const MarkupEngine = require('../services/markupEngine.service');
 const PricingEngine = require('../services/pricingEngine.service');
+const { hotelbedsBreaker, withHotelbedsBreaker } = require('../utils/hotelbedsCircuitBreaker.util');
 
 async function resolveUserOverrideDaysFromReq(req) {
     try {
@@ -70,13 +71,23 @@ function safeJsonParse(text) {
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-        return await fetch(url, { ...options, signal: controller.signal });
-    } finally {
-        clearTimeout(timeoutId);
-    }
+    return withHotelbedsBreaker(async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const response = await fetch(url, { ...options, signal: controller.signal });
+            if (response && response.status >= 500) {
+                hotelbedsBreaker.failures += 1;
+                hotelbedsBreaker.lastFailureTime = Date.now();
+                if (hotelbedsBreaker.failures >= hotelbedsBreaker.failureThreshold) {
+                    hotelbedsBreaker.state = 'OPEN';
+                }
+            }
+            return response;
+        } finally {
+            clearTimeout(timeoutId);
+        }
+    }, url);
 }
 
 function mapHbxHttpError(status, responseText, fallbackMessage = 'Hotel supplier request failed') {

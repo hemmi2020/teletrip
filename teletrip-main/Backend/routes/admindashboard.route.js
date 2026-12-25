@@ -904,7 +904,7 @@ const heroMediaUpload = multer({
 });
 
 router.post('/upload-hero-media', ...requireAdmin, (req, res) => {
-  heroMediaUpload.single('media')(req, res, (err) => {
+  heroMediaUpload.single('media')(req, res, async (err) => {
     if (err) {
       return res.status(400).json({ success: false, message: err.message || 'Upload failed' });
     }
@@ -912,9 +912,31 @@ router.post('/upload-hero-media', ...requireAdmin, (req, res) => {
       return res.status(400).json({ success: false, message: 'No media file uploaded' });
     }
     const isVideo = req.file.mimetype.startsWith('video/');
+    let finalFilename = req.file.filename;
+
+    // Auto-convert raster hero images (JPG/PNG) to optimized WebP via sharp
+    if (!isVideo) {
+      const ext = path.extname(req.file.filename).toLowerCase();
+      if (['.jpg', '.jpeg', '.png'].includes(ext)) {
+        const webpFilename = `${path.basename(req.file.filename, ext)}.webp`;
+        const webpPath = path.join(heroUploadsDir, webpFilename);
+        try {
+          const sharp = require('sharp');
+          await sharp(req.file.path)
+            .resize({ width: 1920, withoutEnlargement: true })
+            .webp({ quality: 82 })
+            .toFile(webpPath);
+          fs.unlink(req.file.path, () => {});
+          finalFilename = webpFilename;
+        } catch (sharpErr) {
+          console.warn('[HeroUpload] WebP conversion skipped:', sharpErr.message);
+        }
+      }
+    }
+
     return res.json({
       success: true,
-      url: `/uploads/hero/${req.file.filename}`,
+      url: `/uploads/hero/${finalFilename}`,
       mediaType: isVideo ? 'video' : 'image'
     });
   });
