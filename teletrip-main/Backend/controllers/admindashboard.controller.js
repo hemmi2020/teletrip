@@ -2351,8 +2351,8 @@ const getHotelSyncStatus = asyncErrorHandler(async (req, res) => {
 });
 
 const getHotelSyncHistory = asyncErrorHandler(async (req, res) => {
-  const { limit = 10 } = req.query;
-  const jobs = await getSyncJobs(parseInt(limit));
+  const safeLimit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
+  const jobs = await getSyncJobs(safeLimit);
   return ApiResponse.success(res, { jobs, count: jobs.length }, 'Sync history retrieved');
 });
 

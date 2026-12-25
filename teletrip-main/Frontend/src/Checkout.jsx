@@ -81,6 +81,16 @@ const Checkout = () => {
   } = useCart();
   const { convert, serviceChargePercentage } = useCurrency();
   const bookingRedirectingRef = useRef(false);
+  const idempotencyKeyRef = useRef({ fingerprint: '', key: '' });
+  const getIdempotencyKey = (fingerprint) => {
+    if (idempotencyKeyRef.current.fingerprint !== fingerprint || !idempotencyKeyRef.current.key) {
+      const nextKey = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID()
+        : `idem_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
+      idempotencyKeyRef.current = { fingerprint, key: nextKey };
+    }
+    return idempotencyKeyRef.current.key;
+  };
 
   const existingBookingId = useMemo(
     () => new URLSearchParams(location.search).get('bookingId'),
@@ -1136,7 +1146,8 @@ const Checkout = () => {
         {
           headers: {
             'Authorization': `Bearer ${localStorage.getItem('token')}`,
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            'Idempotency-Key': getIdempotencyKey(`hblpay:${bookingId}:${activeQuoteId || ''}:${verifiedAmount}`)
           }
         }
       );
@@ -1317,7 +1328,8 @@ const handlePayOnSiteBooking = async () => {
         {
           headers: {
             'Authorization': `Bearer ${localStorage.getItem('token')}`,
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            'Idempotency-Key': getIdempotencyKey(`onsite_transfer:${totalRounded}:${(checkoutItems || []).map((i) => i.rateKey || i.id || i.name).join('|')}`)
           }
         }
       );
@@ -1479,7 +1491,8 @@ const handlePayOnSiteBooking = async () => {
         {
           headers: {
             'Authorization': `Bearer ${localStorage.getItem('token')}`,
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            'Idempotency-Key': getIdempotencyKey(`onsite_hotel:${activeQuoteId || ''}:${roomsWithFreshKeys[0]?.rateKey || ''}:${verifiedRounded}`)
           }
         }
       );

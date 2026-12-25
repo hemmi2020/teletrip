@@ -531,7 +531,7 @@ async function enhanceHotelsWithContent(hotels) {
                 ) || content.images[0];
                 if (mainImage && mainImage.path) {
                     const cleanPath = mainImage.path.replace(/^\/+/, '');
-                    thumbnail = cleanPath.startsWith('http') ? cleanPath : `https://photos.hotelbeds.com/giata/bigger/${cleanPath}`;
+                    thumbnail = cleanPath.startsWith('http') ? cleanPath : `https://photos.hotelbeds.com/giata/medium/${cleanPath}`;
                 }
             }
 

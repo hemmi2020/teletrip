@@ -5,6 +5,7 @@ const { authUser, requireAdmin } = require('../middlewares/auth.middleware');
 const paymentController = require('../controllers/payment.controller');
 const ApiResponse = require('../utils/response.util');
 const { cspErrorHandler } = require('../middlewares/errorHandler.middleware');
+const { idempotencyGuard } = require('../middlewares/idempotency.middleware');
 
 // Validation middleware
 const validateRequest = (req, res, next) => {
@@ -265,6 +266,7 @@ router.post('/hblpay/initiate',
   authUser,
   validatePaymentInitiation,
   validateRequest,
+  idempotencyGuard,
   cspErrorHandler,
   paymentController.initiateHBLPayPayment
 );
@@ -316,6 +318,7 @@ router.get('/stats/:period',
 // Pay on Site booking
 router.post('/pay-on-site',
   authUser,
+  idempotencyGuard,
   [
     body('amount')
       .optional()

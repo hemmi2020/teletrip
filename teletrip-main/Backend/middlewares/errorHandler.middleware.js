@@ -670,5 +670,6 @@ module.exports = {
   circuitBreakerHealthCheck,
   errorRecoveryHandler,
   paymentFallbackHandler,
+  CircuitBreaker,
   hblCircuitBreaker
 };

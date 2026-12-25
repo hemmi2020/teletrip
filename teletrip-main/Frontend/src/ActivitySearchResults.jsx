@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import DOMPurify from 'dompurify';
 import { getApiUrl } from './utils/apiConfig';
+import { optimizeHotelImage } from './utils/imageOptimizer';
 import { Loader2, MapPin, Calendar, Users, Filter, SlidersHorizontal, Star, Clock, Search, X, ChevronDown, ChevronLeft, ChevronRight, ShoppingCart, CheckCircle, Compass, List, LayoutGrid, Camera, ImageIcon } from 'lucide-react';
 import Header from './components/Header';
 import Footer from './components/Footer';
@@ -767,7 +768,7 @@ const ActivitySearchResults = () => {
                               <span className="text-[9px] font-semibold tracking-wide uppercase text-slate-400">No Image</span>
                             </div>
                             {activity.images?.[0] && (
-                              <img src={activity.images[0]} alt={activity.name} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
+                              <img src={optimizeHotelImage(activity.images[0], 'card')} loading="lazy" decoding="async" alt={activity.name} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
                             )}
                             <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
                             {activity.activityFactsheetType && (
@@ -828,7 +829,7 @@ const ActivitySearchResults = () => {
                         <span className="text-[10px] font-semibold tracking-wide uppercase text-slate-400">No Image</span>
                       </div>
                       {activity.images?.[0] && (
-                        <img src={activity.images[0]} alt={activity.name} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
+                        <img src={optimizeHotelImage(activity.images[0], 'card')} loading="lazy" decoding="async" alt={activity.name} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
                       )}
                       <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent md:hidden pointer-events-none" />
                       {activity.activityFactsheetType && (<div className="absolute top-1.5 sm:top-2.5 left-1.5 sm:left-2.5 z-10 bg-black/75 backdrop-blur-md text-white px-1.5 sm:px-2.5 py-0.5 rounded-md sm:rounded-lg text-[8px] sm:text-[10px] font-bold">{activity.activityFactsheetType}</div>)}

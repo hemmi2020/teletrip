@@ -67,6 +67,20 @@ const SystemStatus = ({ status }) => {
               </div>
             );
           })}
+          {status?.latency?.p95Ms !== undefined && (
+            <div className="flex items-center justify-between gap-2 py-1 pt-2 border-t border-slate-100">
+              <span className="text-xs sm:text-sm font-medium text-slate-700 truncate">API p95</span>
+              <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border tabular-nums shrink-0 ${
+                status.latency.p95Ms < 800
+                  ? 'text-[#1F6A5B] bg-emerald-50 border-emerald-200/80'
+                  : status.latency.p95Ms < 2000
+                  ? 'text-[#9C621E] bg-amber-50 border-amber-200/80'
+                  : 'text-[#B3453D] bg-red-50 border-red-200/80'
+              }`}>
+                {status.latency.p95Ms} ms
+              </span>
+            </div>
+          )}
         </div>
       </div>
 

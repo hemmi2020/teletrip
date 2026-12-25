@@ -2,6 +2,7 @@ const dotenv = require('dotenv');
 const path = require('path');
 const cors = require('cors');
 const express = require('express');
+const mongoose = require('mongoose');
 const connectToDb = require('./db/db');
 const cookieParser = require('cookie-parser');
 const userRoutes = require('./routes/user.route');
@@ -35,6 +36,7 @@ const designLabRoutes = require('./routes/designLab.route');
 const pushRoutes = require('./routes/push.route');
 const { siteAccessGuard } = require('./middlewares/siteAccess.middleware');
 const { corsOriginValidator } = require('./config/cors.config');
+const { requestMetricsMiddleware, getLatencyStats } = require('./middlewares/requestMetrics.middleware');
 require('./models/blacklistToken.model');
 require('./models/notification.model');
 require('./models/review.model');
@@ -45,6 +47,9 @@ const app = express();
 
 // Trust proxy - IMPORTANT for rate limiting on Render
 app.set('trust proxy', 1);
+
+// Request ID + p95 latency instrumentation
+app.use(requestMetricsMiddleware);
 
 // Security middleware (allow cross-origin media/uploads and Google OAuth popups)
 app.use(helmet({
@@ -65,6 +70,8 @@ app.use(cors({
         'X-Site-Access-Token',
         'x-signature',
         'api-key',
+        'Idempotency-Key',
+        'X-Request-Id',
         'Accept',
         'Origin'
     ]
@@ -133,13 +140,16 @@ app.get('/', (req, res) => {
 
 // Health check route (no rate limit)
 app.get('/health', (req, res) => {
-    res.status(200).json({
-        status: 'OK',
-        message: 'Server is running',
+    const dbReady = mongoose.connection.readyState === 1;
+    res.status(dbReady ? 200 : 503).json({
+        status: dbReady ? 'OK' : 'DEGRADED',
+        message: dbReady ? 'Server is running' : 'Database connection unavailable',
+        database: dbReady ? 'connected' : 'disconnected',
         timestamp: new Date().toISOString(),
         uptime: process.uptime(),
         environment: process.env.NODE_ENV || 'development',
-        version: '2026-11-03-v5'
+        latency: getLatencyStats(),
+        version: '2026-12-26-v6'
     });
 });
 

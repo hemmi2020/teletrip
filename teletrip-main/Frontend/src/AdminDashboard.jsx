@@ -13,6 +13,7 @@ import {
   History, Tag, Percent, ExternalLink, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import logo from './images/Telitrip-Logo.png';
+import { getApiUrl } from './utils/apiConfig';
 import { AdminDashboardAPI } from './services/adminApi';
 import {
 RevenueTrendChart,
@@ -268,6 +269,36 @@ const AdminDashboard = () => {
 
   // Admin user info
   const userData = JSON.parse(localStorage.getItem('userData') || '{}');
+
+  // Fetch live /health metrics (DB connectivity + rolling p95 latency)
+  const fetchHealthMetrics = useCallback(async () => {
+    try {
+      const res = await fetch(getApiUrl('/health'));
+      const json = await res.json().catch(() => ({}));
+      const dbOnline = json?.database === 'connected';
+      const p95 = json?.latency?.p95Ms;
+      setSystemStatus((prev) => ({
+        ...prev,
+        overall: res.ok && dbOnline ? 'online' : 'warning',
+        database: dbOnline ? 'online' : 'offline',
+        api: res.ok ? 'online' : 'warning',
+        performance: (p95 === undefined || p95 < 2000) ? 'online' : 'warning',
+        latency: json?.latency,
+        lastUpdate: new Date().toISOString()
+      }));
+    } catch {
+      setSystemStatus((prev) => ({
+        ...prev,
+        api: 'offline',
+        overall: 'warning',
+        lastUpdate: new Date().toISOString()
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchHealthMetrics();
+  }, [fetchHealthMetrics]);
 
   // Load filter presets from localStorage
   useEffect(() => {
@@ -1086,8 +1117,30 @@ const AdminDashboard = () => {
   const renderContent = () => {
     if (loading) {
       return (
-        <div className="flex items-center justify-center h-96">
-          <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+        <div className="space-y-4 sm:space-y-6 animate-pulse">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="bg-white rounded-2xl border border-slate-200/80 p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="h-3 w-24 bg-slate-100 rounded-full" />
+                  <div className="w-9 h-9 bg-slate-100 rounded-xl" />
+                </div>
+                <div className="h-7 w-32 bg-slate-100 rounded-lg" />
+                <div className="h-4 w-20 bg-slate-100 rounded-full" />
+              </div>
+            ))}
+          </div>
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="h-5 w-44 bg-slate-100 rounded-lg" />
+              <div className="h-8 w-28 bg-slate-100 rounded-full" />
+            </div>
+            <div className="space-y-3 pt-2">
+              {[1, 2, 3, 4, 5].map((row) => (
+                <div key={row} className="h-11 w-full bg-slate-50 border border-slate-100 rounded-xl" />
+              ))}
+            </div>
+          </div>
         </div>
       );
     }
@@ -1652,7 +1705,10 @@ const AdminDashboard = () => {
 
             <button
               type="button"
-              onClick={() => loadData()}
+              onClick={() => {
+                loadData();
+                fetchHealthMetrics();
+              }}
               aria-label="Refresh dashboard data"
               title="Refresh data"
               className="w-9 h-9 rounded-full border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-600 transition cursor-pointer"
@@ -1839,7 +1895,10 @@ const AdminDashboard = () => {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => loadData()}
+                onClick={() => {
+                  loadData();
+                  fetchHealthMetrics();
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200/90 shadow-2xs transition cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${loading ? 'animate-spin text-blue-600' : ''}`} />

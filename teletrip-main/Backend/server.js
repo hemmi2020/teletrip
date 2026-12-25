@@ -9,6 +9,8 @@ const { startUnpaidAutoCancelScheduler } = require('./services/unpaidAutoCancel.
 const port = process.env.PORT || 3000;
 
 const server = http.createServer(app);
+server.requestTimeout = 45000;
+server.keepAliveTimeout = 65000;
 
 // Socket.IO setup with CORS matching frontend
 const io = new Server(server, {

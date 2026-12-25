@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
+import { optimizeHotelImage, handleHotelImageError } from "./utils/imageOptimizer";
 import {
   Loader2,
   Star,
@@ -2441,7 +2442,7 @@ const HotelSearchResults = () => {
 
             {/* Hotel Cards: Supports List View or 2-Column Grid on Mobile (3-Col on Desktop) */}
             <div className={viewMode === 'thumbnail' ? "grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-2.5 sm:gap-4.5 pb-6" : "space-y-4 pb-6"}>
-              {sortedHotels.slice(0, visibleCount).map((hotel) => {
+              {sortedHotels.slice(0, visibleCount).map((hotel, hotelIdx) => {
                 const checkIn = searchParams.get("checkIn");
                 const checkOut = searchParams.get("checkOut");
                 const nights = checkIn && checkOut ? Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24)) : 1;
@@ -2451,7 +2452,8 @@ const HotelSearchResults = () => {
                 const genuineOriginalPrice = (hotel.originalPricePkr && hotel.originalPricePkr > totalPrice) ? hotel.originalPricePkr : null;
                 const roomTypes = [...new Set((hotel.rooms || []).map(r => r.name))];
 
-                const hotelImage = hotel.thumbnail || (hotel.images && hotel.images[0]?.path ? `https://photos.hotelbeds.com/giata/original/${hotel.images[0].path.replace(/^\/+/, '')}` : HOTEL_PLACEHOLDER_IMAGE);
+                const rawHotelImage = hotel.thumbnail || (hotel.images && hotel.images[0]?.path ? `https://photos.hotelbeds.com/giata/medium/${hotel.images[0].path.replace(/^\/+/, '')}` : HOTEL_PLACEHOLDER_IMAGE);
+                const hotelImage = rawHotelImage === HOTEL_PLACEHOLDER_IMAGE ? rawHotelImage : optimizeHotelImage(rawHotelImage, 'card');
 
                 {/* ── BENTO GRID CARD (3-COLUMNS ON DESKTOP, COMPLETE DETAILS) ── */ }
                 if (viewMode === 'thumbnail') {
@@ -2469,20 +2471,13 @@ const HotelSearchResults = () => {
                         {/* 1. Bento Image Tile with Aspect Ratio & Badges */}
                         <div className="relative aspect-[16/10] overflow-hidden bg-gray-100">
                           <img
-                            loading="lazy"
+                            loading={hotelIdx < 3 ? 'eager' : 'lazy'}
+                            fetchPriority={hotelIdx < 3 ? 'high' : 'auto'}
+                            decoding="async"
                             src={hotelImage}
                             alt={hotel.name}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                            onError={(e) => {
-                              const src = e.target.src || '';
-                              if (src.includes('/giata/bigger/')) {
-                                e.target.src = src.replace('/giata/bigger/', '/giata/original/');
-                              } else if (src.includes('/giata/original/')) {
-                                e.target.src = src.replace('/giata/original/', '/giata/medium/');
-                              } else {
-                                e.target.src = HOTEL_PLACEHOLDER_IMAGE;
-                              }
-                            }}
+                            onError={handleHotelImageError}
                           />
                           <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent pointer-events-none" />
 
@@ -2638,20 +2633,13 @@ const HotelSearchResults = () => {
                     {/* Left: Enhanced Thumbnail */}
                     <div className="w-32 min-[420px]:w-36 sm:w-48 md:w-72 relative shrink-0 overflow-hidden bg-gray-100 self-stretch min-h-[160px] sm:min-h-[180px] md:min-h-0">
                       <img
-                        loading="lazy"
+                        loading={hotelIdx < 3 ? 'eager' : 'lazy'}
+                        fetchPriority={hotelIdx < 3 ? 'high' : 'auto'}
+                        decoding="async"
                         src={hotelImage}
                         alt={hotel.name}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                        onError={(e) => {
-                          const src = e.target.src || '';
-                          if (src.includes('/giata/bigger/')) {
-                            e.target.src = src.replace('/giata/bigger/', '/giata/original/');
-                          } else if (src.includes('/giata/original/')) {
-                            e.target.src = src.replace('/giata/original/', '/giata/medium/');
-                          } else {
-                            e.target.src = HOTEL_PLACEHOLDER_IMAGE;
-                          }
-                        }}
+                        onError={handleHotelImageError}
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent md:hidden pointer-events-none" />
 
