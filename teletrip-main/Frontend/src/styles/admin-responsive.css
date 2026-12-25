@@ -1,11 +1,46 @@
 /* ═══════════════════════════════════════════════════════════════════
-   Admin Dashboard Responsive Styles
+   Admin Dashboard Responsive & Surface Styles
    ALL rules scoped to .admin-dashboard to avoid leaking into public pages
    ═══════════════════════════════════════════════════════════════════ */
 
+/* Clean custom scrollbars for admin sidebar & horizontal tables */
+.admin-dashboard .admin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+}
+
+.admin-dashboard .admin-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.admin-dashboard .admin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.admin-dashboard .admin-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.4);
+  border-radius: 9999px;
+}
+
+.admin-dashboard .admin-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(100, 116, 139, 0.6);
+}
+
+/* Smooth tabular numerals across KPIs and financial tables */
+.admin-dashboard .tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Consistent focus ring for admin controls */
+.admin-dashboard button:focus-visible,
+.admin-dashboard a:focus-visible {
+  outline: 2px solid rgba(37, 99, 235, 0.45);
+  outline-offset: 2px;
+}
+
 /* Mobile - 0 to 640px */
 @media (max-width: 640px) {
-  .admin-dashboard .admin-header h1 { font-size: 1.25rem !important; }
   .admin-dashboard .stat-card { padding: 1rem !important; }
   .admin-dashboard .stat-card h3 { font-size: 1.5rem !important; }
   .admin-dashboard .admin-table { display: none !important; }
@@ -13,10 +48,8 @@
   .admin-dashboard .filter-panel { flex-direction: column !important; }
   .admin-dashboard .filter-panel > * { width: 100% !important; }
   .admin-dashboard .action-buttons { flex-wrap: wrap !important; gap: 0.5rem !important; }
-  .admin-dashboard .action-buttons button { min-width: 44px !important; min-height: 44px !important; }
-  .admin-dashboard .chart-container { height: 200px !important; }
-  .admin-dashboard .modal-content { width: 95vw !important; max-height: 90vh !important; margin: 1rem !important; }
-  .admin-dashboard .sidebar { width: 100% !important; }
+  .admin-dashboard .chart-container { height: 220px !important; }
+  .admin-dashboard .modal-content { width: 95vw !important; max-height: 90vh !important; margin: 0.75rem !important; }
   .admin-dashboard .pagination { flex-direction: column !important; gap: 0.5rem !important; }
 
   /* Reports Section */
@@ -41,10 +74,10 @@
   /* Booking Management */
   .admin-dashboard .booking-modification,
   .admin-dashboard .cancellation-policy,
-  .admin-dashboard .refund-preview { padding: 1rem !important; }
+  .admin-dashboard .refund-preview,
   .admin-dashboard .guest-communication,
   .admin-dashboard .booking-notes,
-  .admin-dashboard .special-requests { padding: 1rem !important; }
+  .admin-dashboard .special-requests,
   .admin-dashboard .timeline-view { padding: 1rem !important; }
 
   /* Filters */
@@ -63,7 +96,7 @@
 
   /* Notifications */
   .admin-dashboard .notification-bell { position: relative !important; }
-  .admin-dashboard .notification-dropdown { right: 0 !important; left: auto !important; width: 90vw !important; }
+  .admin-dashboard .notification-dropdown { right: -2.5rem !important; left: auto !important; width: calc(100vw - 1.5rem) !important; max-width: 24rem !important; }
 
   /* Activity Feed */
   .admin-dashboard .activity-feed { padding: 1rem !important; }
@@ -73,24 +106,11 @@
   .admin-dashboard .view-toggle,
   .admin-dashboard .column-toggle { display: none !important; }
 
-  /* Dark Mode Toggle */
-  .admin-dashboard .dark-mode-toggle { padding: 0.5rem !important; }
-
-  /* Card View */
-  .admin-dashboard .card-view { grid-template-columns: repeat(1, 1fr) !important; }
-
-  /* Draggable Widgets */
+  /* Card View & Widgets */
+  .admin-dashboard .card-view,
   .admin-dashboard .draggable-widgets { grid-template-columns: repeat(1, 1fr) !important; }
 
-  /* Admin Buttons */
-  .admin-dashboard button { font-size: 14px !important; }
-
-  /* Admin Inputs */
-  .admin-dashboard input,
-  .admin-dashboard select,
-  .admin-dashboard textarea { width: 100% !important; }
-
-  /* Admin Modals */
+  /* Modals */
   .admin-dashboard .modal { padding: 1rem !important; }
   .admin-dashboard .modal-header { flex-direction: column !important; gap: 0.5rem !important; }
   .admin-dashboard .modal-body { padding: 1rem !important; }
@@ -100,24 +120,10 @@
   /* Admin Tables */
   .admin-dashboard table { font-size: 12px !important; }
   .admin-dashboard th,
-  .admin-dashboard td { padding: 0.5rem !important; }
-
-  /* Admin Sidebar */
-  .admin-dashboard .sidebar nav button { padding: 0.75rem 1rem !important; font-size: 14px !important; }
-
-  /* Header Actions */
-  .admin-dashboard .header-actions { gap: 0.5rem !important; }
-  .admin-dashboard .header-actions > * { padding: 0.5rem !important; }
+  .admin-dashboard td { padding: 0.625rem !important; }
 
   /* Period Selector */
   .admin-dashboard .period-selector { width: 100% !important; }
-  .admin-dashboard .period-selector button { width: 100% !important; margin-bottom: 0.5rem !important; }
-
-  /* Admin Cards */
-  .admin-dashboard > .bg-white,
-  .admin-dashboard > .bg-gray-50,
-  .admin-dashboard .stat-card,
-  .admin-dashboard .admin-card { padding: 1rem !important; }
 
   /* Overflow */
   .admin-dashboard .overflow-x-auto { overflow-x: auto !important; -webkit-overflow-scrolling: touch !important; }
@@ -125,9 +131,7 @@
 
 /* Tablet - 641px to 1024px */
 @media (min-width: 641px) and (max-width: 1024px) {
-  .admin-dashboard .grid-cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-  .admin-dashboard .sidebar { width: 200px !important; }
-  .admin-dashboard .chart-container { height: 250px !important; }
+  .admin-dashboard .chart-container { height: 260px !important; }
 }
 
 /* Desktop - 1025px+ */
@@ -136,20 +140,14 @@
   .admin-dashboard .admin-table { display: table !important; }
 }
 
-/* Landscape Mobile */
-@media (max-width: 896px) and (orientation: landscape) {
-  .admin-dashboard .sidebar { transform: translateX(-100%) !important; }
-  .admin-dashboard .sidebar.open { transform: translateX(0) !important; }
-  .admin-dashboard .main-content { margin-left: 0 !important; }
-}
-
 /* Print */
 @media print {
-  .admin-dashboard .sidebar,
+  .admin-dashboard aside,
+  .admin-dashboard .admin-header,
   .admin-dashboard .header-actions,
   .admin-dashboard .bulk-actions-bar,
   .admin-dashboard .filter-panel { display: none !important; }
-  .admin-dashboard .main-content { width: 100% !important; margin: 0 !important; }
+  .admin-dashboard main { width: 100% !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
   .admin-dashboard .mobile-card-view { display: none !important; }
   .admin-dashboard .admin-table { display: block !important; }
 }

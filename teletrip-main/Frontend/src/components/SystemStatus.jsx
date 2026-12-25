@@ -2,79 +2,77 @@ import React from 'react';
 import { Wifi, WifiOff, Database, Server, Zap, AlertTriangle, CheckCircle } from 'lucide-react';
 
 const SystemStatus = ({ status }) => {
-  const getStatusColor = (state) => {
+  const getStatusStyle = (state) => {
     switch (state) {
-      case 'online': return 'text-green-600 bg-green-100';
-      case 'warning': return 'text-yellow-600 bg-yellow-100';
-      case 'offline': return 'text-red-600 bg-red-100';
-      default: return 'text-gray-600 bg-gray-100';
+      case 'online':
+        return {
+          pill: 'text-[#1F6A5B] bg-emerald-50 border-emerald-200/80',
+          dot: 'bg-[#1F6A5B]',
+          icon: 'text-[#1F6A5B]'
+        };
+      case 'warning':
+        return {
+          pill: 'text-[#9C621E] bg-amber-50 border-amber-200/80',
+          dot: 'bg-[#9C621E]',
+          icon: 'text-[#9C621E]'
+        };
+      case 'offline':
+        return {
+          pill: 'text-[#B3453D] bg-red-50 border-red-200/80',
+          dot: 'bg-[#B3453D]',
+          icon: 'text-[#B3453D]'
+        };
+      default:
+        return {
+          pill: 'text-slate-600 bg-slate-100 border-slate-200',
+          dot: 'bg-slate-400',
+          icon: 'text-slate-500'
+        };
     }
   };
 
-  const getStatusIcon = (state) => {
-    switch (state) {
-      case 'online': return <CheckCircle className="w-4 h-4" />;
-      case 'warning': return <AlertTriangle className="w-4 h-4" />;
-      case 'offline': return <WifiOff className="w-4 h-4" />;
-      default: return <Wifi className="w-4 h-4" />;
-    }
-  };
+  const services = [
+    { key: 'websocket', label: 'WebSocket', icon: Wifi, state: status.websocket },
+    { key: 'database', label: 'Database', icon: Database, state: status.database },
+    { key: 'api', label: 'API Server', icon: Server, state: status.api },
+    { key: 'performance', label: 'Performance', icon: Zap, state: status.performance }
+  ];
+
+  const overall = getStatusStyle(status.overall);
 
   return (
-    <div className="bg-white rounded-lg shadow-sm p-4 border border-gray-200">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="font-semibold text-gray-900 text-sm">System Status</h3>
-        <div className={`flex items-center gap-1 px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(status.overall)}`}>
-          {getStatusIcon(status.overall)}
-          <span className="capitalize">{status.overall}</span>
-        </div>
-      </div>
-
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Wifi className={`w-4 h-4 ${status.websocket === 'online' ? 'text-green-600' : 'text-red-600'}`} />
-            <span className="text-sm text-gray-700">WebSocket</span>
-          </div>
-          <span className={`text-xs px-2 py-1 rounded-full ${getStatusColor(status.websocket)}`}>
-            {status.websocket}
+    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_-2px_rgba(15,23,42,0.04)] p-5 h-full flex flex-col justify-between">
+      <div>
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <h3 className="text-sm font-bold text-slate-900 tracking-tight">System Status</h3>
+          <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border capitalize ${overall.pill}`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${overall.dot}`} />
+            {status.overall}
           </span>
         </div>
 
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Database className={`w-4 h-4 ${status.database === 'online' ? 'text-green-600' : 'text-red-600'}`} />
-            <span className="text-sm text-gray-700">Database</span>
-          </div>
-          <span className={`text-xs px-2 py-1 rounded-full ${getStatusColor(status.database)}`}>
-            {status.database}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Server className={`w-4 h-4 ${status.api === 'online' ? 'text-green-600' : 'text-red-600'}`} />
-            <span className="text-sm text-gray-700">API Server</span>
-          </div>
-          <span className={`text-xs px-2 py-1 rounded-full ${getStatusColor(status.api)}`}>
-            {status.api}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Zap className={`w-4 h-4 ${status.performance === 'online' ? 'text-green-600' : 'text-yellow-600'}`} />
-            <span className="text-sm text-gray-700">Performance</span>
-          </div>
-          <span className={`text-xs px-2 py-1 rounded-full ${getStatusColor(status.performance)}`}>
-            {status.performance}
-          </span>
+        <div className="space-y-2.5">
+          {services.map(({ key, label, icon: Icon, state }) => {
+            const style = getStatusStyle(state);
+            return (
+              <div key={key} className="flex items-center justify-between gap-2 py-1">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon className={`w-4 h-4 shrink-0 ${style.icon}`} />
+                  <span className="text-xs sm:text-sm font-medium text-slate-700 truncate">{label}</span>
+                </div>
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border capitalize shrink-0 ${style.pill}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                  {state}
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
 
       {status.lastUpdate && (
-        <div className="mt-4 pt-3 border-t border-gray-200">
-          <p className="text-xs text-gray-500">
+        <div className="mt-4 pt-3 border-t border-slate-100">
+          <p className="text-[11px] text-slate-400 tabular-nums">
             Last updated: {new Date(status.lastUpdate).toLocaleTimeString()}
           </p>
         </div>

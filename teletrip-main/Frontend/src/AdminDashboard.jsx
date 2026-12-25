@@ -1,7 +1,7 @@
 // FIXED: AdminDashboard.jsx with ALL working button handlers
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { 
   LayoutDashboard, Users, Hotel, CreditCard, Package, MessageSquare, 
   Settings, TrendingUp, TrendingDown, DollarSign, Calendar, Search,
@@ -10,8 +10,9 @@ import {
   FileText, Shield, Lock, LogOut, ChevronDown, Plus, AlertCircle,
   Clock, CheckCircle, XCircle, Loader2, ArrowUpRight, ArrowDownRight,
   Menu, XCircle as CloseIcon, Save, Camera, User, Globe, Zap, Database, GitCompare,
-  History, Tag, Percent
+  History, Tag, Percent, ExternalLink, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
+import logo from './images/Telitrip-Logo.png';
 import { AdminDashboardAPI } from './services/adminApi';
 import {
 RevenueTrendChart,
@@ -92,34 +93,57 @@ import FullWidthMarkupsTable from './components/admin/FullWidthMarkupsTable';
 import FullWidthCouponsTable from './components/admin/FullWidthCouponsTable';
 import './styles/admin-responsive.css';
 
-// Toast Component
+// Toast Component (Storefront-matched Bento notification)
 const Toast = ({ message, type, onClose }) => {
   useEffect(() => {
-    const timer = setTimeout(onClose, 3000);
+    const timer = setTimeout(onClose, 3500);
     return () => clearTimeout(timer);
   }, [onClose]);
 
-  const colors = {
-    success: 'bg-green-500',
-    error: 'bg-red-500',
-    info: 'bg-blue-500'
+  const styles = {
+    success: {
+      wrap: 'bg-white border-emerald-200/90 text-slate-900',
+      iconWrap: 'bg-emerald-50 text-[#1F6A5B]'
+    },
+    error: {
+      wrap: 'bg-white border-red-200/90 text-slate-900',
+      iconWrap: 'bg-red-50 text-[#B3453D]'
+    },
+    info: {
+      wrap: 'bg-white border-blue-200/90 text-slate-900',
+      iconWrap: 'bg-blue-50 text-blue-600'
+    }
   };
+  const current = styles[type] || styles.info;
 
   return (
-    <div className={`fixed top-4 right-4 ${colors[type]} text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg shadow-lg z-50 flex items-center gap-2 max-w-[90vw] sm:max-w-md`}>
-      {type === 'success' && <CheckCircle className="w-5 h-5" />}
-      {type === 'error' && <XCircle className="w-5 h-5" />}
-      {type === 'info' && <AlertCircle className="w-5 h-5" />}
-      <span>{message}</span>
+    <div
+      role={type === 'error' ? 'alert' : 'status'}
+      className={`fixed top-4 right-4 left-4 sm:left-auto sm:max-w-md ${current.wrap} border rounded-2xl shadow-lg px-4 py-3 z-[60] flex items-center gap-3`}
+    >
+      <div className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${current.iconWrap}`}>
+        {type === 'success' && <CheckCircle className="w-4 h-4" />}
+        {type === 'error' && <XCircle className="w-4 h-4" />}
+        {type === 'info' && <AlertCircle className="w-4 h-4" />}
+      </div>
+      <span className="text-xs sm:text-sm font-medium flex-1 min-w-0 break-words">{message}</span>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Dismiss notification"
+        className="w-6 h-6 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer"
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 };
 
-// Stat Card Component (Tremor-styled Analytics KPI Card with shadcn Card & Badge)
+// Stat Card Component (Storefront Bento KPI Card)
 const StatCard = ({ title, value, change, icon: Icon, trend, loading }) => (
-  <Card className="p-4 sm:p-5 shadow-2xs hover:shadow-xs transition-all border-slate-200/90 bg-white">
-    <div className="flex items-center justify-between gap-3 mb-2">
-      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">{title}</span>
+  <Card className="p-5 rounded-2xl border border-slate-200/80 shadow-[0_4px_20px_-2px_rgba(15,23,42,0.04)] hover:border-slate-300/90 transition-all bg-white">
+    <div className="flex items-start justify-between gap-3 mb-2.5">
+      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{title}</span>
       <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
         trend === 'up' ? 'bg-emerald-50 text-[#1F6A5B]' : 'bg-blue-50 text-blue-600'
       }`}>
@@ -129,16 +153,20 @@ const StatCard = ({ title, value, change, icon: Icon, trend, loading }) => (
     {loading ? (
       <div className="h-8 bg-slate-100 animate-pulse rounded-lg w-28 my-1"></div>
     ) : (
-      <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight my-1">
+      <div className="text-2xl sm:text-[1.75rem] font-bold text-slate-900 tracking-tight tabular-nums leading-tight my-1">
         {value}
       </div>
     )}
     {change !== undefined && change !== null && !loading && (
-      <div className="flex items-center gap-2 mt-2">
-        <Badge variant={trend === 'up' ? 'emerald' : 'destructive'} className="px-1.5 py-0.2">
-          {trend === 'up' ? <ArrowUpRight className="w-3 h-3 mr-0.5" /> : <ArrowDownRight className="w-3 h-3 mr-0.5" />}
+      <div className="flex items-center gap-2 mt-2.5">
+        <span className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border tabular-nums ${
+          trend === 'up'
+            ? 'bg-emerald-50 text-[#1F6A5B] border-emerald-200/80'
+            : 'bg-red-50 text-[#B3453D] border-red-200/80'
+        }`}>
+          {trend === 'up' ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
           <span>{Math.abs(change)}%</span>
-        </Badge>
+        </span>
         <span className="text-[11px] text-slate-400">vs last period</span>
       </div>
     )}
@@ -163,6 +191,8 @@ const AdminDashboard = () => {
   const [subFilter, setSubFilter] = useState('all');
   const [loading, setLoading] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarQuery, setSidebarQuery] = useState('');
   const [toast, setToast] = useState(null);
   const [analyticsPeriod, setAnalyticsPeriod] = useState('daily');
   const [analyticsData, setAnalyticsData] = useState({
@@ -1221,25 +1251,28 @@ const AdminDashboard = () => {
         <div className="space-y-4 sm:space-y-6">
           {/* Pay on Site Alert */}
           {stats.payOnSite?.pending?.count > 0 && (
-            <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded-lg">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center">
-                  <Clock className="w-6 h-6 text-yellow-600 mr-3" />
-                  <div>
-                    <h3 className="text-lg font-semibold text-yellow-800">
+            <div className="bg-amber-50/80 border border-amber-200/90 p-4 sm:p-5 rounded-2xl shadow-[0_4px_20px_-2px_rgba(15,23,42,0.03)]">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-amber-100 text-[#9C621E] flex items-center justify-center shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
                       {stats.payOnSite.pending.count} Pending Pay at Office Payment{stats.payOnSite.pending.count > 1 ? 's' : ''}
                     </h3>
-                    <p className="text-sm text-yellow-700 mt-1">
+                    <p className="text-xs sm:text-sm text-[#9C621E] mt-0.5 tabular-nums">
                       Total Amount: PKR {stats.payOnSite.pending.totalAmount?.toLocaleString() || 0}
                     </p>
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => {
                     setSubFilter('pay_later');
                     setActiveTab('bookings');
                   }}
-                  className="px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700 font-medium"
+                  className="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-full text-xs sm:text-sm font-semibold transition shrink-0 cursor-pointer self-start sm:self-auto"
                 >
                   Review Payments
                 </button>
@@ -1248,16 +1281,19 @@ const AdminDashboard = () => {
           )}
           
           {/* System Status & Real-time Metrics */}
-          <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 sm:gap-6">
-            <div className="lg:col-span-3">
+          <div className="grid grid-cols-1 xl:grid-cols-4 gap-4 sm:gap-5">
+            <div className="xl:col-span-3">
               <RealTimeMetrics metrics={analyticsData.realTimeMetrics} />
             </div>
             <SystemStatus status={systemStatus} />
           </div>
 
           {/* Period Selector */}
-          <div className="flex justify-between items-center">
-            <h2 className="text-xl font-semibold text-gray-900">Analytics Overview</h2>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <div>
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">Analytics Overview</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Live revenue, bookings, and customer activity metrics</p>
+            </div>
             <PeriodSelector period={analyticsPeriod} onChange={setAnalyticsPeriod} />
           </div>
 
@@ -1434,27 +1470,63 @@ const AdminDashboard = () => {
     );
   };
 
-  const menuItems = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'users', label: 'Users', icon: Users },
-    { id: 'bookings', label: 'Bookings', icon: Package },
-    { id: 'destinations', label: 'Destinations', icon: MapPin },
-    { id: 'payments', label: 'Payments', icon: CreditCard },
-    { id: 'support', label: 'Support', icon: MessageSquare },
-    { id: 'markups', label: 'Markup Rules', icon: TrendingUp },
-    { id: 'coupons', label: 'Promo Coupons', icon: Tag },
-    { id: 'reports', label: 'Reports', icon: FileText },
-    { id: 'financial', label: 'Financial', icon: DollarSign },
-    { id: 'email', label: 'Email', icon: Mail },
-    { id: 'push', label: 'Push Alerts', icon: Bell },
-    { id: 'content-sync', label: 'Content Sync', icon: Database },
-    { id: 'hotelbeds-tools', label: 'Hotelbeds Tools', icon: GitCompare },
-    { id: 'audit-trail', label: 'Audit Trail', icon: History },
-    { id: 'settings', label: 'Settings', icon: Settings },
+  const navGroups = [
+    {
+      label: 'Operations',
+      items: [
+        { id: 'overview', label: 'Overview', icon: LayoutDashboard, description: 'Real-time metrics, revenue trends, and system health' },
+        { id: 'bookings', label: 'Bookings', icon: Package, description: 'Manage reservations, vouchers, HCNs, and cancellations' },
+        { id: 'payments', label: 'Payments', icon: CreditCard, description: 'Inspect transactions, pay-on-site settlements, and refunds' },
+        { id: 'support', label: 'Support', icon: MessageSquare, description: 'Respond to customer inquiries and support tickets' },
+      ]
+    },
+    {
+      label: 'Catalog & Pricing',
+      items: [
+        { id: 'destinations', label: 'Destinations', icon: MapPin, description: 'Manage featured destinations and storefront discovery cards' },
+        { id: 'markups', label: 'Markup Rules', icon: TrendingUp, description: 'Configure dynamic pricing markups by city, hotel, or rate' },
+        { id: 'coupons', label: 'Promo Coupons', icon: Tag, description: 'Create conditional promo codes and discount rules' },
+      ]
+    },
+    {
+      label: 'Customers & Comms',
+      items: [
+        { id: 'users', label: 'Users', icon: Users, description: 'Manage customer accounts, roles, and cancellation overrides' },
+        { id: 'email', label: 'Email', icon: Mail, description: 'Manage email templates, logs, and deliverability' },
+        { id: 'push', label: 'Push Alerts', icon: Bell, description: 'Send targeted push notifications and alerts' },
+      ]
+    },
+    {
+      label: 'Finance & System',
+      items: [
+        { id: 'reports', label: 'Reports', icon: FileText, description: 'Generate and schedule operational and revenue reports' },
+        { id: 'financial', label: 'Financial', icon: DollarSign, description: 'Track margins, commissions, refunds, and reconciliation' },
+        { id: 'content-sync', label: 'Content Sync', icon: Database, description: 'Sync live hotel inventory and APITUDE content feeds' },
+        { id: 'hotelbeds-tools', label: 'Hotelbeds Tools', icon: GitCompare, description: 'Compare rates, certifications, and supplier diagnostics' },
+        { id: 'audit-trail', label: 'Audit Trail', icon: History, description: 'Review immutable admin actions and system change logs' },
+        { id: 'settings', label: 'Settings', icon: Settings, description: 'Configure booking policy, email SMTP, currency, and WhatsApp' },
+      ]
+    }
   ];
 
+  const menuItems = navGroups.flatMap((group) => group.items);
+  const activeMenuItem = menuItems.find((item) => item.id === activeTab) || menuItems[0];
+  const normalizedSidebarQuery = sidebarQuery.trim().toLowerCase();
+  const filteredNavGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: normalizedSidebarQuery
+        ? group.items.filter(
+            (item) =>
+              item.label.toLowerCase().includes(normalizedSidebarQuery) ||
+              group.label.toLowerCase().includes(normalizedSidebarQuery)
+          )
+        : group.items
+    }))
+    .filter((group) => group.items.length > 0);
+
   return (
-    <div className="admin-dashboard min-h-screen bg-gray-50">
+    <div className="admin-dashboard min-h-screen bg-slate-50 text-slate-900">
       {/* Toast */}
       {toast && <Toast {...toast} onClose={() => setToast(null)} />}
 
@@ -1529,85 +1601,253 @@ const AdminDashboard = () => {
         showToast={showToast}
       />
 
-      {/* Header */}
-      <header className="admin-header bg-white border-b border-gray-200 sticky top-0 z-40">
-        <div className="px-4 sm:px-6 py-3 sm:py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-4">
-              <button
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="lg:hidden p-2 hover:bg-gray-100 rounded-lg"
-              >
-                <Menu className="w-6 h-6" />
-              </button>
-              <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Admin Dashboard</h1>
+      {/* Storefront-Matched Sticky Top Header */}
+      <header className="admin-header bg-white/90 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-40 h-16">
+        <div className="h-full px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+              aria-label="Toggle navigation menu"
+              className="lg:hidden w-9 h-9 rounded-full border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 shrink-0 cursor-pointer"
+            >
+              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((prev) => !prev)}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="hidden lg:flex w-9 h-9 rounded-full border border-slate-200/90 bg-white hover:bg-slate-50 items-center justify-center text-slate-600 shrink-0 cursor-pointer transition"
+            >
+              {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+            </button>
+
+            <Link to="/admin/dashboard" className="flex items-center gap-2.5 shrink-0">
+              <img src={logo} alt="Telitrip" className="h-7 sm:h-8 w-auto object-contain" />
+            </Link>
+
+            <span className="h-5 w-px bg-slate-200 hidden sm:inline-block shrink-0" />
+
+            <div className="hidden sm:flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/70 shrink-0">
+                <Shield className="w-3 h-3 text-blue-600" />
+                Admin
+              </span>
+              <span className="text-sm font-semibold text-slate-900 truncate">{activeMenuItem?.label}</span>
             </div>
-            
-            <div className="flex items-center gap-4">
-              <NotificationBell
-                notifications={notifications}
-                onMarkAsRead={handleMarkAsRead}
-                onClearAll={handleClearAllNotifications}
-              />
-              <div className="hidden sm:flex items-center gap-3">
-                <span className="text-sm text-gray-600">
-                  Hello Admin
-                </span>
-                <div className="w-10 h-10 bg-blue-600 rounded-full flex items-center justify-center text-white font-semibold">
-                  A
-                </div>
+          </div>
+
+          <div className="header-actions flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <a
+              href="/home"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200/90 transition"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
+              <span>View Site</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => loadData()}
+              aria-label="Refresh dashboard data"
+              title="Refresh data"
+              className="w-9 h-9 rounded-full border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-600 transition cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-blue-600' : ''}`} />
+            </button>
+
+            <NotificationBell
+              notifications={notifications}
+              onMarkAsRead={handleMarkAsRead}
+              onClearAll={handleClearAllNotifications}
+            />
+
+            <div className="hidden sm:flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-[#0f172a] text-white">
+              <div className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold text-white">
+                A
               </div>
-              <button
-                onClick={handleLogout}
-                className="flex items-center gap-2 px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg transition"
-              >
-                <LogOut className="w-5 h-5" />
-                <span className="hidden sm:inline">Logout</span>
-              </button>
+              <span className="text-xs font-semibold tracking-wide">ADMIN</span>
             </div>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Logout"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white border border-slate-200/90 hover:border-red-200 hover:bg-red-50 hover:text-[#B3453D] transition cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
           </div>
         </div>
       </header>
 
-      <div className="flex">
-        {/* Modern Collapsible Sidebar */}
-        <aside className={`${mobileMenuOpen ? 'block' : 'hidden'} lg:block fixed lg:sticky top-[73px] left-0 h-[calc(100vh-73px)] w-64 bg-white border-r border-slate-200/90 overflow-y-auto z-30 transition-all shadow-2xs`}>
-          <div className="p-3 border-b border-slate-100 flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Navigation</span>
-            <Badge variant="secondary" className="text-[10px] px-1.5 py-0">Admin Suite</Badge>
+      <div className="flex relative">
+        {/* Mobile Drawer Backdrop */}
+        {mobileMenuOpen && (
+          <div
+            onClick={() => setMobileMenuOpen(false)}
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-40 lg:hidden"
+            aria-hidden="true"
+          />
+        )}
+
+        {/* Grouped Collapsible Navigation Sidebar */}
+        <aside
+          className={`${
+            mobileMenuOpen
+              ? 'translate-x-0'
+              : '-translate-x-full lg:translate-x-0'
+          } ${
+            sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-64'
+          } fixed lg:sticky top-0 lg:top-16 left-0 h-screen lg:h-[calc(100vh-4rem)] w-72 bg-white border-r border-slate-200/80 z-50 lg:z-30 transition-all duration-200 ease-out flex flex-col shrink-0`}
+        >
+          {/* Mobile Drawer Header */}
+          <div className="flex lg:hidden items-center justify-between px-4 h-16 border-b border-slate-100 shrink-0">
+            <div className="flex items-center gap-2">
+              <img src={logo} alt="Telitrip" className="h-7 w-auto object-contain" />
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">Admin</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-label="Close navigation"
+              className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <nav className="p-3 space-y-1">
-            {menuItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer select-none ${
-                    isActive
-                      ? 'bg-blue-50 text-blue-700 shadow-2xs font-extrabold border-l-4 border-blue-600'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-blue-600' : 'text-slate-400'}`} />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
+
+          {/* Quick Tab Filter */}
+          {!sidebarCollapsed && (
+            <div className="p-3 border-b border-slate-100 shrink-0">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={sidebarQuery}
+                  onChange={(e) => setSidebarQuery(e.target.value)}
+                  placeholder="Jump to section..."
+                  className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl bg-slate-50"
+                />
+                {sidebarQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarQuery('')}
+                    aria-label="Clear section search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Grouped Navigation Links */}
+          <nav className="flex-1 overflow-y-auto admin-scroll p-3 space-y-5">
+            {filteredNavGroups.length === 0 ? (
+              <div className="text-center py-6 px-2">
+                <p className="text-xs text-slate-400">No sections match "{sidebarQuery}"</p>
+              </div>
+            ) : (
+              filteredNavGroups.map((group) => (
+                <div key={group.label}>
+                  {!sidebarCollapsed && (
+                    <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      {group.label}
+                    </div>
+                  )}
+                  <div className="space-y-1">
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          title={sidebarCollapsed ? item.label : undefined}
+                          onClick={() => {
+                            setActiveTab(item.id);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center ${
+                            sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
+                          } py-2 rounded-xl text-xs sm:text-[13px] font-semibold transition-all cursor-pointer select-none ${
+                            isActive
+                              ? 'bg-blue-600 text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
+                          }`}
+                        >
+                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
+                          {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            )}
           </nav>
+
+          {/* Compact Storefront Footer Link */}
+          {!sidebarCollapsed && (
+            <div className="p-3 border-t border-slate-100 shrink-0">
+              <a
+                href="/home"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200/70 transition"
+              >
+                <span className="inline-flex items-center gap-2 truncate">
+                  <Globe className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <span className="truncate">telitrip.com</span>
+                </span>
+                <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </a>
+            </div>
+          )}
         </aside>
 
         {/* Main Content - Full Available Workspace Width */}
-        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 w-full max-w-none">
+        <main className="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 bg-slate-50/70 w-full max-w-none">
           <PushOptInBanner
             token={localStorage.getItem('adminToken')}
             role="admin"
             onSubscribed={() => showToast?.('Admin push alerts enabled on this device!', 'success')}
           />
+
+          {/* Contextual Workspace Header */}
+          <div className="mb-5 sm:mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                <span>Admin Suite</span>
+                <span>/</span>
+                <span className="text-blue-600">{activeMenuItem?.label}</span>
+              </div>
+              <h1 className="text-2xl sm:text-[1.75rem] font-bold text-slate-900 tracking-tight leading-tight">
+                {activeMenuItem?.label || 'Admin Dashboard'}
+              </h1>
+              {activeMenuItem?.description && (
+                <p className="text-xs sm:text-sm text-slate-500 mt-1">{activeMenuItem.description}</p>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => loadData()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200/90 shadow-2xs transition cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${loading ? 'animate-spin text-blue-600' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
           {renderContent()}
         </main>
       </div>
