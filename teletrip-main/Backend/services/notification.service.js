@@ -2,6 +2,7 @@ const Notification = require('../models/notification.model');
 const emailService = require('./email.service');
 const pushService = require('./push.service');
 const { getDisplayBookingReference } = require('../utils/bookingRef.util');
+const { formatPktDateTime } = require('../utils/bookingRules.util');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'https://telitrip.com';
 
@@ -249,16 +250,7 @@ class NotificationService {
     if (!to) return { success: false, error: 'Recipient email missing' };
 
     const cleanAmountNumeric = String(vars.totalAmount || '').replace(/^PKR\s+/i, '').trim();
-    const autoCancelAtStr = booking?.autoCancelAt
-      ? new Date(booking.autoCancelAt).toLocaleString('en-PK', {
-          year: 'numeric',
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-          timeZone: 'Asia/Karachi',
-        }) + ' PKT'
-      : '';
+    const autoCancelAtStr = booking?.autoCancelAt ? formatPktDateTime(booking.autoCancelAt, '') : '';
 
     const result = await emailService.sendTemplatedEmail(
       'pay_on_site_confirmation',

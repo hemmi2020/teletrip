@@ -8,6 +8,60 @@ import {
   BadgeCheck, ArrowRight, Eye, EyeOff, X
 } from 'lucide-react';
 import { useCurrency } from '../context/CurrencyContext';
+import { formatFullDateTime } from '../utils/dateFormat';
+
+const sanitizeRateComment = (raw) => {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr)>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+};
+
+const deduplicateAddress = (parts) => {
+  const unique = [];
+  const tokens = parts
+    .filter(Boolean)
+    .flatMap((p) => String(p).split(',').map((s) => s.trim()))
+    .filter(Boolean);
+  for (const tok of tokens) {
+    const low = tok.toLowerCase();
+    if (!unique.some((existing) => existing.toLowerCase() === low || existing.toLowerCase().includes(low))) {
+      unique.push(tok);
+    }
+  }
+  return unique.join(', ');
+};
+
+const getRoomPaxesText = (room, roomIdx, primaryGuest, additionalGuests) => {
+  if (Array.isArray(room?.paxes) && room.paxes.length > 0) {
+    return room.paxes.map((p) => {
+      const fullName = `${p.name || ''} ${p.surname || ''}`.trim() || (p.type === 'CH' ? 'Child Guest' : 'Adult Guest');
+      const isChild = String(p.type || '').toUpperCase() === 'CH';
+      return isChild ? `${fullName} (Child${p.age !== undefined ? `, ${p.age}y` : ''})` : `${fullName} (Adult)`;
+    });
+  }
+  const names = [];
+  if (roomIdx === 0 && (primaryGuest?.firstName || primaryGuest?.lastName)) {
+    names.push(`${primaryGuest.firstName || ''} ${primaryGuest.lastName || ''}`.trim() + ' (Lead Adult)');
+  }
+  if (Array.isArray(additionalGuests) && roomIdx === 0) {
+    additionalGuests.forEach((g) => {
+      const n = `${g.firstName || g.name || ''} ${g.lastName || g.surname || ''}`.trim();
+      if (n) names.push(n);
+    });
+  }
+  return names;
+};
 
 const escapeHtml = (str) =>
   String(str ?? '')
@@ -89,9 +143,11 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
   const supplierRef = hb.confirmationNumber || hbBooking?.reference || booking.transferBooking?.confirmationNumber || booking.activityBooking?.confirmationNumber || booking.hotelBooking?.hotelbedsReference || '';
   const telitripRef = supplierRef || booking.bookingReference || booking.bookingId || booking.clientReference || 'N/A';
 
-  const incomingOffice = hbHotel.incomingOffice || hbBooking?.hotel?.incomingOffice || {};
+  const incomingOffice = hb.incomingOffice || hbHotel.incomingOffice || hbBooking?.hotel?.incomingOffice || {};
   const incomingOfficeName = incomingOffice.name || supplier?.name || invoiceCompany?.company || 'HOTELBEDS DMCC';
   const incomingOfficeCode = incomingOffice.code || '';
+
+  const bookingConfirmedDate = booking.confirmedAt || booking.bookedAt || booking.createdAt || null;
 
   const rooms = hb.rooms || hbHotel.rooms || hbBooking?.hotel?.rooms || [];
   const primaryGuest = booking.guestInfo?.primaryGuest || {};
@@ -117,8 +173,7 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
     .filter(Boolean);
 
   const hotelPhone = hb.hotelPhone || hbHotel.phones?.[0]?.phoneNumber || hbBooking?.hotel?.phones?.[0]?.phoneNumber || '';
-  const addressParts = [hb.hotelAddress?.street, hb.hotelAddress?.fullAddress, zoneName, destinationName].filter(Boolean);
-  const fullAddress = [...new Set(addressParts)].join(', ');
+  const fullAddress = deduplicateAddress([hb.hotelAddress?.street, hb.hotelAddress?.fullAddress, zoneName, destinationName]);
 
   // Retail price calculation (never wholesale net)
   const storedConversion = booking.currencyConversion || booking.payment?.currencyConversion || null;
@@ -169,18 +224,22 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
     return true;
   });
 
-  // Aggregate rate comments across rooms
+  // Aggregate rate comments across rooms (clean HTML entities & tags for Web + PDF)
   const rateCommentsList = [...new Set(
-    rooms.map((rm) => rm?.rateComments).filter((c) => typeof c === 'string' && c.trim())
+    rooms.map((rm) => sanitizeRateComment(rm?.rateComments)).filter(Boolean)
   )];
 
-  // Cancellation policy summary
-  const allPolicies = rooms.flatMap((rm) => rm?.cancellationPolicies || []).filter(Boolean);
-  const isNRF = rooms.some((rm) => rm?.rateClass === 'NRF');
+  // Bracketed customer-facing cancellation policy (strictly omits raw supplier deadline & partial tiers)
+  const allPolicies = rooms.flatMap((rm) => rm?.cancellationPolicies || []).filter((p) => p && p.from);
+  const isNRF = rooms.some((rm) => rm?.rateClass === 'NRF') || booking.isFreeCancellation === false;
+  const sortedCustomerPolicies = [...allPolicies].sort((a, b) => new Date(a.from) - new Date(b.from));
+  const customerDeadline = booking.customerCancellationDeadline || (!isNRF && sortedCustomerPolicies[0]?.from) || null;
+  const customerDeadlineMs = customerDeadline ? new Date(customerDeadline).getTime() : NaN;
+  const isFreeCancelActive = !isNRF && booking.isFreeCancellation !== false && Number.isFinite(customerDeadlineMs) && Date.now() < customerDeadlineMs;
 
-  // Mandatory Bedsonline legal text
-  const supplierName = supplier?.name || invoiceCompany?.company || hbBooking?.invoiceCompany?.company || 'HOTELBEDS DMCC';
-  const supplierVAT = supplier?.vatNumber || invoiceCompany?.registrationNumber || hbBooking?.invoiceCompany?.registrationNumber || '100035906500003';
+  // Mandatory Bedsonline legal text (prefers live persisted hotelBooking.supplier / invoiceCompany)
+  const supplierName = hb.supplier?.name || hb.invoiceCompany?.company || supplier?.name || invoiceCompany?.company || hbBooking?.invoiceCompany?.company || 'HOTELBEDS DMCC';
+  const supplierVAT = hb.supplier?.vatNumber || hb.invoiceCompany?.registrationNumber || supplier?.vatNumber || invoiceCompany?.registrationNumber || hbBooking?.invoiceCompany?.registrationNumber || '100035906500003';
   const supplierNotice = `Payable through ${supplierName}, acting as agent for the service operating company, details of which can be provided upon request. VAT: ${supplierVAT} Reference: ${supplierRef}`;
 
   const isConfirmed = booking.status === 'confirmed' || booking.status === 'completed' || booking.payment?.status === 'completed' || booking.paymentStatus === 'paid';
@@ -289,7 +348,8 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
       // Guest & Payment Summary Table
       const summaryRows = [
         ['Lead Guest', guestFullName, 'Contact Email', guestEmail],
-        ['Phone', guestPhone || '—', 'Rooms Booked', `${rooms.length || 1} Room(s)`],
+        ['Phone', guestPhone || '—', 'Booking Date', bookingConfirmedDate ? fmtLongDate(bookingConfirmedDate) : '—'],
+        ['Rooms Booked', `${rooms.length || 1} Room(s)`, 'Stay Status', statusLabel],
       ];
       if (!hidePrice) {
         summaryRows.push(['Total Retail Paid', displayCustomerTotal, 'Payment Method', `${paymentMethodLabel} (${isConfirmed ? 'Prepaid in Full' : 'Pending'})`]);
@@ -311,7 +371,7 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
 
       y = doc.lastAutoTable.finalY + 6;
 
-      // Rooms & Pax Manifest Table
+      // Rooms & Pax Manifest Table (includes passenger names + child ages per HBX certification)
       if (rooms.length > 0) {
         const roomRows = rooms.map((rm, rIdx) => {
           const adults = rm.adults || 1;
@@ -319,18 +379,20 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
           const childAgesStr = Array.isArray(rm.childAges) && rm.childAges.length > 0
             ? ` (Ages: ${rm.childAges.map((a) => `${a}y`).join(', ')})`
             : '';
-          const paxStr = `${adults} Adult${adults !== 1 ? 's' : ''}${children > 0 ? `, ${children} Child${children !== 1 ? 'ren' : ''}${childAgesStr}` : ''}`;
+          const occupancyStr = `${adults} Adult${adults !== 1 ? 's' : ''}${children > 0 ? `, ${children} Child${children !== 1 ? 'ren' : ''}${childAgesStr}` : ''}`;
+          const paxNames = getRoomPaxesText(rm, rIdx, primaryGuest, additionalGuests);
+          const guestsCell = paxNames.length > 0 ? `${occupancyStr}\n${paxNames.join(', ')}` : occupancyStr;
           return [
             `Room ${rIdx + 1}: ${rm.roomName || rm.name || 'Standard Room'}`,
             rm.boardName || 'Room Only',
-            paxStr,
+            guestsCell,
           ];
         });
 
         autoTable(doc, {
           startY: y,
           margin: { left: margin, right: margin },
-          head: [['Room Type', 'Board Basis', 'Guests / Occupancy']],
+          head: [['Room Type', 'Board Basis', 'Registered Guests & Occupancy']],
           body: roomRows,
           headStyles: { fillColor: [29, 78, 216], textColor: 255, fontSize: 8.5, fontStyle: 'bold' },
           styles: { fontSize: 8.5, cellPadding: 3, textColor: [15, 23, 42], lineColor: [226, 232, 240], lineWidth: 0.2 },
@@ -338,12 +400,16 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
         y = doc.lastAutoTable.finalY + 6;
       }
 
+      // Reserve bottom space for mandatory Bedsonline legal footer so it never overlaps content
+      const FOOTER_H = 26;
+      const maxContentY = pageH - FOOTER_H;
+
       // Notices, Taxes, Facilities, Remarks, Contacts helper
       const writeSection = (title, bodyLines, bg = [248, 250, 252], border = [226, 232, 240], titleColor = [15, 23, 42]) => {
         if (!bodyLines || bodyLines.length === 0) return;
-        const wrapped = bodyLines.flatMap((line) => doc.splitTextToSize(line, contentW - 10));
+        const wrapped = bodyLines.flatMap((line) => doc.splitTextToSize(String(line), contentW - 10));
         const boxH = 9 + wrapped.length * 4.2;
-        if (y + boxH > pageH - 28) {
+        if (y + boxH > maxContentY) {
           doc.addPage();
           y = 16;
         }
@@ -363,14 +429,23 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
         y += boxH + 4;
       };
 
-      // Cancellation Policy
-      if (isNRF) {
-        writeSection('Cancellation Policy', ['Non-Refundable Booking: Cancellations or no-shows incur a 100% charge.'], [254, 242, 242], [254, 202, 202], [153, 27, 27]);
-      } else if (allPolicies.length > 0) {
-        const policyLines = allPolicies.slice(0, 3).map((p) =>
-          `• From ${fmtLongDate(p.from)}: Cancellation charge ${p.currency || ''} ${p.amount}`
+      // Bracketed Cancellation Policy (PKT date + time; zero partial tiers)
+      if (isFreeCancelActive && customerDeadline) {
+        writeSection(
+          'Cancellation Policy',
+          [`Free cancellation until ${formatFullDateTime(customerDeadline)}. Non-refundable thereafter (100% penalty applies after this deadline).`],
+          [240, 253, 244],
+          [187, 247, 208],
+          [22, 101, 52]
         );
-        writeSection('Cancellation Policy', policyLines, [240, 253, 244], [187, 247, 208], [22, 101, 52]);
+      } else {
+        writeSection(
+          'Cancellation Policy',
+          ['Non-Refundable Booking: Cancellations, modifications, or no-shows incur a 100% charge.'],
+          [254, 242, 242],
+          [254, 202, 202],
+          [153, 27, 27]
+        );
       }
 
       // Excluded Local / City Taxes
@@ -421,23 +496,22 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
         [30, 58, 138]
       );
 
-      // Mandatory Bedsonline Legal Footer at bottom of page
-      const footerY = Math.max(y + 4, pageH - 22);
-      if (footerY > pageH - 12) {
+      // Mandatory Bedsonline Legal Footer cleanly anchored below content (paginates if close to bottom)
+      if (y > maxContentY) {
         doc.addPage();
       }
-      const legalY = Math.min(pageH - 18, Math.max(y + 4, pageH - 20));
+      const legalLines = doc.splitTextToSize(supplierNotice, contentW);
+      const legalY = pageH - Math.max(18, 9 + legalLines.length * 3.6);
       doc.setDrawColor(203, 213, 225);
       doc.line(margin, legalY - 3, pageW - margin, legalY - 3);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(71, 85, 105);
-      const legalLines = doc.splitTextToSize(supplierNotice, contentW);
       legalLines.forEach((ln, idx) => {
         doc.text(ln, margin, legalY + idx * 3.6);
       });
       doc.setTextColor(148, 163, 184);
-      doc.text(`Telitrip Concierge  •  www.telitrip.com  •  Generated ${fmtLongDate(new Date())}`, pageW / 2, pageH - 6, { align: 'center' });
+      doc.text(`Telitrip Concierge  •  www.telitrip.com  •  Generated ${formatFullDateTime(new Date())}`, pageW / 2, pageH - 5.5, { align: 'center' });
 
       const safeFileRef = String(telitripRef).replace(/[^a-zA-Z0-9_-]/g, '_');
       doc.save(`Telitrip-Voucher-${safeFileRef}.pdf`);
@@ -605,6 +679,12 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
                       <dd className="font-semibold text-slate-900 text-right">{guestPhone}</dd>
                     </div>
                   )}
+                  {bookingConfirmedDate && (
+                    <div className="flex justify-between gap-2 border-b border-slate-100 pb-1.5">
+                      <dt className="text-slate-500">Booking Date</dt>
+                      <dd className="font-semibold text-slate-900 text-right">{fmtLongDate(bookingConfirmedDate)}</dd>
+                    </div>
+                  )}
                   {additionalGuests.length > 0 && (
                     <div className="flex justify-between gap-2">
                       <dt className="text-slate-500">Additional Guests</dt>
@@ -654,6 +734,8 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
                   const childAges = Array.isArray(room.childAges) ? room.childAges : [];
                   const boardName = room.boardName || 'Room Only';
                   const roomName = room.roomName || room.name || `Room ${idx + 1}`;
+                  const paxNames = getRoomPaxesText(room, idx, primaryGuest, additionalGuests);
+                  const cleanComment = sanitizeRateComment(room.rateComments);
                   return (
                     <div key={idx} className="rounded-xl bg-slate-50 border border-slate-200/80 p-3.5 space-y-2">
                       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -675,9 +757,15 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
                           )}
                         </div>
                       </div>
-                      {room.rateComments && (
-                        <div className="p-2.5 bg-blue-50/70 border-l-3 border-blue-500 rounded-r-lg text-[11px] text-slate-700 leading-relaxed">
-                          <strong className="text-blue-900">Remarks:</strong> {room.rateComments}
+                      {paxNames.length > 0 && (
+                        <div className="text-[11px] text-slate-700 bg-white border border-slate-200/80 rounded-lg px-2.5 py-1.5">
+                          <span className="font-bold text-slate-500 uppercase text-[10px] mr-1.5">Guests:</span>
+                          {paxNames.join(', ')}
+                        </div>
+                      )}
+                      {cleanComment && (
+                        <div className="p-2.5 bg-blue-50/70 border-l-3 border-blue-500 rounded-r-lg text-[11px] text-slate-700 leading-relaxed whitespace-pre-line">
+                          <strong className="text-blue-900">Remarks:</strong> {cleanComment}
                         </div>
                       )}
                     </div>
@@ -688,22 +776,20 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
 
             {/* Cancellation Policy & Excluded Local Taxes / Paid Facilities */}
             <div className="space-y-3">
-              {isNRF ? (
+              {isFreeCancelActive && customerDeadline ? (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-950 space-y-1">
+                  <strong className="block text-emerald-900">Cancellation Policy</strong>
+                  <p className="text-[11px]">
+                    Free cancellation until <strong>{formatFullDateTime(customerDeadline)}</strong>. Non-refundable thereafter (100% penalty applies after this deadline).
+                  </p>
+                </div>
+              ) : (
                 <div className="rounded-xl bg-red-50 border border-red-200 p-3.5 text-xs text-red-900 flex items-start gap-2.5">
                   <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
                   <div>
                     <strong className="block">Cancellation Policy: Non-Refundable</strong>
                     <span className="text-[11px] text-red-800">This reservation cannot be cancelled or modified without a 100% penalty.</span>
                   </div>
-                </div>
-              ) : allPolicies.length > 0 && (
-                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-950 space-y-1">
-                  <strong className="block text-emerald-900">Cancellation Policy</strong>
-                  {allPolicies.slice(0, 3).map((pol, pIdx) => (
-                    <p key={pIdx} className="text-[11px]">
-                      • From {fmtLongDate(pol.from)}: Cancellation fee {pol.currency || ''} {pol.amount}
-                    </p>
-                  ))}
                 </div>
               )}
 

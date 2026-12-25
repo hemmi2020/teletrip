@@ -1,5 +1,6 @@
 const express = require('express');
 const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
 const { authUser, requireAdmin } = require('../middlewares/auth.middleware');
 const router = express.Router();
 const fetch = require('node-fetch');
@@ -9,8 +10,31 @@ const { getMTLSAgent } = require('../config/mtls.config');
 const HotelIndex = require('../models/hotelIndex.model');
 const bookingModel = require('../models/booking.model');
 const Review = require('../models/review.model');
+const User = require('../models/user.model');
 const MarkupEngine = require('../services/markupEngine.service');
 const PricingEngine = require('../services/pricingEngine.service');
+
+async function resolveUserOverrideDaysFromReq(req) {
+    try {
+        let userDoc = req.user;
+        if (!userDoc) {
+            const authHeader = req.headers?.authorization;
+            if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+            const token = authHeader.slice(7).trim();
+            if (!token || !process.env.JWT_SECRET) return null;
+            const decoded = jwt.verify(token, process.env.JWT_SECRET);
+            const userId = decoded?._id || decoded?.id || decoded?.userId;
+            if (!userId) return null;
+            userDoc = await User.findById(userId).select('bookingRestrictions').lean();
+        }
+        const raw = userDoc?.bookingRestrictions?.autoCancelDaysOverride;
+        if (raw === null || raw === undefined || raw === '') return null;
+        const num = Number(raw);
+        return Number.isFinite(num) && num >= 1 ? num : null;
+    } catch {
+        return null;
+    }
+}
 // Hotelbeds API configuration  
 const HOTELBEDS_API_KEY = process.env.HOTELBEDS_API_KEY;
 const HOTELBEDS_SECRET = process.env.HOTELBEDS_SECRET;
@@ -642,13 +666,14 @@ router.post('/hotels/search', authUser, async (req, res) => {
             }
         });
 
+        const userOverrideDays = await resolveUserOverrideDaysFromReq(req);
         if (data.hotels && data.hotels.hotels) {
             data.hotels.hotels = await enhanceHotelsWithContent(data.hotels.hotels);
-            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '');
+            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
         }
 
         if (data && data.hotel) {
-            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '');
+            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
         }
 
         res.json({
@@ -745,13 +770,14 @@ router.post('/hotels/search-auth', authUser, async (req, res) => {
             }
         });
 
+        const userOverrideDays = await resolveUserOverrideDaysFromReq(req);
         if (data.hotels && data.hotels.hotels) {
             data.hotels.hotels = await enhanceHotelsWithContent(data.hotels.hotels);
-            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '');
+            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
         }
 
         if (data && data.hotel) {
-            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '');
+            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
         }
 
         res.json({
@@ -855,7 +881,12 @@ router.post('/hotels/book', ...requireAdmin, async (req, res) => {
 
         let quote = null;
         if (data && data.hotel) {
-            const checkRateResult = await PricingEngine.processCheckRateAndCreateQuote(data, req.body.destination?.code || req.body.destination?.name || '');
+            const userOverrideDays = await resolveUserOverrideDaysFromReq(req);
+            const checkRateResult = await PricingEngine.processCheckRateAndCreateQuote(
+                data,
+                req.body.destination?.code || req.body.destination?.name || '',
+                { userOverrideDaysBeforeSupplier: userOverrideDays }
+            );
             quote = checkRateResult.quote;
         }
 
@@ -872,6 +903,8 @@ router.post('/hotels/book', ...requireAdmin, async (req, res) => {
                 displayCurrency: quote.displayCurrency,
                 excludedTaxes: quote.excludedTaxes,
                 cancellationPolicies: quote.cancellationPolicies,
+                customerCancellationDeadline: quote.customerCancellationDeadline || null,
+                isFreeCancellation: Boolean(quote.isFreeCancellation),
                 expiresAt: quote.expiresAt
             } : null
         });
@@ -948,7 +981,12 @@ router.post('/hotels/checkrate', authUser, async (req, res) => {
 
         let quote = null;
         if (data && data.hotel) {
-            const checkRateResult = await PricingEngine.processCheckRateAndCreateQuote(data, req.body.destination?.code || req.body.destination?.name || '');
+            const userOverrideDays = await resolveUserOverrideDaysFromReq(req);
+            const checkRateResult = await PricingEngine.processCheckRateAndCreateQuote(
+                data,
+                req.body.destination?.code || req.body.destination?.name || '',
+                { userOverrideDaysBeforeSupplier: userOverrideDays }
+            );
             quote = checkRateResult.quote;
         }
 
@@ -965,6 +1003,8 @@ router.post('/hotels/checkrate', authUser, async (req, res) => {
                 displayCurrency: quote.displayCurrency,
                 excludedTaxes: quote.excludedTaxes,
                 cancellationPolicies: quote.cancellationPolicies,
+                customerCancellationDeadline: quote.customerCancellationDeadline || null,
+                isFreeCancellation: Boolean(quote.isFreeCancellation),
                 expiresAt: quote.expiresAt
             } : null
         });
@@ -1611,8 +1651,9 @@ router.post('/hotels/search-by-hotels', authUser, async (req, res) => {
 
         // Enhance with content images
         if (data.hotels && data.hotels.hotels) {
+            const userOverrideDays = await resolveUserOverrideDaysFromReq(req);
             data.hotels.hotels = await enhanceHotelsWithContent(data.hotels.hotels);
-            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.code || req.body.destination?.name || '');
+            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.code || req.body.destination?.name || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
         }
 
         res.json({ success: true, data });

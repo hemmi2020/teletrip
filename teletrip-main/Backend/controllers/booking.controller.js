@@ -15,7 +15,9 @@ const {
   getBookingPolicySettings,
   getEffectiveUserBookingPolicy,
   analyzeCancellationPolicy,
-  computeAutoCancelAt
+  computeAutoCancelAt,
+  sanitizeBookingForCustomer,
+  checkCustomerCancellationAllowed
 } = require('../utils/bookingRules.util');
 const mongoose = require('mongoose');
 const crypto = require('crypto');
@@ -674,7 +676,7 @@ module.exports.getBookingByReference = asyncErrorHandler(async (req, res) => {
     return ApiResponse.notFound(res, 'Booking not found');
   }
 
-  return ApiResponse.success(res, booking, 'Booking retrieved successfully');
+  return ApiResponse.success(res, sanitizeBookingForCustomer(booking), 'Booking retrieved successfully');
 });
 
 // Helper function to generate booking reference
@@ -700,19 +702,22 @@ module.exports.getUserBookings = asyncErrorHandler(async (req, res) => {
     .skip((page - 1) * limit)
     .lean();
 
-  // Add computed status based on dates
-  const bookingsWithStatus = bookings.map(booking => ({
-    ...booking,
-    computedStatus: DateUtil.getBookingStatus(
-      booking.hotelBooking?.checkIn, 
-      booking.hotelBooking?.checkOut, 
-      booking.status
-    ),
-    daysToCheckIn: booking.hotelBooking?.checkIn ? 
-      DateUtil.getDaysBetween(new Date(), booking.hotelBooking.checkIn) : null,
-    duration: booking.hotelBooking?.checkIn && booking.hotelBooking?.checkOut ?
-      DateUtil.getDaysBetween(booking.hotelBooking.checkIn, booking.hotelBooking.checkOut) : null
-  }));
+  // Add computed status based on dates (sanitize supplier deadlines for customer)
+  const bookingsWithStatus = bookings.map(booking => {
+    const clean = sanitizeBookingForCustomer(booking);
+    return {
+      ...clean,
+      computedStatus: DateUtil.getBookingStatus(
+        clean.hotelBooking?.checkIn, 
+        clean.hotelBooking?.checkOut, 
+        clean.status
+      ),
+      daysToCheckIn: clean.hotelBooking?.checkIn ? 
+        DateUtil.getDaysBetween(new Date(), clean.hotelBooking.checkIn) : null,
+      duration: clean.hotelBooking?.checkIn && clean.hotelBooking?.checkOut ?
+        DateUtil.getDaysBetween(clean.hotelBooking.checkIn, clean.hotelBooking.checkOut) : null
+    };
+  });
 
   const total = await bookingModel.countDocuments(query);
 
@@ -740,21 +745,23 @@ module.exports.getBookingDetails = asyncErrorHandler(async (req, res) => {
   // Get associated payments
   const payments = await paymentModel.find({ bookingId: booking._id });
 
-  // Add computed fields
+  // Add computed fields (sanitize supplier deadlines for customer)
+  const clean = sanitizeBookingForCustomer(booking);
   const bookingWithDetails = {
-    ...booking,
+    ...clean,
     computedStatus: DateUtil.getBookingStatus(
-      booking.hotelBooking?.checkIn, 
-      booking.hotelBooking?.checkOut, 
-      booking.status
+      clean.hotelBooking?.checkIn, 
+      clean.hotelBooking?.checkOut, 
+      clean.status
     ),
-    daysToCheckIn: booking.hotelBooking?.checkIn ?
-      DateUtil.getDaysBetween(new Date(), booking.hotelBooking.checkIn) : null,
-    duration: booking.hotelBooking?.checkIn && booking.hotelBooking?.checkOut ?
-      DateUtil.getDaysBetween(booking.hotelBooking.checkIn, booking.hotelBooking.checkOut) : null,
+    daysToCheckIn: clean.hotelBooking?.checkIn ?
+      DateUtil.getDaysBetween(new Date(), clean.hotelBooking.checkIn) : null,
+    duration: clean.hotelBooking?.checkIn && clean.hotelBooking?.checkOut ?
+      DateUtil.getDaysBetween(clean.hotelBooking.checkIn, clean.hotelBooking.checkOut) : null,
     payments,
-    canCancel: booking.status !== 'cancelled' && booking.status !== 'completed' && 
-               booking.hotelBooking?.checkIn && DateUtil.isUpcoming(booking.hotelBooking.checkIn)
+    canCancel: clean.status !== 'cancelled' && clean.status !== 'completed' && 
+               Boolean(clean.isCustomerCancellationWindowOpen) &&
+               clean.hotelBooking?.checkIn && DateUtil.isUpcoming(clean.hotelBooking.checkIn)
   };
 
   return ApiResponse.success(res, bookingWithDetails, 'Booking details retrieved');
@@ -857,6 +864,11 @@ module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
 
   if (booking.status === 'completed') {
     return ApiResponse.badRequest(res, 'Cannot cancel completed booking');
+  }
+
+  const cancelCheck = checkCustomerCancellationAllowed(booking);
+  if (!cancelCheck.allowed) {
+    return ApiResponse.badRequest(res, cancelCheck.reason);
   }
 
   // ⚠️ STEP 1: Cancel with Hotelbeds API
@@ -1124,7 +1136,7 @@ module.exports.listBookings = asyncErrorHandler(async (req, res) => {
 
   const total = await bookingModel.countDocuments(query);
 
-  return ApiResponse.paginated(res, bookings, {
+  return ApiResponse.paginated(res, bookings.map(sanitizeBookingForCustomer), {
     page: parseInt(page),
     limit: parseInt(limit),
     total,

@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const MarkupEngine = require('./markupEngine.service');
 const { getEffectiveRates } = require('./currency.service');
 const Quote = require('../models/quote.model');
+const { computeCustomerCancellationBracket } = require('../utils/bookingRules.util');
 
 // Configurable FX spread buffer to protect against currency fluctuations (e.g., 2%)
 const DEFAULT_FX_SPREAD_BUFFER = 1.02;
@@ -54,7 +55,7 @@ class PricingEngine {
   /**
    * Process and sanitize a single rate object according to HBX APItude certification
    */
-  processRate(rate, rule, fxRate, serviceChargePct, fxSpreadBuffer = DEFAULT_FX_SPREAD_BUFFER) {
+  processRate(rate, rule, fxRate, serviceChargePct, fxSpreadBuffer = DEFAULT_FX_SPREAD_BUFFER, options = {}) {
     const rawNet = parseFloat(rate.net || rate.sellingRate || 0);
     const calc = this.calculatePkrPrice(rawNet, rule, fxRate, serviceChargePct, fxSpreadBuffer);
     const totalPkr = typeof calc === 'number' ? calc : (calc?.totalPkr || 0);
@@ -87,26 +88,21 @@ class PricingEngine {
     const baseFarePkr = totalPkr > 0 ? Math.round(totalPkr * 0.78) : 0;
     const taxesAndFeesPkr = totalPkr > 0 ? (totalPkr - baseFarePkr) : 0;
 
-    // 2. Convert cancellation policy penalty amounts to PKR using the exact same formula
-    const sanitizedCancellationPolicies = [];
-    if (Array.isArray(rate.cancellationPolicies)) {
-      rate.cancellationPolicies.forEach(cp => {
-        const cpAmount = parseFloat(cp.amount || 0);
-        let cpAmountPkr = 0;
-        if (cpAmount > 0 && rawNet > 0 && cpAmount < rawNet) {
-          const res = this.calculatePkrPrice(cpAmount, rule, fxRate, serviceChargePct, fxSpreadBuffer);
-          cpAmountPkr = typeof res === 'number' ? res : (res?.totalPkr || 0);
-        } else if (cpAmount > 0 && cpAmount >= rawNet) {
-          cpAmountPkr = totalPkr;
-        }
-        sanitizedCancellationPolicies.push({
-          amountPkr: cpAmountPkr,
-          amount: cpAmountPkr, // compatibility
-          from: cp.from,
-          percent: cp.percent
-        });
-      });
-    }
+    // 2. Preserve raw supplier cancellation policies snapshot, then apply Telitrip Date Brackets
+    // (Partial tiers are suppressed; within 72h becomes NRF; zero supplier deadline leakage to client)
+    const rawPoliciesSnapshot = Array.isArray(rate.cancellationPolicies)
+      ? rate.cancellationPolicies.map(cp => ({
+          amount: cp?.amount,
+          from: cp?.from,
+          percent: cp?.percent,
+          currency: cp?.currency || rate.currency || options?.supplierCurrency || 'AED'
+        }))
+      : [];
+
+    const bracket = computeCustomerCancellationBracket(rawPoliciesSnapshot, rate.rateClass, {
+      userOverrideDaysBeforeSupplier: options?.userOverrideDaysBeforeSupplier ?? null,
+      totalPkr
+    });
 
     // 3. ZERO LEAKAGE: Strip raw wholesale net, margin percentages, and supplier internal math
     delete rate.net;
@@ -118,14 +114,17 @@ class PricingEngine {
     delete rate.wholesalePrice;
     delete rate.agencyCommission;
 
-    // 4. Attach clean, server-computed PKR fields
+    // 4. Attach clean, server-computed PKR fields & bracketed customer cancellation policy only
     rate.displayCurrency = 'PKR';
     rate.pricePkr = totalPkr;
     rate.totalAmountPkr = totalPkr;
     rate.baseFarePkr = baseFarePkr;
     rate.taxesAndFeesPkr = taxesAndFeesPkr;
     rate.price = totalPkr; // Backward compatibility
-    rate.cancellationPolicies = sanitizedCancellationPolicies;
+    rate.rateClass = bracket.effectiveRateClass;
+    rate.isFreeCancellation = bracket.isFreeCancellation;
+    rate.customerCancellationDeadline = bracket.customerDeadline ? bracket.customerDeadline.toISOString() : null;
+    rate.cancellationPolicies = bracket.customerPolicies;
     rate.excludedTaxes = excludedTaxes;
     rate.packaging = Boolean(rate.packaging);
     rate.rateComments = rate.rateComments || '';
@@ -133,14 +132,16 @@ class PricingEngine {
     return {
       totalPkr,
       baseFarePkr,
-      taxesAndFeesPkr
+      taxesAndFeesPkr,
+      bracket,
+      rawPoliciesSnapshot
     };
   }
 
   /**
    * Process a hotel entity: sanitize all rooms and rates, calculate min/max rates in PKR
    */
-  processHotel(hotel, destinationName, fxData, rules) {
+  processHotel(hotel, destinationName, fxData, rules, options = {}) {
     if (!hotel) return hotel;
 
     const starRating = hotel.categoryCode ? parseInt(hotel.categoryCode.replace(/\D/g, '')) || null : null;
@@ -163,13 +164,27 @@ class PricingEngine {
       hotel.rooms.forEach(room => {
         if (Array.isArray(room.rates)) {
           room.rates.forEach(rate => {
-            const { totalPkr, baseFarePkr, taxesAndFeesPkr } = this.processRate(
+            const { totalPkr, baseFarePkr, taxesAndFeesPkr, bracket, rawPoliciesSnapshot } = this.processRate(
               rate,
               rule,
               fxRate,
               serviceChargePct,
-              fxSpreadBuffer
+              fxSpreadBuffer,
+              {
+                ...options,
+                supplierCurrency
+              }
             );
+
+            if (options?.auditMap instanceof Map && rate?.rateKey) {
+              options.auditMap.set(rate.rateKey, {
+                rawPolicies: rawPoliciesSnapshot,
+                supplierDeadline: bracket.supplierDeadline,
+                customerDeadline: bracket.customerDeadline,
+                bracketKey: bracket.bracketKey,
+                isFreeCancellation: bracket.isFreeCancellation
+              });
+            }
 
             if (totalPkr > 0) {
               if (totalPkr < minRatePkr) {
@@ -214,7 +229,7 @@ class PricingEngine {
   /**
    * Process hotel list from Availability search
    */
-  async processHotelsList(hotels, destinationName = '') {
+  async processHotelsList(hotels, destinationName = '', options = {}) {
     if (!Array.isArray(hotels) || hotels.length === 0) return hotels;
 
     const [rules, fxData] = await Promise.all([
@@ -223,7 +238,7 @@ class PricingEngine {
     ]);
 
     for (let i = 0; i < hotels.length; i++) {
-      this.processHotel(hotels[i], destinationName, fxData, rules);
+      this.processHotel(hotels[i], destinationName, fxData, rules, options);
     }
 
     return hotels;
@@ -232,7 +247,7 @@ class PricingEngine {
   /**
    * Process CheckRate response, sanitize rates, and create a locked, tamper-proof server Quote
    */
-  async processCheckRateAndCreateQuote(checkRateResponse, destinationName = '') {
+  async processCheckRateAndCreateQuote(checkRateResponse, destinationName = '', options = {}) {
     if (!checkRateResponse?.hotel) return { sanitizedResponse: checkRateResponse, quote: null };
 
     const hotel = checkRateResponse.hotel;
@@ -266,8 +281,9 @@ class PricingEngine {
       });
     }
 
-    // Sanitize the hotel response
-    this.processHotel(hotel, destinationName, fxData, rules);
+    // Sanitize the hotel response and capture raw supplier cancellation audit info
+    const auditMap = new Map();
+    this.processHotel(hotel, destinationName, fxData, rules, { ...options, auditMap });
 
     const validPrimaryRates = [];
     const extraSingleRoomRates = [];
@@ -294,6 +310,7 @@ class PricingEngine {
       const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
       const rk = customRateKey || rateObj.rateKey;
       const supplierNet = rawNetByRateKey.get(rateObj.rateKey) ?? 0;
+      const audit = auditMap.get(rateObj.rateKey) || {};
 
       return Quote.create({
         quoteId,
@@ -309,6 +326,11 @@ class PricingEngine {
         taxesAndFeesPkr: rateObj.taxesAndFeesPkr,
         excludedTaxes: rateObj.excludedTaxes || [],
         cancellationPolicies: rateObj.cancellationPolicies || [],
+        hotelbedsCancellationDeadline: audit.supplierDeadline || null,
+        customerCancellationDeadline: audit.customerDeadline || null,
+        cancellationBracket: audit.bracketKey || null,
+        isFreeCancellation: Boolean(audit.isFreeCancellation),
+        rawSupplierCancellationPolicies: audit.rawPolicies || [],
         rooms: roomsSnapshot,
         supplierCurrency,
         supplierNet,
@@ -339,14 +361,36 @@ class PricingEngine {
           await createSingleQuote(r, [hotel.rooms[i]]);
         }
 
-        // Create combined multi-room Quote
+        // Create combined multi-room Quote using strictest (earliest) cancellation deadline across rooms
         const combinedRateKeys = validPrimaryRates.map(r => r.rateKey);
         const totalPkr = validPrimaryRates.reduce((sum, r) => sum + (r.pricePkr || 0), 0);
         const baseFarePkr = validPrimaryRates.reduce((sum, r) => sum + (r.baseFarePkr || 0), 0);
         const taxesAndFeesPkr = validPrimaryRates.reduce((sum, r) => sum + (r.taxesAndFeesPkr || 0), 0);
         const excludedTaxes = validPrimaryRates.flatMap(r => r.excludedTaxes || []);
-        const cancellationPolicies = validPrimaryRates.flatMap(r => r.cancellationPolicies || []);
         const totalSupplierNet = combinedRateKeys.reduce((sum, rk) => sum + (rawNetByRateKey.get(rk) || 0), 0);
+
+        const audits = combinedRateKeys.map(rk => auditMap.get(rk) || {});
+        const allFree = audits.length > 0 && audits.every(a => a.isFreeCancellation);
+        const rawSupplierPolicies = audits.flatMap(a => a.rawPolicies || []);
+        const supplierDeadlines = audits
+          .map(a => (a.supplierDeadline ? new Date(a.supplierDeadline).getTime() : NaN))
+          .filter(ms => Number.isFinite(ms))
+          .sort((a, b) => a - b);
+        const customerDeadlines = audits
+          .map(a => (a.customerDeadline ? new Date(a.customerDeadline).getTime() : NaN))
+          .filter(ms => Number.isFinite(ms))
+          .sort((a, b) => a - b);
+        const earliestSupplier = supplierDeadlines.length > 0 ? new Date(supplierDeadlines[0]) : null;
+        const earliestCustomer = allFree && customerDeadlines.length > 0 ? new Date(customerDeadlines[0]) : null;
+        const multiCustomerPolicies = earliestCustomer
+          ? [{
+              from: earliestCustomer.toISOString(),
+              amountPkr: totalPkr,
+              amount: totalPkr,
+              currency: 'PKR',
+              isFullPenalty: true
+            }]
+          : [];
 
         if (totalPkr > 0) {
           const quoteId = `QT_${crypto.randomBytes(12).toString('hex')}`;
@@ -364,7 +408,12 @@ class PricingEngine {
             baseFarePkr,
             taxesAndFeesPkr,
             excludedTaxes,
-            cancellationPolicies,
+            cancellationPolicies: multiCustomerPolicies,
+            hotelbedsCancellationDeadline: earliestSupplier,
+            customerCancellationDeadline: earliestCustomer,
+            cancellationBracket: allFree ? (audits[0]?.bracketKey || null) : 'multi_room_nrf',
+            isFreeCancellation: allFree,
+            rawSupplierCancellationPolicies: rawSupplierPolicies,
             rooms: hotel.rooms,
             supplierCurrency,
             supplierNet: totalSupplierNet,

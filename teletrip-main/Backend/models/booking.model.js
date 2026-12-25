@@ -71,7 +71,30 @@ const bookingSchema = new mongoose.Schema({
     hotelId: String, // Hotelbeds hotel ID
     hotelName: String,
     hotelPhone: String,
+    hotelEmail: String,
     hotelCode: String,
+    categoryName: String,
+    categoryCode: String,
+    destinationName: String,
+    zoneName: String,
+    accommodationType: String,
+    accommodationTypeCode: String,
+    currency: String,
+    totalNet: Number,
+    remark: String,
+    supplier: {
+      name: String,
+      vatNumber: String
+    },
+    invoiceCompany: {
+      code: String,
+      company: String,
+      registrationNumber: String
+    },
+    incomingOffice: {
+      code: mongoose.Schema.Types.Mixed,
+      name: String
+    },
     checkIn: {
       type: Date,
       index: true // Index for check-in date queries
@@ -90,6 +113,13 @@ const bookingSchema = new mongoose.Schema({
       adults: { type: Number, default: 1 },
       children: { type: Number, default: 0 },
       childAges: [Number],
+      paxes: [new mongoose.Schema({
+        roomId: Number,
+        type: { type: String },
+        name: String,
+        surname: String,
+        age: Number
+      }, { _id: false })],
       rateKey: String,
       rateClass: String,
       rateType: String,
@@ -102,16 +132,20 @@ const bookingSchema = new mongoose.Schema({
       packaging: Boolean,
       cancellationPolicies: [{
         amount: Number,
+        amountPkr: Number,
         from: Date,
-        currency: String
+        currency: String,
+        isFullPenalty: Boolean
       }]
     }],
     hotelAddress: {
       street: String,
+      zone: String,
       city: String,
       state: String,
       country: String,
       postalCode: String,
+      fullAddress: String,
       coordinates: {
         latitude: Number,
         longitude: Number
@@ -551,6 +585,15 @@ const bookingSchema = new mongoose.Schema({
   autoCancelWarningSentAt: Date,
   autoCancelUrgentWarningSentAt: Date,
   hotelbedsCancellationDeadline: Date,
+  customerCancellationDeadline: { type: Date, index: true },
+  cancellationBracket: { type: String, default: null },
+  rawSupplierCancellationPolicies: { type: Array, default: [] },
+  manualCancellationOverride: {
+    isOverridden: { type: Boolean, default: false },
+    overriddenAt: Date,
+    overriddenBy: String,
+    note: String
+  },
   isFreeCancellation: { type: Boolean, default: false },
 
   // Booking Management Fields

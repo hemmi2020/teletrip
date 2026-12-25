@@ -379,6 +379,18 @@ router.post('/bookings/:bookingId/send-hcn',
   adminDashboardController.sendBookingHcnEmail
 );
 
+/**
+ * @route   PUT /api/v1/admin/bookings/:bookingId/cancellation-override
+ * @desc    Manually override (or reset) a booking's customer free-cancellation deadline & auto-cancel time
+ * @access  Private (Admin only)
+ */
+router.put('/bookings/:bookingId/cancellation-override',
+  ...requireAdmin,
+  [param('bookingId').isMongoId().withMessage('Valid booking ID is required')],
+  validateRequest,
+  adminDashboardController.updateBookingCancellationOverride
+);
+
 // ========== HOTEL MANAGEMENT ==========
 /**
  * @route   GET /api/v1/admin/hotels

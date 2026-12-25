@@ -10,6 +10,7 @@ const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const notificationService = require('../services/notification.service');
 const { escapeRegex, buildSafeSort } = require('../utils/querySanitizer.util');
+const { sanitizeBookingForCustomer, checkCustomerCancellationAllowed } = require('../utils/bookingRules.util');
 const moment = require('moment');
 
 
@@ -363,59 +364,65 @@ const uploadProfilePicture = asyncErrorHandler(async (req, res) => {
 // ========== BOOKING MANAGEMENT ==========
 
 const transformBookingData = (booking) => {
+  const cleanBooking = sanitizeBookingForCustomer(booking);
   return {
-    _id: booking._id,
-    bookingReference: booking.bookingReference,
+    _id: cleanBooking._id,
+    bookingReference: cleanBooking.bookingReference,
     
     // Frontend expects these fields:
     hotelId: {
-      name: booking.hotelBooking?.hotelName || 'Hotel Name',
+      name: cleanBooking.hotelBooking?.hotelName || 'Hotel Name',
       location: {
-        city: booking.hotelBooking?.hotelAddress?.city || 'Location'
+        city: cleanBooking.hotelBooking?.hotelAddress?.city || 'Location'
       },
-      images: booking.hotelBooking?.images || []
+      images: cleanBooking.hotelBooking?.images || []
     },
     
     // Map date fields
-    checkInDate: booking.hotelBooking?.checkIn || booking.travelDates?.departureDate,
-    checkOutDate: booking.hotelBooking?.checkOut || booking.travelDates?.returnDate,
+    checkInDate: cleanBooking.hotelBooking?.checkIn || cleanBooking.travelDates?.departureDate,
+    checkOutDate: cleanBooking.hotelBooking?.checkOut || cleanBooking.travelDates?.returnDate,
     
     // Map amount and currency
-    totalAmount: booking.pricing?.totalAmount || 0,
-    pricing: booking.pricing,
-    currency: booking.currencyConversion?.originalCurrency || 
-              booking.backup?.hotelbedsBookingData?.booking?.hotel?.currency ||
-              booking.backup?.hotelbedsBookingData?.booking?.currency ||
-              booking.hotelBooking?.currency || 
-              booking.pricing?.currency || 
-              booking.currency || 
+    totalAmount: cleanBooking.pricing?.totalAmount || 0,
+    pricing: cleanBooking.pricing,
+    currency: cleanBooking.currencyConversion?.originalCurrency || 
+              cleanBooking.backup?.hotelbedsBookingData?.booking?.hotel?.currency ||
+              cleanBooking.backup?.hotelbedsBookingData?.booking?.currency ||
+              cleanBooking.hotelBooking?.currency || 
+              cleanBooking.pricing?.currency || 
+              cleanBooking.currency || 
               'AED',
-    currencyConversion: booking.currencyConversion || null,
-    payment: booking.payment || null,
+    currencyConversion: cleanBooking.currencyConversion || null,
+    payment: cleanBooking.payment || null,
     
     // Map other fields
-    status: booking.status,
-    guests: booking.hotelBooking?.rooms?.[0]?.adults || 
-            booking.guestInfo?.totalGuests?.adults || 1,
-    roomType: booking.hotelBooking?.rooms?.[0]?.roomName || 'Standard',
+    status: cleanBooking.status,
+    guests: cleanBooking.hotelBooking?.rooms?.[0]?.adults || 
+            cleanBooking.guestInfo?.totalGuests?.adults || 1,
+    roomType: cleanBooking.hotelBooking?.rooms?.[0]?.roomName || 'Standard',
     
-    // Add Hotelbeds-specific fields
-    hotelBooking: booking.hotelBooking, // Include full hotel booking data
-    guestInfo: booking.guestInfo, // Include guest information
-    backup: booking.backup, // Include Hotelbeds booking data for voucher display
-    paymentMethod: booking.payment?.method || 'pay_on_site',
-    cancellationPolicies: booking.hotelBooking?.rooms?.[0]?.cancellationPolicies || [],
+    // Add Hotelbeds-specific fields (sanitized for customer)
+    hotelBooking: cleanBooking.hotelBooking,
+    guestInfo: cleanBooking.guestInfo,
+    backup: cleanBooking.backup,
+    paymentMethod: cleanBooking.payment?.method || 'pay_on_site',
+    cancellationPolicies: cleanBooking.cancellationPolicies || [],
+    customerCancellationDeadline: cleanBooking.customerCancellationDeadline || null,
+    isFreeCancellation: Boolean(cleanBooking.isFreeCancellation),
+    isCustomerCancellationWindowOpen: Boolean(cleanBooking.isCustomerCancellationWindowOpen),
+    autoCancelAt: cleanBooking.autoCancelAt || null,
     
     // Cancellation info
-    cancellationReason: booking.cancellationReason || booking.cancellation?.reason || null,
-    cancelledAt: booking.cancelledAt || booking.cancellation?.cancelledAt || null,
-    cancellationReference: booking.backup?.cancellationReference || booking.cancellation?.cancellationReference || null,
-    refundAmount: booking.cancellation?.refundAmount || null,
+    cancellationReason: cleanBooking.cancellationReason || cleanBooking.cancellation?.reason || null,
+    cancelledAt: cleanBooking.cancelledAt || cleanBooking.cancellation?.cancelledAt || null,
+    cancellationReference: cleanBooking.backup?.cancellationReference || cleanBooking.cancellation?.cancellationReference || null,
+    refundAmount: cleanBooking.cancellation?.refundAmount || null,
     
     // Add other fields the frontend might need
-    createdAt: booking.createdAt,
-    bookedAt: booking.bookedAt,
-    nights: booking.hotelBooking?.nights || booking.travelDates?.duration || 1
+    createdAt: cleanBooking.createdAt,
+    bookedAt: cleanBooking.bookedAt,
+    confirmedAt: cleanBooking.confirmedAt,
+    nights: cleanBooking.hotelBooking?.nights || cleanBooking.travelDates?.duration || 1
   };
 };
 
@@ -488,7 +495,7 @@ const getBookingDetails = asyncErrorHandler(async (req, res) => {
     .select('amount status paymentMethod transactionId createdAt')
     .lean();
 
-  const bookingObj = booking.toObject ? booking.toObject() : { ...booking };
+  const bookingObj = sanitizeBookingForCustomer(booking);
   bookingObj.payments = payments;
 
   return ApiResponse.success(res, bookingObj, 'Booking details retrieved successfully');
@@ -616,6 +623,11 @@ const cancelBooking = asyncErrorHandler(async (req, res) => {
 
   if (!booking) {
     return ApiResponse.error(res, 'Booking not found or cannot be cancelled', 404);
+  }
+
+  const cancelCheck = checkCustomerCancellationAllowed(booking);
+  if (!cancelCheck.allowed) {
+    return ApiResponse.error(res, cancelCheck.reason, 400);
   }
 
   // Cancel with Hotelbeds if booking has Hotelbeds reference

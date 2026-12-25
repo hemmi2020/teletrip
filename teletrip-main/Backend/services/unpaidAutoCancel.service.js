@@ -9,20 +9,10 @@ const WARNING_WINDOW_MS = 24 * 60 * 60 * 1000; // Warn 24 hours before auto-canc
 const URGENT_WARNING_WINDOW_MS = 2 * 60 * 60 * 1000; // Final urgent reminder 2 hours before auto-cancel
 let isRunning = false;
 
+const { formatPktDateTime } = require('../utils/bookingRules.util');
+
 function formatDateTime(dt) {
-  if (!dt) return 'N/A';
-  try {
-    return new Date(dt).toLocaleString('en-PK', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'Asia/Karachi',
-    }) + ' PKT';
-  } catch {
-    return new Date(dt).toISOString();
-  }
+  return formatPktDateTime(dt, 'N/A');
 }
 
 async function sendUpcomingAutoCancelWarnings({ windowMs = WARNING_WINDOW_MS, urgent = false } = {}) {
@@ -50,13 +40,10 @@ async function sendUpcomingAutoCancelWarnings({ windowMs = WARNING_WINDOW_MS, ur
       booking.guestInfo?.primaryGuest?.lastName || booking.user?.fullname?.lastname
     ].filter(Boolean).join(' ') || 'Traveler';
     const autoCancelStr = formatDateTime(booking.autoCancelAt);
-    const hbDeadlineStr = booking.hotelbedsCancellationDeadline
-      ? formatDateTime(booking.hotelbedsCancellationDeadline)
-      : 'Not specified';
 
     const subjectPrefix = urgent ? 'FINAL WARNING (2h left)' : 'Action Required';
 
-    // 1. Warning Email to User (+ automatic admin BCC handled by emailService)
+    // 1. Warning Email to User (+ automatic admin BCC handled by emailService; NEVER leak raw supplier deadline)
     if (userEmail) {
       try {
         await emailService.sendEmail({
@@ -70,15 +57,15 @@ async function sendUpcomingAutoCancelWarnings({ windowMs = WARNING_WINDOW_MS, ur
                 Hi ${guestName}, your unpaid reservation for <strong>${hotelName}</strong> (Ref: <strong>${ref}</strong>) is approaching its cancellation deadline. If payment is not completed in time, it will be <strong>cancelled automatically</strong>.
               </p>
               <div style="background:#fef2f2;border:1px solid #fee2e2;border-radius:10px;padding:14px;font-size:13px;color:#7f1d1d;margin-bottom:16px;">
-                <div><strong>Telitrip Auto-Cancel Time:</strong> ${autoCancelStr}</div>
-                <div style="margin-top:4px;"><strong>Hotelbeds Real Cancellation Deadline:</strong> ${hbDeadlineStr}</div>
+                <div><strong>Payment / Free Cancellation Deadline:</strong> ${autoCancelStr}</div>
+                <div style="margin-top:4px;font-size:12px;color:#991b1b;">After this deadline, the reservation becomes non-refundable or will auto-cancel automatically.</div>
               </div>
               <p style="margin:0;color:#475569;font-size:13px;">
                 Please sign in to your Telitrip Account Dashboard and click <strong>Pay Now</strong> to secure your booking and unlock your voucher.
               </p>
             </div>
           `,
-          text: `${subjectPrefix}: Booking ${ref} (${hotelName}) will auto-cancel on ${autoCancelStr}. Hotelbeds deadline: ${hbDeadlineStr}. Complete payment in your Telitrip dashboard to keep your booking.`,
+          text: `${subjectPrefix}: Booking ${ref} (${hotelName}) will auto-cancel on ${autoCancelStr}. Complete payment in your Telitrip dashboard before this deadline to keep your booking.`,
           logMeta: { templateKey: urgent ? 'auto_cancel_warning_urgent' : 'auto_cancel_warning', bookingId: booking._id }
         });
       } catch (emailErr) {

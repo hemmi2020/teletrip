@@ -21,9 +21,63 @@ const currencyService = require('../services/currency.service');
 const {
   getBookingPolicySettings,
   getEffectiveUserBookingPolicy,
+  computeCustomerCancellationBracket,
   analyzeCancellationPolicy,
   computeAutoCancelAt
 } = require('../utils/bookingRules.util');
+
+function extractHbConfirmationFields(hotelbedsData) {
+  const hbBooking = hotelbedsData?.booking || hotelbedsData || {};
+  const hbHotel = hbBooking?.hotel || {};
+  const hbSupplier = hbHotel?.supplier || hbBooking?.supplier || null;
+  const hbInvoice = hbBooking?.invoiceCompany || null;
+  const hbIncoming = hbHotel?.incomingOffice || null;
+  const hbRooms = Array.isArray(hbHotel?.rooms) ? hbHotel.rooms : [];
+
+  const rawPolicies = [];
+  const roomUpdates = hbRooms.map((hbRoom) => {
+    const rate = hbRoom?.rates?.[0] || {};
+    if (Array.isArray(rate.cancellationPolicies)) {
+      rate.cancellationPolicies.forEach((cp) => {
+        if (cp && cp.from) {
+          rawPolicies.push({
+            amount: cp.amount,
+            from: cp.from,
+            percent: cp.percent,
+            currency: cp.currency || hbBooking?.currency || 'EUR',
+          });
+        }
+      });
+    }
+    return {
+      roomName: hbRoom?.name || null,
+      roomCode: hbRoom?.code || null,
+      boardCode: rate?.boardCode || null,
+      boardName: rate?.boardName || null,
+      rateComments: rate?.rateComments || null,
+      rateClass: rate?.rateClass || null,
+      paymentType: rate?.paymentType || null,
+      taxes: rate?.taxes || null,
+      paxes: Array.isArray(hbRoom?.paxes) ? hbRoom.paxes : [],
+    };
+  });
+
+  return {
+    supplier: hbSupplier ? { name: hbSupplier.name || '', vatNumber: hbSupplier.vatNumber || '' } : null,
+    invoiceCompany: hbInvoice
+      ? { code: hbInvoice.code || '', company: hbInvoice.company || '', registrationNumber: hbInvoice.registrationNumber || '' }
+      : null,
+    incomingOffice: hbIncoming ? { code: hbIncoming.code ?? '', name: hbIncoming.name || '' } : null,
+    categoryName: hbHotel?.categoryName || null,
+    categoryCode: hbHotel?.categoryCode || null,
+    destinationName: hbHotel?.destinationName || null,
+    zoneName: hbHotel?.zoneName || null,
+    totalNet: hbBooking?.totalNet !== undefined ? Number(hbBooking.totalNet) : null,
+    currency: hbBooking?.currency || null,
+    rawPolicies,
+    roomUpdates,
+  };
+}
 
 // HBLPay Configuration - Strictly read from environment (no hardcoded credentials)
 const HBL_CHANNEL = process.env.HBL_CHANNEL || 'HBLPay_Teli_Website';
@@ -841,7 +895,12 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
 
         if (hotelbedsResult && hotelbedsResult.success) {
           console.log('✅ [HBLPAY] Hotelbeds booking confirmed:', hotelbedsResult.hotelbedsReference);
-          booking = await bookingModel.findByIdAndUpdate(booking._id, {
+          const hbFields = extractHbConfirmationFields(hotelbedsResult.hotelbedsData);
+          const totalPkr = Math.round(
+            Number(booking.currencyConversion?.totalPKR || booking.pricing?.totalAmount || lockedPayment.amount || 0)
+          );
+
+          const confirmUpdate = {
             status: 'confirmed',
             confirmedAt: now,
             bookingReference: hotelbedsResult.hotelbedsReference || booking.bookingReference,
@@ -849,7 +908,67 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
             'hotelBooking.confirmationNumber': hotelbedsResult.hotelbedsReference,
             'backup.hotelbedsBookingData': hotelbedsResult.hotelbedsData,
             updatedAt: new Date()
-          }, { new: true });
+          };
+          if (hbFields.supplier) confirmUpdate['hotelBooking.supplier'] = hbFields.supplier;
+          if (hbFields.invoiceCompany) confirmUpdate['hotelBooking.invoiceCompany'] = hbFields.invoiceCompany;
+          if (hbFields.incomingOffice) confirmUpdate['hotelBooking.incomingOffice'] = hbFields.incomingOffice;
+          if (hbFields.categoryName) confirmUpdate['hotelBooking.categoryName'] = hbFields.categoryName;
+          if (hbFields.categoryCode) confirmUpdate['hotelBooking.categoryCode'] = hbFields.categoryCode;
+          if (hbFields.destinationName) confirmUpdate['hotelBooking.destinationName'] = hbFields.destinationName;
+          if (hbFields.zoneName) confirmUpdate['hotelBooking.zoneName'] = hbFields.zoneName;
+          if (hbFields.totalNet !== null && Number.isFinite(hbFields.totalNet)) confirmUpdate['hotelBooking.totalNet'] = hbFields.totalNet;
+          if (hbFields.currency) confirmUpdate['hotelBooking.currency'] = hbFields.currency;
+
+          if (hbFields.rawPolicies.length > 0) {
+            confirmUpdate.rawSupplierCancellationPolicies = hbFields.rawPolicies;
+          }
+
+          const hasManualOverride = Boolean(booking.manualCancellationOverride?.isOverridden);
+          const firstHbRateClass = hbFields.roomUpdates?.[0]?.rateClass || booking.hotelBooking?.rooms?.[0]?.rateClass || '';
+          let bracket = null;
+          if (!hasManualOverride) {
+            let userOverrideDays = null;
+            try {
+              const userDoc = await userModel.findById(booking.user || booking.userId).select('bookingRestrictions').lean();
+              const ov = userDoc?.bookingRestrictions?.autoCancelDaysOverride;
+              if (ov !== null && ov !== undefined && ov !== '' && Number.isFinite(Number(ov)) && Number(ov) >= 1) {
+                userOverrideDays = Number(ov);
+              }
+            } catch { /* ignore */ }
+            bracket = computeCustomerCancellationBracket(hbFields.rawPolicies, firstHbRateClass, {
+              nowMs: now.getTime(),
+              userOverrideDaysBeforeSupplier: userOverrideDays,
+              totalPkr
+            });
+            confirmUpdate.isFreeCancellation = bracket.isFreeCancellation;
+            confirmUpdate.customerCancellationDeadline = bracket.customerDeadline;
+            confirmUpdate.hotelbedsCancellationDeadline = bracket.supplierDeadline;
+            confirmUpdate.cancellationBracket = bracket.bracketKey;
+          }
+
+          if (Array.isArray(booking.hotelBooking?.rooms) && booking.hotelBooking.rooms.length > 0) {
+            confirmUpdate['hotelBooking.rooms'] = booking.hotelBooking.rooms.map((existingRm, idx) => {
+              const rmPlain = existingRm.toObject ? existingRm.toObject() : { ...existingRm };
+              const hbRm = hbFields.roomUpdates[idx];
+              if (hbRm) {
+                if (hbRm.paxes?.length > 0) rmPlain.paxes = hbRm.paxes;
+                if (hbRm.rateComments) rmPlain.rateComments = hbRm.rateComments;
+                if (hbRm.roomName) rmPlain.roomName = hbRm.roomName;
+                if (hbRm.roomCode) rmPlain.roomCode = hbRm.roomCode;
+                if (hbRm.boardCode) rmPlain.boardCode = hbRm.boardCode;
+                if (hbRm.boardName) rmPlain.boardName = hbRm.boardName;
+                if (hbRm.taxes) rmPlain.taxes = hbRm.taxes;
+                if (hbRm.paymentType) rmPlain.paymentType = hbRm.paymentType;
+              }
+              if (bracket && !hasManualOverride) {
+                rmPlain.rateClass = bracket.effectiveRateClass;
+                rmPlain.cancellationPolicies = bracket.customerPolicies;
+              }
+              return rmPlain;
+            });
+          }
+
+          booking = await bookingModel.findByIdAndUpdate(booking._id, confirmUpdate, { new: true });
           await lockedPayment.updateOne({
             'metadata.hotelbedsReference': hotelbedsResult.hotelbedsReference,
             'metadata.hotelbedsBookingData': hotelbedsResult.hotelbedsData,
@@ -2455,9 +2574,25 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     );
   }
 
+  // Look up quote's authoritative raw supplier cancellation policies before evaluating brackets
+  let preloadedQuote = null;
+  const primaryRateKeyHint = req.body.rateKey || bookingData.items?.[0]?.rateKey || null;
+  if (quoteId || primaryRateKeyHint) {
+    try {
+      const qv = await PricingEngine.getVerifiedAmount(quoteId || null, primaryRateKeyHint);
+      if (qv?.valid && qv?.quote) preloadedQuote = qv.quote;
+    } catch { /* ignore */ }
+  }
+
   const cancellationInfo = analyzeCancellationPolicy(
     bookingData,
-    bookingData.hotelbedsBookingRequest?.rooms || []
+    bookingData.hotelbedsBookingRequest?.rooms || [],
+    {
+      rawSupplierPolicies: preloadedQuote?.rawSupplierCancellationPolicies || null,
+      supplierDeadline: preloadedQuote?.hotelbedsCancellationDeadline || bookingRecord?.hotelbedsCancellationDeadline || null,
+      userOverrideDaysBeforeSupplier: userPolicy.userOverrideDays,
+      totalPkr: preloadedQuote?.totalPkr || bookingRecord?.pricing?.totalAmount || 0,
+    }
   );
   if (cancellationInfo.isNrf) {
     return ApiResponse.error(
@@ -2485,8 +2620,8 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
   }
 
   const computedAutoCancelAt = computeAutoCancelAt(
-    userPolicy.autoCancelDays,
-    cancellationInfo.earliestDeadline
+    cancellationInfo.customerDeadline,
+    userPolicy.autoCancelDays
   );
 
   const isTransfer = (bookingData.bookingType || req.body.bookingType) === 'transfer' ||
@@ -2857,22 +2992,64 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
         if (hbResult && hbResult.success && hbResult.hotelbedsReference) {
           confirmedHotelbedsRef = hbResult.hotelbedsReference;
           confirmedHotelbedsData = hbResult.hotelbedsData;
-          newBooking = await bookingModel.findByIdAndUpdate(
-            newBooking._id,
-            {
-              status: 'confirmed',
-              confirmedAt: new Date(),
-              bookingReference: confirmedHotelbedsRef,
-              'backup.clientReference': newBooking.backup?.clientReference || newBooking.bookingReference,
-              'hotelBooking.confirmationNumber': confirmedHotelbedsRef,
-              'backup.hotelbedsBookingData': confirmedHotelbedsData,
-              isFreeCancellation: true,
-              autoCancelAt: computedAutoCancelAt,
-              hotelbedsCancellationDeadline: cancellationInfo.earliestDeadline || null,
-              updatedAt: new Date()
-            },
-            { new: true }
-          );
+          const hbFields = extractHbConfirmationFields(confirmedHotelbedsData);
+          const authoritativeBracket = hbFields.rawPolicies.length > 0
+            ? computeCustomerCancellationBracket(hbFields.rawPolicies, hbFields.roomUpdates?.[0]?.rateClass || '', {
+                userOverrideDaysBeforeSupplier: userPolicy.userOverrideDays,
+                totalPkr: paymentAmount,
+              })
+            : cancellationInfo;
+          const finalCustomerDeadline = authoritativeBracket.customerDeadline || cancellationInfo.customerDeadline || null;
+          const finalSupplierDeadline = authoritativeBracket.supplierDeadline || cancellationInfo.earliestDeadline || null;
+          const finalAutoCancelAt = computeAutoCancelAt(finalCustomerDeadline, userPolicy.autoCancelDays);
+
+          const updatePayload = {
+            status: 'confirmed',
+            confirmedAt: new Date(),
+            bookingReference: confirmedHotelbedsRef,
+            'backup.clientReference': newBooking.backup?.clientReference || newBooking.bookingReference,
+            'hotelBooking.confirmationNumber': confirmedHotelbedsRef,
+            'backup.hotelbedsBookingData': confirmedHotelbedsData,
+            isFreeCancellation: Boolean(authoritativeBracket.isFreeCancellation),
+            customerCancellationDeadline: finalCustomerDeadline,
+            hotelbedsCancellationDeadline: finalSupplierDeadline,
+            cancellationBracket: authoritativeBracket.bracketKey || cancellationInfo.bracketKey || null,
+            rawSupplierCancellationPolicies: hbFields.rawPolicies.length > 0
+              ? hbFields.rawPolicies
+              : (preloadedQuote?.rawSupplierCancellationPolicies || []),
+            autoCancelAt: finalAutoCancelAt,
+            updatedAt: new Date()
+          };
+          if (hbFields.supplier) updatePayload['hotelBooking.supplier'] = hbFields.supplier;
+          if (hbFields.invoiceCompany) updatePayload['hotelBooking.invoiceCompany'] = hbFields.invoiceCompany;
+          if (hbFields.incomingOffice) updatePayload['hotelBooking.incomingOffice'] = hbFields.incomingOffice;
+          if (hbFields.categoryName) updatePayload['hotelBooking.categoryName'] = hbFields.categoryName;
+          if (hbFields.categoryCode) updatePayload['hotelBooking.categoryCode'] = hbFields.categoryCode;
+          if (hbFields.destinationName) updatePayload['hotelBooking.destinationName'] = hbFields.destinationName;
+          if (hbFields.zoneName) updatePayload['hotelBooking.zoneName'] = hbFields.zoneName;
+          if (hbFields.totalNet !== null && Number.isFinite(hbFields.totalNet)) updatePayload['hotelBooking.totalNet'] = hbFields.totalNet;
+          if (hbFields.currency) updatePayload['hotelBooking.currency'] = hbFields.currency;
+
+          if (Array.isArray(newBooking.hotelBooking?.rooms) && newBooking.hotelBooking.rooms.length > 0) {
+            updatePayload['hotelBooking.rooms'] = newBooking.hotelBooking.rooms.map((rm, idx) => {
+              const rmPlain = rm.toObject ? rm.toObject() : { ...rm };
+              const hbRm = hbFields.roomUpdates[idx];
+              if (hbRm) {
+                if (hbRm.paxes?.length > 0) rmPlain.paxes = hbRm.paxes;
+                if (hbRm.rateComments) rmPlain.rateComments = hbRm.rateComments;
+                if (hbRm.roomName) rmPlain.roomName = hbRm.roomName;
+                if (hbRm.roomCode) rmPlain.roomCode = hbRm.roomCode;
+                if (hbRm.boardCode) rmPlain.boardCode = hbRm.boardCode;
+                if (hbRm.boardName) rmPlain.boardName = hbRm.boardName;
+                if (hbRm.taxes) rmPlain.taxes = hbRm.taxes;
+              }
+              rmPlain.rateClass = authoritativeBracket.effectiveRateClass || 'NOR';
+              rmPlain.cancellationPolicies = authoritativeBracket.customerPolicies || [];
+              return rmPlain;
+            });
+          }
+
+          newBooking = await bookingModel.findByIdAndUpdate(newBooking._id, updatePayload, { new: true });
           console.log('✅ [PAY-ON-SITE] Hotelbeds confirmed & reference synced:', confirmedHotelbedsRef);
         } else {
           const errMsg = hbResult?.error || 'Hotelbeds booking confirmation failed';
@@ -2898,6 +3075,10 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     } else if (!newBooking.autoCancelAt) {
       await bookingModel.findByIdAndUpdate(newBooking._id, {
         isFreeCancellation: cancellationInfo.isFreeCancellation,
+        customerCancellationDeadline: cancellationInfo.customerDeadline || null,
+        hotelbedsCancellationDeadline: cancellationInfo.earliestDeadline || null,
+        cancellationBracket: cancellationInfo.bracketKey || null,
+        rawSupplierCancellationPolicies: preloadedQuote?.rawSupplierCancellationPolicies || [],
         autoCancelAt: computedAutoCancelAt
       });
       newBooking.autoCancelAt = computedAutoCancelAt;

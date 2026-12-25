@@ -2489,7 +2489,7 @@ const handlePaymentSubmit = () => {
                         <span>
                           Complete payment before{' '}
                           <strong className="tabular-nums">
-                            {new Date(existingBooking.autoCancelAt).toLocaleString()}
+                            {formatFullDateTime(existingBooking.autoCancelAt)}
                           </strong>{' '}
                           to avoid automatic cancellation and immediately unlock your hotel details and voucher.
                         </span>

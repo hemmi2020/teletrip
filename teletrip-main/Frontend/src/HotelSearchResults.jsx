@@ -53,7 +53,7 @@ import logo from './images/Telitrip-Logo.png';
 import { format, addDays } from "date-fns";
 import { TOP_HOTELS, TOP_DESTINATIONS } from "./utils/instantSearchData";
 import { getApiUrl } from "./utils/apiConfig";
-import { formatFullDate } from "./utils/dateFormat";
+import { formatFullDate, formatFullDateTime } from "./utils/dateFormat";
 
 export const HOTEL_PLACEHOLDER_IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 500' width='800' height='500'%3E%3Crect width='100%25' height='100%25' fill='%23f1f5f9'/%3E%3Cg fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' transform='translate(360, 170)'%3E%3Cpath d='M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18'/%3E%3Cpath d='M18 10h4a2 2 0 0 1 2 2v10'/%3E%3Cpath d='M2 14h4v8'/%3E%3Cpath d='M10 6h4'/%3E%3Cpath d='M10 10h4'/%3E%3Cpath d='M10 14h4'/%3E%3Cpath d='M10 18h4'/%3E%3C/g%3E%3Ctext x='400' y='265' fill='%23475569' font-family='system-ui, -apple-system, sans-serif' font-size='15' font-weight='700' text-anchor='middle'%3EPhoto Available Soon%3C/text%3E%3Ctext x='400' y='288' fill='%2394a3b8' font-family='system-ui, -apple-system, sans-serif' font-size='12' font-weight='500' text-anchor='middle'%3ETelitrip Verified Property%3C/text%3E%3C/svg%3E";
 
@@ -652,36 +652,28 @@ const HotelSearchResults = () => {
     return match ? parseInt(match[0]) : 0;
   };
 
-  // Move formatCancellationPolicy outside of useEffect
-  const formatCancellationPolicy = (cancellationPolicies, rateCurrency = 'AED') => {
+  // Customer-facing Free Cancellation Date Bracket display (PKT time; zero partial penalty fees)
+  const formatCancellationPolicy = (cancellationPolicies) => {
     if (!cancellationPolicies || cancellationPolicies.length === 0) {
-      return "No cancellation policy available";
+      return "Non-Refundable";
     }
 
-    // Sort policies by date without mutating the original array
-    const sortedPolicies = [...cancellationPolicies].sort((a, b) =>
-      new Date(a.from) - new Date(b.from)
-    );
+    const sortedPolicies = [...cancellationPolicies]
+      .filter((p) => p && p.from)
+      .sort((a, b) => new Date(a.from) - new Date(b.from));
 
-    // Get the most recent/relevant policy
+    if (sortedPolicies.length === 0) {
+      return "Non-Refundable";
+    }
+
     const policy = sortedPolicies[0];
+    const deadlineMs = new Date(policy.from).getTime();
+    const isFuture = Number.isFinite(deadlineMs) && Date.now() < deadlineMs;
 
-    const formatDate = (dateString) => formatFullDate(dateString);
-
-    const amount = parseFloat(policy.amountPkr ?? policy.amount ?? 0) || 0;
-    const isPkrPolicy = policy.amountPkr !== undefined || policy.currency === 'PKR';
-    const policyCur = policy.currency || rateCurrency || 'AED';
-    const fromDate = formatDate(policy.from);
-    const isFuture = new Date() < new Date(policy.from);
-
-    const pkrAmount = isPkrPolicy ? amount : (convert ? convert(amount, policyCur) : null);
-    const displayAmount = pkrAmount ? `PKR ${Math.round(pkrAmount).toLocaleString()}` : `${policyCur} ${amount.toFixed(2)}`;
-
-    if (amount === 0 || isFuture) {
-      return `Free cancellation until ${fromDate}${amount > 0 ? ` (fee: ${displayAmount} thereafter)` : ''}`;
-    } else {
-      return `Cancellation fee: ${displayAmount} from ${fromDate}`;
+    if (isFuture) {
+      return `Free cancellation until ${formatFullDateTime(policy.from)} (Non-Refundable thereafter)`;
     }
+    return "Non-Refundable";
   };
 
   const API_BASE_URL = getApiUrl();

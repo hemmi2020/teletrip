@@ -135,10 +135,18 @@ export function getCancellationDeadline(booking) {
   if (!booking) return null;
   return (
     booking.hotelbedsCancellationDeadline ||
-    booking.hotelBooking?.rooms?.[0]?.cancellationPolicies?.[0]?.from ||
+    booking.rawSupplierCancellationPolicies?.[0]?.from ||
     booking.backup?.hotelbedsBookingData?.booking?.hotel?.rooms?.[0]?.rates?.[0]?.cancellationPolicies?.[0]?.from ||
+    booking.hotelBooking?.rooms?.[0]?.cancellationPolicies?.[0]?.from ||
     null
   );
+}
+
+export function getCustomerCancellationDeadline(booking) {
+  if (!booking) return null;
+  if (booking.customerCancellationDeadline) return booking.customerCancellationDeadline;
+  if (booking.isFreeCancellation === false && booking.cancellationBracket) return null;
+  return booking.hotelBooking?.rooms?.[0]?.cancellationPolicies?.[0]?.from || null;
 }
 
 export function getAutoCancelInfo(booking) {

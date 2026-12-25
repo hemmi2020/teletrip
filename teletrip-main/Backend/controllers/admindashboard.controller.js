@@ -26,6 +26,11 @@ const AdminActivity = require('../models/adminactivity.model');
 const moment = require('moment');
 const { transitionBookingState, canTransitionBooking } = require('../services/stateMachines/bookingStateMachine');
 const { transitionPaymentState } = require('../services/stateMachines/paymentStateMachine');
+const {
+  computeCustomerCancellationBracket,
+  computeAutoCancelAt,
+  formatPktDateTime
+} = require('../utils/bookingRules.util');
 
 const user = userModel; 
 const Booking = bookingModel;
@@ -1977,7 +1982,30 @@ const markPayOnSiteAsPaid = asyncErrorHandler(async (req, res) => {
               company: hbInvoice.company,
               registrationNumber: hbInvoice.registrationNumber
             } : null;
+            if (hbHotel?.incomingOffice) {
+              booking.hotelBooking.incomingOffice = {
+                code: hbHotel.incomingOffice.code ?? '',
+                name: hbHotel.incomingOffice.name || ''
+              };
+            }
+            booking.autoCancelAt = null;
             booking.backup.hotelbedsBookingData = hbData;
+            const collectedRawPolicies = hbRooms.flatMap((r) => r?.rates?.[0]?.cancellationPolicies || []).filter((p) => p && p.from);
+            if (collectedRawPolicies.length > 0) {
+              booking.rawSupplierCancellationPolicies = collectedRawPolicies;
+              if (!booking.manualCancellationOverride?.isOverridden) {
+                const totalPkr = Math.round(Number(booking.currencyConversion?.totalPKR || booking.pricing?.totalAmount || payment.amount || 0));
+                const bracket = computeCustomerCancellationBracket(
+                  collectedRawPolicies,
+                  hbRooms?.[0]?.rates?.[0]?.rateClass || '',
+                  { totalPkr }
+                );
+                booking.isFreeCancellation = bracket.isFreeCancellation;
+                booking.customerCancellationDeadline = bracket.customerDeadline;
+                booking.hotelbedsCancellationDeadline = bracket.supplierDeadline;
+                booking.cancellationBracket = bracket.bracketKey;
+              }
+            }
             await booking.save();
           }
         }
@@ -2552,6 +2580,142 @@ const getAuditLogs = asyncErrorHandler(async (req, res) => {
   }, 'Audit logs retrieved successfully');
 });
 
+const updateBookingCancellationOverride = asyncErrorHandler(async (req, res) => {
+  const { bookingId } = req.params;
+  const {
+    customerCancellationDeadline,
+    isFreeCancellation,
+    syncAutoCancel = true,
+    clearOverride = false,
+    note = ''
+  } = req.body || {};
+
+  const booking = await Booking.findById(bookingId);
+  if (!booking) {
+    return ApiResponse.error(res, 'Booking not found', 404);
+  }
+
+  const totalPkr = Math.round(
+    Number(booking.currencyConversion?.totalPKR || booking.pricing?.totalAmount || 0)
+  );
+  const isUnpaid = !['completed', 'paid'].includes(booking.payment?.status);
+  const adminActor = req.user?.email || req.user?.fullname?.firstname || 'admin';
+  const now = new Date();
+
+  let finalIsFree = false;
+  let finalCustomerDeadline = null;
+  let finalBracketKey = 'manual_admin_override';
+  let eventTitle = 'Cancellation Deadline Overridden';
+  let eventDesc = '';
+
+  if (clearOverride) {
+    let userOverrideDays = null;
+    try {
+      const userDoc = await userModel.findById(booking.user || booking.userId).select('bookingRestrictions').lean();
+      const rawOv = userDoc?.bookingRestrictions?.autoCancelDaysOverride;
+      if (rawOv !== null && rawOv !== undefined && rawOv !== '' && Number.isFinite(Number(rawOv)) && Number(rawOv) >= 1) {
+        userOverrideDays = Number(rawOv);
+      }
+    } catch { /* ignore */ }
+
+    const rawPolicies = Array.isArray(booking.rawSupplierCancellationPolicies) && booking.rawSupplierCancellationPolicies.length > 0
+      ? booking.rawSupplierCancellationPolicies
+      : (booking.hotelbedsCancellationDeadline
+          ? [{ from: new Date(booking.hotelbedsCancellationDeadline).toISOString(), amount: totalPkr || 1 }]
+          : []);
+
+    const bookingBaseMs = booking.bookedAt || booking.createdAt
+      ? new Date(booking.bookedAt || booking.createdAt).getTime()
+      : now.getTime();
+    const bracket = computeCustomerCancellationBracket(rawPolicies, '', {
+      nowMs: Number.isFinite(bookingBaseMs) ? bookingBaseMs : now.getTime(),
+      userOverrideDaysBeforeSupplier: userOverrideDays,
+      totalPkr
+    });
+    finalIsFree = bracket.isFreeCancellation;
+    finalCustomerDeadline = bracket.customerDeadline;
+    finalBracketKey = bracket.bracketKey;
+    booking.manualCancellationOverride = {
+      isOverridden: false,
+      overriddenAt: null,
+      overriddenBy: null,
+      note: ''
+    };
+    eventTitle = 'Cancellation Override Reset';
+    eventDesc = `Reset to automatic bracket (${bracket.bracketLabel})${finalCustomerDeadline ? `: ${formatPktDateTime(finalCustomerDeadline)}` : ' (Non-Refundable)'}.`;
+  } else {
+    if (isFreeCancellation === false) {
+      finalIsFree = false;
+      finalCustomerDeadline = null;
+      eventDesc = `Admin marked booking Non-Refundable.${note ? ` Note: ${note}` : ''}`;
+    } else {
+      const parsed = customerCancellationDeadline ? new Date(customerCancellationDeadline) : null;
+      if (!parsed || Number.isNaN(parsed.getTime())) {
+        return ApiResponse.error(res, 'Please provide a valid cancellation deadline date & time.', 400);
+      }
+      finalIsFree = true;
+      finalCustomerDeadline = parsed;
+      eventDesc = `Admin set customer free-cancellation deadline to ${formatPktDateTime(parsed)}.${note ? ` Note: ${note}` : ''}`;
+    }
+    booking.manualCancellationOverride = {
+      isOverridden: true,
+      overriddenAt: now,
+      overriddenBy: adminActor,
+      note: String(note || '').trim()
+    };
+  }
+
+  booking.isFreeCancellation = finalIsFree;
+  booking.customerCancellationDeadline = finalCustomerDeadline;
+  booking.cancellationBracket = finalBracketKey;
+
+  const newCustomerPolicies = finalIsFree && finalCustomerDeadline
+    ? [{
+        from: finalCustomerDeadline,
+        amount: totalPkr,
+        amountPkr: totalPkr,
+        currency: 'PKR',
+        isFullPenalty: true
+      }]
+    : [];
+
+  if (Array.isArray(booking.hotelBooking?.rooms)) {
+    booking.hotelBooking.rooms = booking.hotelBooking.rooms.map((rm) => {
+      const plain = rm && typeof rm.toObject === 'function' ? rm.toObject() : { ...rm };
+      plain.rateClass = finalIsFree ? 'NOR' : 'NRF';
+      plain.cancellationPolicies = newCustomerPolicies;
+      return plain;
+    });
+  }
+
+  if (isUnpaid && syncAutoCancel) {
+    if (finalCustomerDeadline) {
+      const nextAuto = computeAutoCancelAt(finalCustomerDeadline);
+      booking.autoCancelAt = nextAuto;
+      if (nextAuto.getTime() > now.getTime() + 24 * 60 * 60 * 1000) {
+        booking.autoCancelWarningSentAt = undefined;
+      }
+      if (nextAuto.getTime() > now.getTime() + 2 * 60 * 60 * 1000) {
+        booking.autoCancelUrgentWarningSentAt = undefined;
+      }
+    }
+  }
+
+  booking.timeline = Array.isArray(booking.timeline) ? booking.timeline : [];
+  booking.timeline.push({
+    id: Date.now(),
+    event: eventTitle,
+    description: eventDesc,
+    timestamp: now,
+    type: 'admin',
+    icon: 'clock'
+  });
+
+  await booking.save();
+
+  return ApiResponse.success(res, booking, clearOverride ? 'Cancellation deadline reset to automatic bracket' : 'Cancellation deadline override saved');
+});
+
 // Bulk Actions
 const bulkActions = require('./bulkActions.controller');
 
@@ -2565,6 +2729,7 @@ module.exports = {
   getAllBookings,
   getBookingDetails,
   updateBookingStatus,
+  updateBookingCancellationOverride,
   sendBookingHcnEmail,
   getAllHotels,
   getHotelDetails,

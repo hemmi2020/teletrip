@@ -188,6 +188,18 @@ export const AdminDashboardAPI = {
     }
   },
 
+  updateBookingCancellationOverride: async (bookingId, payload) => {
+    try {
+      const response = await adminApi.put(`/api/admin/bookings/${bookingId}/cancellation-override`, payload);
+      return { success: true, data: response.data.data, message: response.data.message };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || error.response?.data?.error || 'Failed to update cancellation override'
+      };
+    }
+  },
+
   getApitudeStatus: async () => {
     try {
       const response = await adminApi.get('/api/hotels/apitude-status');

@@ -3,6 +3,7 @@ import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useCart } from './components/CartSystem';
 import { useCurrency } from './context/CurrencyContext';
 import { getApiUrl } from './utils/apiConfig';
+import { formatFullDateTime } from './utils/dateFormat';
 import Header from "./components/Header";
 import Footer from "./components/Footer";
 import HotelImageGallery from "./components/HotelImageGallery";
@@ -63,26 +64,18 @@ const CartNotification = ({ message, type, isVisible, onClose }) => {
   );
 };
 
-// Helper function for cancellation policy
-const formatCancellationPolicy = (policies, convertFn = null, fallbackCurrency = 'EUR') => {
-  if (!policies || policies.length === 0) return "No cancellation policy";
-  const sorted = [...policies].sort((a, b) => new Date(a.from) - new Date(b.from));
+// Customer-facing Free Cancellation Date Bracket display (PKT time; zero partial penalty fees)
+const formatCancellationPolicy = (policies) => {
+  if (!policies || policies.length === 0) return "Non-Refundable";
+  const sorted = [...policies].filter((p) => p && p.from).sort((a, b) => new Date(a.from) - new Date(b.from));
+  if (sorted.length === 0) return "Non-Refundable";
   const policy = sorted[0];
   const deadline = new Date(policy.from);
-  const isFuture = new Date() < deadline;
-  const dateStr = deadline.toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric'
-  });
-  const isPkrPolicy = policy.amountPkr !== undefined || policy.currency === 'PKR' || fallbackCurrency === 'PKR';
-  const rawAmt = parseFloat(policy.amountPkr ?? policy.amount ?? 0);
-  const pkrAmt = isPkrPolicy ? rawAmt : (convertFn ? convertFn(rawAmt, policy.currency || fallbackCurrency) : null);
-  const feeLabel = pkrAmt ? `PKR ${Math.round(pkrAmt).toLocaleString()}` : `${policy.currency || fallbackCurrency} ${rawAmt.toFixed(2)}`;
+  const isFuture = !isNaN(deadline.getTime()) && new Date() < deadline;
   if (isFuture) {
-    return `Free cancellation until ${dateStr}. Fee of ${feeLabel} applies thereafter.`;
+    return `Free cancellation until ${formatFullDateTime(deadline)} (Non-Refundable thereafter)`;
   }
-  return `Non-refundable. Cancellation fee: ${feeLabel}`;
+  return "Non-Refundable";
 };
 
 // Custom hook for hotel cart integration

@@ -58,8 +58,28 @@ const quoteSchema = new mongoose.Schema({
   excludedTaxes: [excludedTaxSchema],
   cancellationPolicies: [{
     amountPkr: Number,
-    from: String
+    amount: Number,
+    currency: String,
+    from: String,
+    isFullPenalty: Boolean
   }],
+  hotelbedsCancellationDeadline: {
+    type: Date
+  },
+  customerCancellationDeadline: {
+    type: Date
+  },
+  cancellationBracket: {
+    type: String
+  },
+  isFreeCancellation: {
+    type: Boolean,
+    default: false
+  },
+  rawSupplierCancellationPolicies: {
+    type: Array,
+    default: []
+  },
   rooms: { 
     type: Array, 
     default: [] 

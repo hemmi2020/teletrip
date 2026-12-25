@@ -12,9 +12,15 @@ import {
   getEffectivePaymentStatus,
   getBookingPricing,
   getCancellationDeadline,
+  getCustomerCancellationDeadline,
   getAutoCancelInfo,
   isBookingInactive as checkBookingInactive
 } from '../../lib/bookingDisplay';
+import {
+  formatFullDateTime,
+  toPktDateTimeLocalInput,
+  pktDateTimeLocalToIso
+} from '../../utils/dateFormat';
 import { AdminDashboardAPI } from '../../services/adminApi';
 import {
   User, Calendar, DollarSign, ShieldCheck, Clock, Copy, Check,
@@ -54,6 +60,11 @@ export const BookingDetailSheet = ({
   const [confirmingPayOnSite, setConfirmingPayOnSite] = useState(false);
   const [payOnSiteMethod, setPayOnSiteMethod] = useState('cash');
   const [payOnSiteNote, setPayOnSiteNote] = useState('');
+  const [overrideDeadlineLocal, setOverrideDeadlineLocal] = useState('');
+  const [overrideIsFree, setOverrideIsFree] = useState(true);
+  const [overrideSyncAutoCancel, setOverrideSyncAutoCancel] = useState(true);
+  const [overrideNote, setOverrideNote] = useState('');
+  const [savingOverride, setSavingOverride] = useState(false);
 
   // Reset all transient state whenever the inspected booking changes
   useEffect(() => {
@@ -63,6 +74,11 @@ export const BookingDetailSheet = ({
     setHcnRecipient(guest.email || '');
     setHcnMessage(DEFAULT_HCN_MESSAGE);
     setTransitionError('');
+    const custDl = getCustomerCancellationDeadline(booking);
+    setOverrideDeadlineLocal(toPktDateTimeLocalInput(custDl));
+    setOverrideIsFree(booking.isFreeCancellation !== false && Boolean(custDl));
+    setOverrideSyncAutoCancel(true);
+    setOverrideNote(booking.manualCancellationOverride?.note || '');
     setPendingAction(null);
     setAdminNote('');
     setSimulationResult(null);
@@ -99,7 +115,45 @@ export const BookingDetailSheet = ({
   const guest = getBookingGuest(booking);
   const pricing = getBookingPricing(booking);
   const cancellationDeadline = getCancellationDeadline(booking);
+  const customerDeadline = getCustomerCancellationDeadline(booking);
   const autoCancel = getAutoCancelInfo(booking);
+  const rawSupplierPolicies =
+    (Array.isArray(booking.rawSupplierCancellationPolicies) && booking.rawSupplierCancellationPolicies.length > 0
+      ? booking.rawSupplierCancellationPolicies
+      : hbRate?.cancellationPolicies) || [];
+
+  const handleSaveCancellationOverride = async (clearOverride = false) => {
+    if (!booking?._id) return;
+    if (!clearOverride && overrideIsFree) {
+      const iso = pktDateTimeLocalToIso(overrideDeadlineLocal);
+      if (!iso) {
+        showToast?.('Enter a valid date and time in PKT.', 'error');
+        return;
+      }
+    }
+    setSavingOverride(true);
+    try {
+      const payload = clearOverride
+        ? { clearOverride: true, syncAutoCancel: overrideSyncAutoCancel }
+        : {
+            isFreeCancellation: overrideIsFree,
+            customerCancellationDeadline: overrideIsFree ? pktDateTimeLocalToIso(overrideDeadlineLocal) : null,
+            syncAutoCancel: overrideSyncAutoCancel,
+            note: overrideNote.trim()
+          };
+      const res = await AdminDashboardAPI.updateBookingCancellationOverride(booking._id, payload);
+      if (res.success) {
+        showToast?.(res.message || 'Cancellation deadline updated', 'success');
+        onHcnSent?.(res.data);
+      } else {
+        showToast?.(res.error || 'Failed to update cancellation override', 'error');
+      }
+    } catch (err) {
+      showToast?.(err.message || 'Failed to update cancellation override', 'error');
+    } finally {
+      setSavingOverride(false);
+    }
+  };
 
   const hotelName =
     booking.hotelBooking?.hotel?.name ||
@@ -447,10 +501,10 @@ export const BookingDetailSheet = ({
                 </p>
                 {cancellationDeadline ? (
                   <p className="text-[11px] text-amber-700 font-semibold tabular-nums">
-                    Free cancel until {new Date(cancellationDeadline).toLocaleString()}
+                    Supplier deadline: {formatFullDateTime(cancellationDeadline)}
                   </p>
                 ) : (
-                  <p className="text-[11px] text-slate-400">Deadline: Not specified / NRF</p>
+                  <p className="text-[11px] text-slate-400">Supplier deadline: Not specified / NRF</p>
                 )}
               </div>
             </div>
@@ -611,21 +665,122 @@ export const BookingDetailSheet = ({
                 </div>
               )}
 
-              {cancellationPolicies.length > 0 && (
-                <div className="pt-2 border-t border-slate-100 space-y-1 text-xs">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">
-                    Penalty Schedule
-                  </span>
-                  {cancellationPolicies.map((p, idx) => (
-                    <div key={idx} className="flex justify-between items-center text-[11px] tabular-nums">
-                      <span className="text-slate-600">From: {new Date(p.from).toLocaleString()}</span>
-                      <span className="font-bold text-amber-900">
-                        {pricing.supplierCurrency} {p.amount}
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {/* Left: Raw Supplier Deadline & Tiers */}
+                  <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 block">
+                      Supplier Raw Policy (Admin Only)
+                    </span>
+                    <div className="text-[11px] text-slate-700">
+                      <span className="text-slate-500">PKT:</span>{' '}
+                      <strong className="tabular-nums">{cancellationDeadline ? formatFullDateTime(cancellationDeadline) : 'NRF / None'}</strong>
+                    </div>
+                    {cancellationDeadline && (
+                      <div className="text-[10px] font-mono text-slate-500 break-all">
+                        ISO: {String(cancellationDeadline)}
+                      </div>
+                    )}
+                    {(rawSupplierPolicies.length > 0 ? rawSupplierPolicies : cancellationPolicies).length > 0 ? (
+                      <div className="space-y-1 pt-1 border-t border-amber-200/60">
+                        {(rawSupplierPolicies.length > 0 ? rawSupplierPolicies : cancellationPolicies).map((p, idx) => (
+                          <div key={idx} className="flex justify-between gap-2 text-[11px] tabular-nums">
+                            <span className="text-slate-600">From: {formatFullDateTime(p.from)}</span>
+                            <span className="font-bold text-amber-900 shrink-0">
+                              {(p.currency || pricing.supplierCurrency)} {p.amount}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500">No supplier penalty schedule stored.</p>
+                    )}
+                  </div>
+
+                  {/* Right: Customer-Shown Deadline & Manual Override */}
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-blue-900">
+                        Customer Shown Deadline
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[9px] font-bold text-blue-700">
+                        {booking.manualCancellationOverride?.isOverridden
+                          ? 'MANUAL OVERRIDE'
+                          : (booking.cancellationBracket || 'AUTO BRACKET').replace(/_/g, ' ').toUpperCase()}
                       </span>
                     </div>
-                  ))}
+                    <div className="text-[11px] text-slate-700">
+                      <strong className={customerDeadline && booking.isFreeCancellation !== false ? 'text-emerald-700 tabular-nums' : 'text-rose-700'}>
+                        {customerDeadline && booking.isFreeCancellation !== false
+                          ? `Free cancel until ${formatFullDateTime(customerDeadline)}`
+                          : 'Shown as Non-Refundable'}
+                      </strong>
+                    </div>
+                    {booking.autoCancelAt && (
+                      <div className="text-[11px] text-rose-700 tabular-nums">
+                        Unpaid Auto-Cancel: <strong>{formatFullDateTime(booking.autoCancelAt)}</strong>
+                      </div>
+                    )}
+
+                    {/* Manual Override Controls */}
+                    <div className="pt-2 border-t border-blue-200/60 space-y-2">
+                      <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={overrideIsFree}
+                          onChange={(e) => setOverrideIsFree(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        Free Cancellation Available to Customer
+                      </label>
+                      {overrideIsFree && (
+                        <input
+                          type="datetime-local"
+                          value={overrideDeadlineLocal}
+                          onChange={(e) => setOverrideDeadlineLocal(e.target.value)}
+                          className="w-full px-2.5 py-1.5 text-[11px] bg-white border border-slate-300 rounded-md"
+                        />
+                      )}
+                      <input
+                        type="text"
+                        placeholder="Override reason / note (optional)"
+                        value={overrideNote}
+                        onChange={(e) => setOverrideNote(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-[11px] bg-white border border-slate-300 rounded-md"
+                      />
+                      <label className="flex items-center gap-2 text-[10px] text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={overrideSyncAutoCancel}
+                          onChange={(e) => setOverrideSyncAutoCancel(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        Sync unpaid Auto-Cancel time to this deadline
+                      </label>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          disabled={savingOverride}
+                          onClick={() => handleSaveCancellationOverride(false)}
+                          className="px-2.5 py-1 text-[11px] font-bold rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 cursor-pointer"
+                        >
+                          {savingOverride ? 'Saving...' : 'Save Override'}
+                        </button>
+                        {booking.manualCancellationOverride?.isOverridden && (
+                          <button
+                            type="button"
+                            disabled={savingOverride}
+                            onClick={() => handleSaveCancellationOverride(true)}
+                            className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 disabled:opacity-50 cursor-pointer"
+                          >
+                            Reset to Bracket
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              )}
+              </div>
             </div>
 
             {/* Collapsible Raw JSON */}

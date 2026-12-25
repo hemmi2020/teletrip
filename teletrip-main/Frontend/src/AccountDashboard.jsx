@@ -59,7 +59,7 @@ import Footer from './components/Footer';
 import BookingVoucher from './components/BookingVoucher';
 import logo from './images/Telitrip-Logo.png';
 import { DashboardAPIService, handleApiError, formatCurrency } from './services/dashboardApi';
-import { formatFullDate } from './utils/dateFormat';
+import { formatFullDate, formatFullDateTime } from './utils/dateFormat';
 import { getApiUrl } from './utils/apiConfig';
 
 const safeFormatDate = (d) => {
@@ -573,29 +573,19 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
   const sortedPolicies = [...cancellationPolicies].sort((a, b) => new Date(a.from) - new Date(b.from));
   const earliestPolicy = sortedPolicies[0];
   const now = new Date();
-  const isBeforeDeadline = earliestPolicy && now < new Date(earliestPolicy.from);
-  const freeCancellation = isBeforeDeadline ? earliestPolicy : null;
-
-  const totalCustomerAmount = booking.pricing?.totalAmount || booking.totalAmount || 0;
-  const supplierTotal = parseFloat(
-    booking.hotelBooking?.totalNet || booking.backup?.hotelbedsBookingData?.booking?.totalNet || 0
-  );
-  const activePolicy = sortedPolicies.slice().reverse().find((p) => now >= new Date(p.from)) || earliestPolicy;
-  const penaltyAmount = !isBeforeDeadline && activePolicy ? parseFloat(activePolicy.amount || 0) : 0;
-
-  let refundAmount = totalCustomerAmount;
-  let penaltyDisplay = '';
-  if (!isBeforeDeadline && penaltyAmount > 0) {
-    if (supplierTotal > 0) {
-      const penaltyRatio = Math.min(1, penaltyAmount / supplierTotal);
-      const penaltyInBookingCurrency = totalCustomerAmount * penaltyRatio;
-      refundAmount = Math.max(0, totalCustomerAmount - penaltyInBookingCurrency);
-      penaltyDisplay = convertPKR(penaltyInBookingCurrency);
-    } else {
-      refundAmount = Math.max(0, totalCustomerAmount - penaltyAmount);
-      penaltyDisplay = convertPKR(penaltyAmount);
-    }
-  }
+  const customerDeadlineRaw =
+    booking.customerCancellationDeadline ||
+    (!isNonRefundableBooking && earliestPolicy?.from) ||
+    null;
+  const customerDeadlineMs = customerDeadlineRaw ? new Date(customerDeadlineRaw).getTime() : NaN;
+  const isBeforeDeadline =
+    !isNonRefundableBooking &&
+    booking.isFreeCancellation !== false &&
+    Number.isFinite(customerDeadlineMs) &&
+    now.getTime() < customerDeadlineMs;
+  const freeCancellation = isBeforeDeadline ? { from: customerDeadlineRaw } : null;
+  const refundAmount = isBeforeDeadline ? (booking.pricing?.totalAmount || booking.totalAmount || 0) : 0;
+  const canSelfCancel = canCancel && (!isPaidBooking || Boolean(freeCancellation));
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
@@ -747,54 +737,37 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
               </div>
             )}
 
-            {isNonRefundableBooking ? (
-              <div className="border rounded-lg p-3 mb-4 bg-red-50 border-red-200">
-                <p className="text-xs flex items-center text-red-800 font-semibold">
-                  <XCircle className="w-3.5 h-3.5 mr-1.5 shrink-0" />
-                  <span>Non-Refundable Booking</span>
+            {freeCancellation ? (
+              <div className="border rounded-lg p-3 mb-4 bg-emerald-50 border-emerald-200">
+                <p className="text-xs flex items-center text-emerald-800 font-medium">
+                  <CheckCircle className="w-3.5 h-3.5 mr-1.5 shrink-0 text-emerald-600" />
+                  <span>
+                    Free cancellation until {formatFullDateTime(freeCancellation.from)}
+                    {refundAmount > 0 && ` • Full refund: ${convertPKR(refundAmount)}`}
+                    {' '}(Non-Refundable thereafter)
+                  </span>
                 </p>
               </div>
             ) : (
-              hasRefundPolicy && (
-                <div
-                  className={`border rounded-lg p-3 mb-4 ${
-                    freeCancellation ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200'
-                  }`}
-                >
-                  <p className={`text-xs flex items-center ${freeCancellation ? 'text-emerald-800' : 'text-amber-900'}`}>
-                    <AlertCircle className="w-3.5 h-3.5 mr-1.5 shrink-0" />
-                    {freeCancellation ? (
-                      <span>
-                        Free cancellation until{' '}
-                        {new Date(freeCancellation.from).toLocaleString(undefined, {
-                          year: 'numeric',
-                          month: 'long',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                          timeZoneName: 'short',
-                        })}
-                        {refundAmount > 0 && ` • Full refund: ${convertPKR(refundAmount)}`}
-                      </span>
-                    ) : activePolicy ? (
-                      <span>
-                        Cancellation fee: {penaltyDisplay || convertPKR(activePolicy.amount)} • Refund:{' '}
-                        {convertPKR(refundAmount)}
-                      </span>
-                    ) : (
-                      <span>Cancellation policy applies</span>
-                    )}
-                  </p>
-                </div>
-              )
+              <div className="border rounded-lg p-3 mb-4 bg-red-50 border-red-200">
+                <p className="text-xs flex items-center justify-between flex-wrap gap-2 text-red-800 font-semibold">
+                  <span className="flex items-center">
+                    <XCircle className="w-3.5 h-3.5 mr-1.5 shrink-0" />
+                    <span>Non-Refundable Booking</span>
+                  </span>
+                  <Link to="/contact" className="underline text-[11px] font-bold text-red-900">
+                    Need help? Contact Support
+                  </Link>
+                </p>
+              </div>
             )}
           </>
         )}
 
-        {/* Auto-cancel & real cancellation deadlines for unpaid bookings */}
-        {isUnpaidLocked && (booking.autoCancelAt || booking.hotelbedsCancellationDeadline) && (
+        {/* Auto-cancel deadline for unpaid bookings (never expose raw supplier deadline) */}
+        {isUnpaidLocked && booking.autoCancelAt && (
           <div className="mb-3 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
-            {booking.autoCancelAt && (() => {
+            {(() => {
               const msLeft = new Date(booking.autoCancelAt).getTime() - Date.now();
               const isExpired = msLeft <= 0;
               const days = Math.floor(msLeft / (1000 * 60 * 60 * 24));
@@ -810,14 +783,8 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
                   <p className="flex items-center gap-1.5 font-semibold">
                     <Clock className="w-3.5 h-3.5 text-red-600 shrink-0" />
                     <span>
-                      Auto-cancel deadline:{' '}
-                      {new Date(booking.autoCancelAt).toLocaleString(undefined, {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+                      Payment &amp; free-cancellation deadline:{' '}
+                      {formatFullDateTime(booking.autoCancelAt)}
                     </span>
                   </p>
                   <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${isExpired ? 'bg-red-200 text-red-900' : 'bg-red-600 text-white'}`}>
@@ -826,18 +793,6 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
                 </div>
               );
             })()}
-            {booking.hotelbedsCancellationDeadline && (
-              <p className="text-[11px] text-red-700 pl-5">
-                Hotel free-cancellation deadline:{' '}
-                {new Date(booking.hotelbedsCancellationDeadline).toLocaleString(undefined, {
-                  year: 'numeric',
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </p>
-            )}
           </div>
         )}
 
@@ -892,23 +847,15 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
               <span>Pay Now</span>
             </button>
           )}
-          {canCancel && (
+          {canSelfCancel && (
             <button
               type="button"
               onClick={() => onCancelRequest(booking)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm border rounded-lg font-medium cursor-pointer ${
-                freeCancellation || !isPaidBooking
-                  ? 'text-rose-600 border-rose-200 hover:bg-rose-50'
-                  : 'text-red-600 border-red-300 hover:bg-red-50'
-              }`}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm border rounded-lg font-medium cursor-pointer text-rose-600 border-rose-200 hover:bg-rose-50"
             >
               <XCircle className="w-4 h-4" />
               <span>
-                {!isPaidBooking
-                  ? 'Cancel Reservation'
-                  : freeCancellation
-                    ? 'Cancel & Full Refund'
-                    : `Cancel (Refund: ${convertPKR(refundAmount)})`}
+                {!isPaidBooking ? 'Cancel Reservation' : 'Cancel & Full Refund'}
               </span>
             </button>
           )}
@@ -1016,10 +963,14 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
               <p className="text-slate-700 text-xs">
                 Total Paid: <span className="font-bold text-slate-900">{convertPKR(booking.pricing?.totalAmount || booking.totalAmount || 0)}</span>
               </p>
-              {booking.hotelbedsCancellationDeadline && (
+              {freeCancellation ? (
                 <p className="text-slate-600 text-xs pt-1">
                   Free cancellation until:{' '}
-                  <span className="font-semibold">{new Date(booking.hotelbedsCancellationDeadline).toLocaleString()}</span>
+                  <span className="font-semibold text-emerald-700">{formatFullDateTime(freeCancellation.from)}</span>
+                </p>
+              ) : (
+                <p className="text-red-700 text-xs pt-1 font-semibold">
+                  Cancellation Policy: Non-Refundable
                 </p>
               )}
             </div>
