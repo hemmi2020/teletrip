@@ -268,7 +268,7 @@ const HotelSearchResults = () => {
         url = img;
       } else if (img && img.path) {
         const clean = img.path.replace(/^\/+/, '');
-        url = clean.startsWith('http') ? clean : `https://photos.hotelbeds.com/giata/original/${clean}`;
+        url = clean.startsWith('http') ? clean : optimizeHotelImage(`https://photos.hotelbeds.com/giata/bigger/${clean}`, 'modal');
       }
       if (!url) return;
 
@@ -3292,7 +3292,7 @@ const HotelSearchResults = () => {
             const computedAlbums = customAlbums || buildImageAlbums(rawImages);
             const allImages = (computedAlbums['All'] && computedAlbums['All'].length > 0)
               ? computedAlbums['All']
-              : rawImages.map(img => img.path ? `https://photos.hotelbeds.com/giata/original/${img.path.replace(/^\/+/, '')}` : (typeof img === 'string' ? img : null)).filter(Boolean);
+              : rawImages.map(img => img.path ? optimizeHotelImage(`https://photos.hotelbeds.com/giata/bigger/${img.path.replace(/^\/+/, '')}`, 'modal') : (typeof img === 'string' ? img : null)).filter(Boolean);
 
             if (allImages.length === 0 && selectedHotel?.thumbnail) allImages.push(selectedHotel.thumbnail);
 
@@ -3355,13 +3355,13 @@ const HotelSearchResults = () => {
                   : (selectedHotel?.images || []);
                 const roomImages = rawImages
                   .filter(img => img.roomCode === selectedRoomDetail.code)
-                  .map(img => img.path ? `https://photos.hotelbeds.com/giata/original/${img.path}` : null)
+                  .map(img => img.path ? optimizeHotelImage(`https://photos.hotelbeds.com/giata/bigger/${img.path.replace(/^\/+/, '')}`, 'modal') : null)
                   .filter(Boolean);
                 return roomImages.length > 0 ? (
                   <div className="grid grid-cols-2 gap-1 mb-4 rounded-xl overflow-hidden">
                     {roomImages.slice(0, 4).map((img, i) => (
                       <div key={i} className="aspect-video overflow-hidden cursor-pointer" onClick={() => { setGalleryImages(roomImages); setGalleryIndex(i); setGalleryTitle(selectedRoomDetail.name + ' Photos'); setGalleryOpen(true); }}>
-                        <img src={img} alt="" className="w-full h-full object-cover hover:scale-105 transition-transform" onError={(e) => e.target.style.display = 'none'} />
+                        <img src={img} loading="lazy" decoding="async" alt="" className="w-full h-full object-cover hover:scale-105 transition-transform" onError={(e) => e.target.style.display = 'none'} />
                       </div>
                     ))}
                   </div>
@@ -3444,7 +3444,7 @@ const HotelSearchResults = () => {
                       ? hotelContentData.images
                       : (selectedHotel?.images && selectedHotel.images.length > 0 ? selectedHotel.images : (hotelContentData?.images || []));
                     const allImages = rawImages
-                      .map(img => img.path ? `https://photos.hotelbeds.com/giata/original/${img.path.replace(/^\/+/, '')}` : (typeof img === 'string' ? img : null))
+                      .map(img => img.path ? optimizeHotelImage(`https://photos.hotelbeds.com/giata/bigger/${img.path.replace(/^\/+/, '')}`, 'modal') : (typeof img === 'string' ? img : null))
                       .filter(Boolean);
                     if (allImages.length === 0 && selectedHotel?.thumbnail) allImages.push(selectedHotel.thumbnail);
                     setGalleryImages(allImages);

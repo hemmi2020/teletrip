@@ -20,9 +20,22 @@ const VARIANT_WIDTH = {
   hero: 1200,
 };
 
+const ALLOWED_CF_HOST_RE = /^https?:\/\/(?:photos\.hotelbeds\.com|(?:www\.)?telitrip\.com)\//i;
+
+function shouldUseCloudflareTransform(url) {
+  if (import.meta.env.VITE_CF_IMAGE_TRANSFORM === 'false') return false;
+  if (!ALLOWED_CF_HOST_RE.test(url) || url.includes('/cdn-cgi/image/')) return false;
+  if (import.meta.env.VITE_CF_IMAGE_TRANSFORM === 'true') return true;
+  if (typeof window !== 'undefined' && /^(www\.)?telitrip\.com$/i.test(window.location.hostname)) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Right-size Hotelbeds GIATA URLs by display context and optionally route through
- * Cloudflare Image Transformations when VITE_CF_IMAGE_TRANSFORM=true.
+ * Right-size Hotelbeds GIATA URLs by display context and automatically route
+ * allowlisted origins through Cloudflare Image Transformations (AVIF/WebP)
+ * on telitrip.com (or whenever VITE_CF_IMAGE_TRANSFORM=true).
  */
 export function optimizeHotelImage(rawUrl, variant = 'card') {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
@@ -34,11 +47,7 @@ export function optimizeHotelImage(rawUrl, variant = 'card') {
     url = `${match[1]}${prefix}${match[2]}`;
   }
 
-  if (
-    import.meta.env.VITE_CF_IMAGE_TRANSFORM === 'true' &&
-    /^https?:\/\//i.test(url) &&
-    !url.includes('/cdn-cgi/image/')
-  ) {
+  if (shouldUseCloudflareTransform(url)) {
     const width = VARIANT_WIDTH[variant] || 520;
     return `/cdn-cgi/image/width=${width},quality=80,format=auto/${url}`;
   }
