@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { toCanvas } from 'html-to-image';
 import {
   Printer, Download, Phone, Users, AlertTriangle, AlertCircle,
   Building2, BedDouble, Clock, CheckCircle, ShieldCheck,
@@ -259,12 +260,10 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
     ? `${window.location.origin}${LOGO_PATH}`
     : LOGO_PATH;
 
-  // 1-Click Vector A4 PDF Download (strictly omits HCN, masks wholesale net)
-  const handleDownloadPdf = async () => {
-    try {
-      setDownloadingPdf(true);
-      const logoAsset = await loadImageAsDataUrl(logoSrc);
-      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  // Vector A4 PDF Fallback (strictly omits HCN, masks wholesale net)
+  const downloadVectorPdfFallback = async () => {
+    const logoAsset = await loadImageAsDataUrl(logoSrc);
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       const pageW = doc.internal.pageSize.getWidth();
       const pageH = doc.internal.pageSize.getHeight();
       const margin = 14;
@@ -513,8 +512,104 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
       doc.setTextColor(148, 163, 184);
       doc.text(`Telitrip Concierge  •  www.telitrip.com  •  Generated ${formatFullDateTime(new Date())}`, pageW / 2, pageH - 5.5, { align: 'center' });
 
+    const safeFileRef = String(telitripRef).replace(/[^a-zA-Z0-9_-]/g, '_');
+    doc.save(`Telitrip-Voucher-${safeFileRef}.pdf`);
+  };
+
+  // 1-Click Pixel-Exact A4 PDF Download matching the browser voucher (with vector fallback)
+  const handleDownloadPdf = async () => {
+    try {
+      setDownloadingPdf(true);
+      const targetNode = voucherRef.current?.firstElementChild || voucherRef.current;
+      if (!targetNode) {
+        await downloadVectorPdfFallback();
+        return;
+      }
+
+      if (document.fonts?.ready) {
+        try {
+          await document.fonts.ready;
+        } catch {
+          // Proceed even if fonts readiness rejects
+        }
+      }
+
+      const imgs = Array.from(targetNode.querySelectorAll('img'));
+      await Promise.all(
+        imgs.map(
+          (img) =>
+            img.complete
+              ? Promise.resolve()
+              : new Promise((resolve) => {
+                  img.addEventListener('load', resolve, { once: true });
+                  img.addEventListener('error', resolve, { once: true });
+                })
+        )
+      );
+
+      const canvas = await toCanvas(targetNode, {
+        pixelRatio: 2.5,
+        backgroundColor: '#ffffff',
+        cacheBust: true,
+        filter: (node) => !(node instanceof HTMLElement && node.classList?.contains('no-print')),
+      });
+
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageW = doc.internal.pageSize.getWidth();
+      const pageH = doc.internal.pageSize.getHeight();
+      const margin = 10;
+      const contentW = pageW - margin * 2;
+      const contentH = pageH - margin * 2;
+      const imgHeightMm = (canvas.height * contentW) / canvas.width;
+
+      if (imgHeightMm <= contentH * 1.08) {
+        // Single-page smart fit to prevent an orphan trailing slice
+        const scale = Math.min(1, contentH / imgHeightMm);
+        const drawW = contentW * scale;
+        const drawH = imgHeightMm * scale;
+        const offsetX = (pageW - drawW) / 2;
+        doc.addImage(canvas.toDataURL('image/png'), 'PNG', offsetX, margin, drawW, drawH);
+      } else {
+        // Multi-page vertical slicing across A4 pages
+        const sliceHeightPx = Math.floor((contentH / contentW) * canvas.width);
+        let offsetY = 0;
+        let pageIdx = 0;
+        while (offsetY < canvas.height) {
+          const currentSliceH = Math.min(sliceHeightPx, canvas.height - offsetY);
+          const sliceCanvas = document.createElement('canvas');
+          sliceCanvas.width = canvas.width;
+          sliceCanvas.height = currentSliceH;
+          const ctx = sliceCanvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+          ctx.drawImage(
+            canvas,
+            0,
+            offsetY,
+            canvas.width,
+            currentSliceH,
+            0,
+            0,
+            sliceCanvas.width,
+            currentSliceH
+          );
+          if (pageIdx > 0) doc.addPage();
+          const sliceHeightMm = (currentSliceH * contentW) / canvas.width;
+          doc.addImage(sliceCanvas.toDataURL('image/png'), 'PNG', margin, margin, contentW, sliceHeightMm);
+          offsetY += currentSliceH;
+          pageIdx += 1;
+        }
+      }
+
       const safeFileRef = String(telitripRef).replace(/[^a-zA-Z0-9_-]/g, '_');
       doc.save(`Telitrip-Voucher-${safeFileRef}.pdf`);
+    } catch (err) {
+      console.warn('Pixel-exact voucher PDF capture failed, using vector fallback:', err);
+      try {
+        await downloadVectorPdfFallback();
+      } catch (fallbackErr) {
+        console.error('Fallback voucher PDF generation failed:', fallbackErr);
+      }
     } finally {
       setDownloadingPdf(false);
     }
