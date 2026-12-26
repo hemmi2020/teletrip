@@ -879,20 +879,10 @@ router.put('/settings/whatsapp', ...requireAdmin, async (req, res) => {
 // ========== HERO CMS & MEDIA UPLOAD SETTINGS ==========
 const multer = require('multer');
 const path = require('path');
-const fs = require('fs');
-const heroUploadsDir = path.join(__dirname, '../uploads/hero');
-if (!fs.existsSync(heroUploadsDir)) {
-  fs.mkdirSync(heroUploadsDir, { recursive: true });
-}
+const { saveHeroMedia } = require('../services/heroMedia.service');
+
 const heroMediaUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, heroUploadsDir),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname).toLowerCase();
-      const base = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'hero';
-      cb(null, `${base}-${Date.now()}-${Math.round(Math.random() * 1e6)}${ext}`);
-    }
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 30 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
@@ -911,34 +901,18 @@ router.post('/upload-hero-media', ...requireAdmin, (req, res) => {
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No media file uploaded' });
     }
-    const isVideo = req.file.mimetype.startsWith('video/');
-    let finalFilename = req.file.filename;
-
-    // Auto-convert raster hero images (JPG/PNG) to optimized WebP via sharp
-    if (!isVideo) {
-      const ext = path.extname(req.file.filename).toLowerCase();
-      if (['.jpg', '.jpeg', '.png'].includes(ext)) {
-        const webpFilename = `${path.basename(req.file.filename, ext)}.webp`;
-        const webpPath = path.join(heroUploadsDir, webpFilename);
-        try {
-          const sharp = require('sharp');
-          await sharp(req.file.path)
-            .resize({ width: 1920, withoutEnlargement: true })
-            .webp({ quality: 82 })
-            .toFile(webpPath);
-          fs.unlink(req.file.path, () => {});
-          finalFilename = webpFilename;
-        } catch (sharpErr) {
-          console.warn('[HeroUpload] WebP conversion skipped:', sharpErr.message);
-        }
-      }
+    try {
+      const saved = await saveHeroMedia(req.file);
+      return res.json({
+        success: true,
+        url: saved.url,
+        mediaType: saved.mediaType,
+        storage: saved.storage
+      });
+    } catch (saveErr) {
+      console.error('[HeroUpload] Persistent save failed:', saveErr.message);
+      return res.status(500).json({ success: false, message: 'Failed to store hero media' });
     }
-
-    return res.json({
-      success: true,
-      url: `/uploads/hero/${finalFilename}`,
-      mediaType: isVideo ? 'video' : 'image'
-    });
   });
 });
 

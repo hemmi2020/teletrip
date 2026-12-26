@@ -5,7 +5,7 @@ const mongoose = require('mongoose');
  * Only stores code, name, destination - minimal footprint for fast text search.
  */
 const hotelIndexSchema = new mongoose.Schema({
-  code: { type: Number, required: true, unique: true, index: true },
+  code: { type: Number, required: true, unique: true },
   name: { type: String, required: true, index: 'text' },
   destinationCode: String,
   destinationName: String,

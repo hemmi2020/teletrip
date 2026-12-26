@@ -37,6 +37,7 @@ const pushRoutes = require('./routes/push.route');
 const { siteAccessGuard } = require('./middlewares/siteAccess.middleware');
 const { corsOriginValidator } = require('./config/cors.config');
 const { requestMetricsMiddleware, getLatencyStats } = require('./middlewares/requestMetrics.middleware');
+const { streamHeroMedia } = require('./services/heroMedia.service');
 require('./models/blacklistToken.model');
 require('./models/notification.model');
 require('./models/review.model');
@@ -177,6 +178,10 @@ app.get('/api/settings/hero', async (req, res) => {
   } catch (err) {
     res.json({ success: true, data: null });
   }
+});
+
+app.get('/api/settings/hero/media/:id', (req, res) => {
+  return streamHeroMedia(req, res, req.params.id);
 });
 
 app.get('/api/settings/announcement', async (req, res) => {
