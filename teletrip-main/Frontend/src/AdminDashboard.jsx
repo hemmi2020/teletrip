@@ -657,13 +657,13 @@ const AdminDashboard = () => {
     } else if (activeTab === 'support') {
       const result = await AdminDashboardAPI.getAllSupportTickets(filters);
       if (result.success) {
-        // ✅ FIXED: Map the tickets array to docs format
+        const ticketDocs = result.data?.docs || result.data?.tickets || (Array.isArray(result.data) ? result.data : []);
         setData({
-          docs: result.data.tickets || [],
-          totalDocs: result.data.pagination?.total || 0,
-          totalPages: result.data.pagination?.pages || 1,
-          page: result.data.pagination?.page || 1,
-          limit: result.data.pagination?.limit || 10
+          docs: ticketDocs,
+          totalDocs: result.data?.totalDocs ?? result.data?.pagination?.total ?? ticketDocs.length,
+          totalPages: result.data?.totalPages ?? result.data?.pagination?.pages ?? 1,
+          page: result.data?.page ?? result.data?.pagination?.page ?? 1,
+          limit: result.data?.limit ?? result.data?.pagination?.limit ?? 10
         });
       } else {
         showToast(result.error, 'error');

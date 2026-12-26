@@ -12,6 +12,7 @@ import {
 const PRIORITY_COLORS = {
   urgent: 'bg-red-50 text-red-700 border-red-200',
   high: 'bg-amber-50 text-amber-700 border-amber-200',
+  medium: 'bg-blue-50 text-blue-700 border-blue-200',
   normal: 'bg-blue-50 text-blue-700 border-blue-200',
   low: 'bg-slate-50 text-slate-600 border-slate-200'
 };
@@ -43,11 +44,22 @@ export const FullWidthSupportTable = ({
 
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase();
-      const id = String(t.ticketId || t._id || '').toLowerCase();
+      const customer = t.userId && typeof t.userId === 'object' ? t.userId : t.user;
+      const bookingRef = t.bookingId && typeof t.bookingId === 'object'
+        ? (t.bookingId.bookingReference || t.bookingId._id || '')
+        : (t.bookingId || '');
+      const id = String(t.ticketNumber || t.ticketId || t._id || '').toLowerCase();
       const subject = String(t.subject || '').toLowerCase();
-      const user = String(t.user?.email || t.user?.fullname?.firstname || t.email || '').toLowerCase();
+      const user = [
+        customer?.email,
+        customer?.fullname?.firstname,
+        customer?.fullname?.lastname,
+        t.email,
+        t.name,
+      ].filter(Boolean).join(' ').toLowerCase();
       const cat = String(t.category || '').toLowerCase();
-      return id.includes(q) || subject.includes(q) || user.includes(q) || cat.includes(q);
+      const bRef = String(bookingRef).toLowerCase();
+      return id.includes(q) || subject.includes(q) || user.includes(q) || cat.includes(q) || bRef.includes(q);
     }
     return true;
   });
@@ -141,19 +153,25 @@ export const FullWidthSupportTable = ({
                 </TableRow>
               ) : (
                 filteredTickets.map((ticket) => {
-                  const id = ticket._id || ticket.ticketId;
-                  const tId = ticket.ticketId || ticket._id?.slice(-6) || 'TKT';
+                  const id = ticket._id || ticket.ticketNumber || ticket.ticketId;
+                  const tId = ticket.ticketNumber || ticket.ticketId || ticket._id?.slice(-6) || 'TKT';
                   const subject = ticket.subject || 'Support Inquiry';
-                  const priority = (ticket.priority || 'normal').toLowerCase();
+                  const priority = (ticket.priority || 'medium').toLowerCase();
                   const status = (ticket.status || 'open').toLowerCase();
                   const category = ticket.category || 'General';
-                  const priorityClass = PRIORITY_COLORS[priority] || PRIORITY_COLORS.normal;
+                  const priorityClass = PRIORITY_COLORS[priority] || PRIORITY_COLORS.medium;
                   const statusClass = STATUS_COLORS[status] || STATUS_COLORS.open;
                   const updatedAt = ticket.updatedAt ? new Date(ticket.updatedAt).toLocaleDateString('en-US', {
                     month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
                   }) : 'Recently';
-                  const userEmail = ticket.user?.email || ticket.email || 'guest@telitrip.com';
-                  const userName = ticket.user?.fullname ? `${ticket.user.fullname.firstname || ''} ${ticket.user.fullname.lastname || ''}`.trim() : (ticket.name || 'Customer');
+                  const customer = ticket.userId && typeof ticket.userId === 'object' ? ticket.userId : ticket.user;
+                  const userEmail = customer?.email || ticket.email || 'guest@telitrip.com';
+                  const userName = customer?.fullname
+                    ? `${customer.fullname.firstname || ''} ${customer.fullname.lastname || ''}`.trim() || 'Customer'
+                    : (ticket.name || 'Customer');
+                  const bookingRef = ticket.bookingId && typeof ticket.bookingId === 'object'
+                    ? (ticket.bookingId.bookingReference || ticket.bookingId._id || '')
+                    : (ticket.bookingId || '');
 
                   return (
                     <TableRow key={id} className="hover:bg-slate-50/70 transition-colors">
@@ -168,9 +186,9 @@ export const FullWidthSupportTable = ({
                               {subject}
                             </span>
                           </div>
-                          {ticket.bookingId && (
+                          {bookingRef && (
                             <span className="text-[10px] text-blue-600 block mt-0.5">
-                              Ref Booking: {ticket.bookingId}
+                              Ref Booking: {String(bookingRef)}
                             </span>
                           )}
                         </div>
