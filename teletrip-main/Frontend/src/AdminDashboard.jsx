@@ -1,6 +1,6 @@
 // FIXED: AdminDashboard.jsx with ALL working button handlers
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { 
   LayoutDashboard, Users, Hotel, CreditCard, Package, MessageSquare, 
@@ -347,46 +347,146 @@ const AdminDashboard = () => {
     }
   }, []);
 
-  // WebSocket connection and real-time updates
+  const activeTabRef = useRef(activeTab);
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  // WebSocket connection and real-time updates (single persistent connection, pauses when tab hidden > 120s)
   useEffect(() => {
     const token = localStorage.getItem('adminToken');
-    if (token) {
-      WebSocketService.connect(token);
+    if (!token) return;
 
-      // Listen for real-time events
-      WebSocketService.on('new_booking', (data) => {
-        addNotification('booking', 'New Booking', `Booking ${data.bookingReference} created`);
-        addActivity('booking', 'New booking', `Booking ${data.bookingReference} was created`, data);
-        if (activeTab === 'bookings') loadData(true);
-      });
+    let hiddenTimer = null;
+    let pausedByVisibility = false;
 
-      WebSocketService.on('new_payment', (data) => {
-        addNotification('payment', 'New Payment', `Payment of PKR ${data.amount} received`);
-        addActivity('payment', 'Payment received', `PKR ${data.amount} payment processed`, data);
-        if (activeTab === 'payments') loadData(true);
-      });
+    WebSocketService.connect(token);
 
-      WebSocketService.on('new_user', (data) => {
-        addNotification('user', 'New User', `${data.email} registered`);
-        addActivity('user', 'User registered', `${data.email} joined the platform`, data);
-        if (activeTab === 'users') loadData(true);
-      });
+    const onNewBooking = (payload) => {
+      addNotification('booking', 'New Booking', `Booking ${payload.bookingReference} created`);
+      addActivity('booking', 'New booking', `Booking ${payload.bookingReference} was created`, payload);
+      if (activeTabRef.current === 'bookings') loadData(true);
+    };
 
-      WebSocketService.on('booking_cancelled', (data) => {
-        addNotification('booking', 'Booking Cancelled', `Booking ${data.bookingReference} cancelled`);
-        addActivity('booking', 'Booking cancelled', `Booking ${data.bookingReference} was cancelled`, data);
-        if (activeTab === 'bookings') loadData(true);
-      });
+    const onNewPayment = (payload) => {
+      addNotification('payment', 'New Payment', `Payment of PKR ${payload.amount} received`);
+      addActivity('payment', 'Payment received', `PKR ${payload.amount} payment processed`, payload);
+      if (activeTabRef.current === 'payments') loadData(true);
+    };
 
-      WebSocketService.on('system_status', (status) => {
-        setSystemStatus({ ...status, lastUpdate: new Date().toISOString() });
-      });
-    }
+    const onNewUser = (payload) => {
+      addNotification('user', 'New User', `${payload.email} registered`);
+      addActivity('user', 'User registered', `${payload.email} joined the platform`, payload);
+      if (activeTabRef.current === 'users') loadData(true);
+    };
+
+    const onBookingCancelled = (payload) => {
+      addNotification('booking', 'Booking Cancelled', `Booking ${payload.bookingReference} cancelled`);
+      addActivity('booking', 'Booking cancelled', `Booking ${payload.bookingReference} was cancelled`, payload);
+      if (activeTabRef.current === 'bookings') loadData(true);
+    };
+
+    const onSystemStatus = (status) => {
+      setSystemStatus({ ...status, lastUpdate: new Date().toISOString() });
+    };
+
+    const onSupportTicketCreated = (payload) => {
+      const incoming = payload?.ticket;
+      if (!incoming?._id) return;
+      const ticketLabel = incoming.ticketNumber || incoming._id.slice(-6);
+      addNotification('support', 'New Support Ticket', `#${ticketLabel}: ${incoming.subject || 'New inquiry'}`);
+      addActivity('support', 'New support ticket', `#${ticketLabel} opened`, payload);
+      if (activeTabRef.current === 'support') {
+        setData((prev) => {
+          const docs = Array.isArray(prev?.docs) ? prev.docs : [];
+          if (docs.some((t) => String(t._id) === String(incoming._id))) return prev;
+          return {
+            ...prev,
+            docs: [incoming, ...docs],
+            totalDocs: (prev?.totalDocs || 0) + 1
+          };
+        });
+      }
+    };
+
+    const onSupportTicketUpdated = (payload) => {
+      const ticketId = payload?.ticketId || payload?.ticket?._id;
+      if (!ticketId) return;
+      if (payload?.source === 'customer') {
+        const ticketLabel = payload?.ticket?.ticketNumber || String(ticketId).slice(-6);
+        addNotification(
+          'support',
+          'Customer Reply',
+          payload?.ticket?.subject ? `#${ticketLabel}: ${payload.ticket.subject}` : `Ticket #${ticketLabel} updated`
+        );
+      }
+      if (activeTabRef.current === 'support') {
+        setData((prev) => {
+          const docs = Array.isArray(prev?.docs) ? prev.docs : [];
+          const exists = docs.some((t) => String(t._id) === String(ticketId));
+          if (!exists) return prev;
+          return {
+            ...prev,
+            docs: docs.map((t) => {
+              if (String(t._id) !== String(ticketId)) return t;
+              if (payload?.ticket) {
+                return {
+                  ...t,
+                  ...payload.ticket,
+                  bookingId: payload.ticket.bookingId || t.bookingId,
+                  userId: payload.ticket.userId || t.userId
+                };
+              }
+              return {
+                ...t,
+                ...(payload.status ? { status: payload.status } : {}),
+                ...(payload.priority ? { priority: payload.priority } : {}),
+                ...(payload.updatedAt ? { updatedAt: payload.updatedAt } : {})
+              };
+            })
+          };
+        });
+      }
+    };
+
+    WebSocketService.on('new_booking', onNewBooking);
+    WebSocketService.on('new_payment', onNewPayment);
+    WebSocketService.on('new_user', onNewUser);
+    WebSocketService.on('booking_cancelled', onBookingCancelled);
+    WebSocketService.on('system_status', onSystemStatus);
+    WebSocketService.on('support:ticket_created', onSupportTicketCreated);
+    WebSocketService.on('support:ticket_updated', onSupportTicketUpdated);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenTimer = setTimeout(() => {
+          pausedByVisibility = true;
+          WebSocketService.disconnect(false);
+        }, 120000);
+      } else {
+        if (hiddenTimer) {
+          clearTimeout(hiddenTimer);
+          hiddenTimer = null;
+        }
+        if (pausedByVisibility) {
+          pausedByVisibility = false;
+          WebSocketService.connect(token);
+          if (activeTabRef.current === 'support') {
+            loadData(true);
+          }
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
-      WebSocketService.disconnect();
+      if (hiddenTimer) clearTimeout(hiddenTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      WebSocketService.disconnect(true);
     };
-  }, [activeTab]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const addNotification = (type, title, message) => {
     const notification = {

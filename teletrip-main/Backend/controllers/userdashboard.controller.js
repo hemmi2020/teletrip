@@ -1168,6 +1168,21 @@ const createReview = asyncErrorHandler(async (req, res) => {
 });
 
 // ========== SUPPORT & HELP ==========
+function emitSupportEvent(req, userId, eventName, adminPayload, userPayload) {
+  try {
+    const io = req.app?.get('io');
+    if (!io) return;
+    if (adminPayload !== undefined) {
+      io.to('admins').emit(eventName, adminPayload);
+    }
+    if (userPayload !== undefined && userId) {
+      io.to(`user:${String(userId)}`).emit(eventName, userPayload);
+    }
+  } catch (err) {
+    console.warn(`[Socket] Failed to emit ${eventName}:`, err.message);
+  }
+}
+
 const createSupportTicket = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id || req.user.id;
   const { subject, description, category, priority = 'medium', bookingId } = req.body;
@@ -1186,7 +1201,10 @@ const createSupportTicket = asyncErrorHandler(async (req, res) => {
   await ticket.save();
 
   if (typeof ticket.populate === 'function') {
-    await ticket.populate({ path: 'userId', model: userModel, select: 'fullname email' });
+    await ticket.populate([
+      { path: 'userId', model: userModel, select: 'fullname email' },
+      { path: 'bookingId', select: 'bookingReference' }
+    ]);
   }
   
   // Send notification to support team
@@ -1195,6 +1213,19 @@ const createSupportTicket = asyncErrorHandler(async (req, res) => {
   } catch (notifyErr) {
     console.warn('Failed to send support ticket notification:', notifyErr.message);
   }
+
+  const ticketObj = typeof ticket.toObject === 'function' ? ticket.toObject() : { ...ticket };
+  delete ticketObj.internalNotes;
+  if (Array.isArray(ticketObj.responses)) {
+    ticketObj.responses = ticketObj.responses.filter((r) => !r.isInternal);
+  }
+  emitSupportEvent(
+    req,
+    userId,
+    'support:ticket_created',
+    { ticketId: String(ticket._id), ticket: ticketObj, source: 'customer' },
+    { ticketId: String(ticket._id), ticket: ticketObj, source: 'customer' }
+  );
 
   return ApiResponse.success(res, ticket, 'Support ticket created successfully', 201);
 });
@@ -1292,6 +1323,14 @@ const addMySupportTicketResponse = asyncErrorHandler(async (req, res) => {
     obj.responses = obj.responses.filter((r) => !r.isInternal);
   }
 
+  emitSupportEvent(
+    req,
+    userId,
+    'support:ticket_updated',
+    { ticketId: String(ticket._id), ticket: obj, source: 'customer' },
+    { ticketId: String(ticket._id), ticket: obj, source: 'customer' }
+  );
+
   return ApiResponse.success(res, obj, 'Reply sent successfully');
 });
 
@@ -1319,6 +1358,15 @@ const updateMySupportTicketStatus = asyncErrorHandler(async (req, res) => {
   }
 
   await ticket.save();
+
+  emitSupportEvent(
+    req,
+    userId,
+    'support:ticket_updated',
+    { ticketId: String(ticket._id), status: ticket.status, updatedAt: ticket.updatedAt, source: 'customer' },
+    { ticketId: String(ticket._id), status: ticket.status, updatedAt: ticket.updatedAt, source: 'customer' }
+  );
+
   return ApiResponse.success(res, { _id: ticket._id, status: ticket.status }, 'Ticket status updated');
 });
 

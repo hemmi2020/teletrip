@@ -3,6 +3,7 @@ import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription
 } from '../ui/dialog';
 import { AdminDashboardAPI } from '../../services/adminApi';
+import WebSocketService from '../../services/websocket.service';
 import { formatFullDateTime } from '../../utils/dateFormat';
 import {
   MessageSquare, Send, Lock, ExternalLink, Loader2, User, Building2, Clock
@@ -49,6 +50,53 @@ export const SupportDetailSheet = ({
   const [isInternal, setIsInternal] = useState(false);
   const [sending, setSending] = useState(false);
   const [updatingMeta, setUpdatingMeta] = useState(false);
+  const [wsLive, setWsLive] = useState(() => WebSocketService.isConnected());
+
+  useEffect(() => {
+    if (!open || !ticket?._id) return;
+    const targetId = String(ticket._id);
+
+    const handleConnect = () => setWsLive(true);
+    const handleDisconnect = () => setWsLive(false);
+    const handleTicketUpdated = (payload) => {
+      const updatedId = String(payload?.ticketId || payload?.ticket?._id || '');
+      if (updatedId !== targetId) return;
+      setDetail((prev) => {
+        const base = prev || ticket;
+        if (payload?.ticket) {
+          return {
+            ...base,
+            ...payload.ticket,
+            bookingId:
+              (payload.ticket.bookingId && typeof payload.ticket.bookingId === 'object')
+                ? payload.ticket.bookingId
+                : (base?.bookingId || payload.ticket.bookingId),
+            userId:
+              (payload.ticket.userId && typeof payload.ticket.userId === 'object')
+                ? payload.ticket.userId
+                : (base?.userId || payload.ticket.userId),
+          };
+        }
+        return {
+          ...base,
+          ...(payload.status ? { status: payload.status } : {}),
+          ...(payload.priority ? { priority: payload.priority } : {}),
+          ...(payload.updatedAt ? { updatedAt: payload.updatedAt } : {}),
+        };
+      });
+    };
+
+    setWsLive(WebSocketService.isConnected());
+    WebSocketService.on('connect', handleConnect);
+    WebSocketService.on('disconnect', handleDisconnect);
+    WebSocketService.on('support:ticket_updated', handleTicketUpdated);
+
+    return () => {
+      WebSocketService.off('connect', handleConnect);
+      WebSocketService.off('disconnect', handleDisconnect);
+      WebSocketService.off('support:ticket_updated', handleTicketUpdated);
+    };
+  }, [open, ticket]);
 
   useEffect(() => {
     if (!open || !ticket?._id) return;
@@ -142,6 +190,12 @@ export const SupportDetailSheet = ({
               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 capitalize">
                 {activeTicket.category || 'general'}
               </span>
+              {wsLive && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-[#1F6A5B] border border-emerald-200/80">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#1F6A5B] animate-pulse" />
+                  Live
+                </span>
+              )}
             </div>
             <DialogTitle className="text-base sm:text-lg font-bold text-slate-900 tracking-tight pr-6">
               {activeTicket.subject}

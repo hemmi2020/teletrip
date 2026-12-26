@@ -1,4 +1,4 @@
-import React, { useState, useContext, useEffect, useCallback } from 'react';
+import React, { useState, useContext, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import PushOptInBanner from './components/PushOptInBanner';
 import EmailOtpVerificationCard from './components/EmailOtpVerificationCard';
@@ -59,6 +59,7 @@ import Footer from './components/Footer';
 import BookingVoucher from './components/BookingVoucher';
 import logo from './images/Telitrip-Logo.png';
 import { DashboardAPIService, handleApiError, formatCurrency } from './services/dashboardApi';
+import WebSocketService from './services/websocket.service';
 import { formatFullDate, formatFullDateTime } from './utils/dateFormat';
 import { getApiUrl } from './utils/apiConfig';
 
@@ -1026,6 +1027,163 @@ const AccountDashboard = () => {
   const [ticketReplyText, setTicketReplyText] = useState('');
   const [sendingTicketReply, setSendingTicketReply] = useState(false);
   const [updatingTicketStatus, setUpdatingTicketStatus] = useState(false);
+  const [supportLive, setSupportLive] = useState(false);
+  const selectedTicketIdRef = useRef(null);
+
+  useEffect(() => {
+    selectedTicketIdRef.current = selectedSupportTicket?._id ? String(selectedSupportTicket._id) : null;
+  }, [selectedSupportTicket?._id]);
+
+  // Resource-controlled real-time Support socket: connects ONLY while on the Support tab, pauses when tab hidden > 30s
+  useEffect(() => {
+    if (activeTab !== 'support') {
+      setSupportLive(false);
+      return;
+    }
+
+    const token = localStorage.getItem('token');
+    if (!token) return;
+
+    let hiddenTimer = null;
+    let pausedByVisibility = false;
+
+    WebSocketService.connect(token);
+    setSupportLive(WebSocketService.isConnected());
+
+    const onConnect = () => setSupportLive(true);
+    const onDisconnect = () => setSupportLive(false);
+
+    const onTicketCreated = (payload) => {
+      const incoming = payload?.ticket;
+      if (!incoming?._id) return;
+      setSupportTickets((prev) => {
+        const docs = Array.isArray(prev?.docs) ? prev.docs : [];
+        if (docs.some((t) => String(t._id) === String(incoming._id))) return prev;
+        return {
+          ...prev,
+          docs: [incoming, ...docs],
+          totalDocs: (prev?.totalDocs || 0) + 1
+        };
+      });
+    };
+
+    const onTicketUpdated = (payload) => {
+      const ticketId = String(payload?.ticketId || payload?.ticket?._id || '');
+      if (!ticketId) return;
+
+      setSupportTickets((prev) => {
+        const docs = Array.isArray(prev?.docs) ? prev.docs : [];
+        const exists = docs.some((t) => String(t._id) === ticketId);
+        if (!exists) return prev;
+        return {
+          ...prev,
+          docs: docs.map((t) => {
+            if (String(t._id) !== ticketId) return t;
+            if (payload?.ticket) {
+              return {
+                ...t,
+                ...payload.ticket,
+                bookingId:
+                  (payload.ticket.bookingId && typeof payload.ticket.bookingId === 'object')
+                    ? payload.ticket.bookingId
+                    : (t.bookingId || payload.ticket.bookingId)
+              };
+            }
+            return {
+              ...t,
+              ...(payload.status ? { status: payload.status } : {}),
+              ...(payload.priority ? { priority: payload.priority } : {}),
+              ...(payload.updatedAt ? { updatedAt: payload.updatedAt } : {})
+            };
+          })
+        };
+      });
+
+      if (selectedTicketIdRef.current === ticketId) {
+        setSelectedSupportTicket((prev) => {
+          if (!prev || String(prev._id) !== ticketId) return prev;
+          if (payload?.ticket) {
+            return {
+              ...prev,
+              ...payload.ticket,
+              bookingId:
+                (payload.ticket.bookingId && typeof payload.ticket.bookingId === 'object')
+                  ? payload.ticket.bookingId
+                  : (prev.bookingId || payload.ticket.bookingId)
+            };
+          }
+          return {
+            ...prev,
+            ...(payload.status ? { status: payload.status } : {}),
+            ...(payload.priority ? { priority: payload.priority } : {}),
+            ...(payload.updatedAt ? { updatedAt: payload.updatedAt } : {})
+          };
+        });
+      }
+    };
+
+    WebSocketService.on('connect', onConnect);
+    WebSocketService.on('disconnect', onDisconnect);
+    WebSocketService.on('support:ticket_created', onTicketCreated);
+    WebSocketService.on('support:ticket_updated', onTicketUpdated);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenTimer = setTimeout(() => {
+          pausedByVisibility = true;
+          setSupportLive(false);
+          WebSocketService.disconnect(false);
+        }, 30000);
+      } else {
+        if (hiddenTimer) {
+          clearTimeout(hiddenTimer);
+          hiddenTimer = null;
+        }
+        if (pausedByVisibility) {
+          pausedByVisibility = false;
+          WebSocketService.connect(token);
+          const openId = selectedTicketIdRef.current;
+          if (openId) {
+            DashboardAPIService.getSupportTicketDetails(openId)
+              .then((res) => {
+                if (res?.success && res.data && selectedTicketIdRef.current === openId) {
+                  setSelectedSupportTicket(res.data);
+                }
+              })
+              .catch(() => {});
+          }
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      if (hiddenTimer) clearTimeout(hiddenTimer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      WebSocketService.disconnect(true);
+      setSupportLive(false);
+    };
+  }, [activeTab]);
+
+  // Gentle 20s fallback poll ONLY when WebSocket is disconnected while a ticket thread is open & visible
+  useEffect(() => {
+    if (activeTab !== 'support' || !selectedSupportTicket?._id || supportLive) return;
+    const openId = String(selectedSupportTicket._id);
+
+    const interval = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      DashboardAPIService.getSupportTicketDetails(openId)
+        .then((res) => {
+          if (res?.success && res.data && selectedTicketIdRef.current === openId) {
+            setSelectedSupportTicket(res.data);
+          }
+        })
+        .catch(() => {});
+    }, 20000);
+
+    return () => clearInterval(interval);
+  }, [activeTab, selectedSupportTicket?._id, supportLive]);
 
   const openSupportTicketThread = async (ticket) => {
     setSelectedSupportTicket(ticket);
@@ -2966,6 +3124,12 @@ const AccountDashboard = () => {
                                 {selectedSupportTicket.ticketNumber || selectedSupportTicket._id.slice(-8)}
                               </span>
                               <StatusBadge status={selectedSupportTicket.status} />
+                              {supportLive && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-[#1F6A5B] border border-emerald-200/80">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#1F6A5B] animate-pulse" />
+                                  Live
+                                </span>
+                              )}
                             </div>
                             <h3 className="text-sm font-bold text-slate-900 mt-1">{selectedSupportTicket.subject}</h3>
                             {selectedSupportTicket.bookingId?.bookingReference && (

@@ -1441,6 +1441,15 @@ const getSupportTicketDetails = asyncErrorHandler(async (req, res) => {
   return ApiResponse.success(res, ticket, 'Support ticket details retrieved successfully');
 });
 
+function sanitizeTicketForCustomer(ticket) {
+  const obj = typeof ticket?.toObject === 'function' ? ticket.toObject() : { ...ticket };
+  delete obj.internalNotes;
+  if (Array.isArray(obj.responses)) {
+    obj.responses = obj.responses.filter((r) => !r.isInternal);
+  }
+  return obj;
+}
+
 const updateSupportTicket = asyncErrorHandler(async (req, res) => {
   const { ticketId } = req.params;
   const { status, priority, assignedTo, internalNotes } = req.body;
@@ -1485,6 +1494,32 @@ const updateSupportTicket = asyncErrorHandler(async (req, res) => {
     }
   }
 
+  try {
+    const io = req.app?.get('io');
+    if (io) {
+      const ownerId = ticket.userId?._id || ticket.userId;
+      io.to('admins').emit('support:ticket_updated', {
+        ticketId: String(ticket._id),
+        ticket: typeof ticket.toObject === 'function' ? ticket.toObject() : ticket,
+        status: ticket.status,
+        priority: ticket.priority,
+        updatedAt: ticket.updatedAt,
+        source: 'admin'
+      });
+      if (ownerId) {
+        io.to(`user:${String(ownerId)}`).emit('support:ticket_updated', {
+          ticketId: String(ticket._id),
+          status: ticket.status,
+          priority: ticket.priority,
+          updatedAt: ticket.updatedAt,
+          source: 'admin'
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[Socket] Failed to emit admin support update:', err.message);
+  }
+
   return ApiResponse.success(res, ticket, 'Support ticket updated successfully');
 });
 
@@ -1523,6 +1558,28 @@ const addTicketResponse = asyncErrorHandler(async (req, res) => {
     } catch (notifyErr) {
       console.warn('[Admin] Failed to send ticket response notification:', notifyErr.message);
     }
+  }
+
+  try {
+    const io = req.app?.get('io');
+    if (io) {
+      const ownerId = ticket.userId?._id || ticket.userId;
+      io.to('admins').emit('support:ticket_updated', {
+        ticketId: String(ticket._id),
+        ticket: typeof ticket.toObject === 'function' ? ticket.toObject() : ticket,
+        isInternal: Boolean(isInternal),
+        source: 'admin'
+      });
+      if (!isInternal && ownerId) {
+        io.to(`user:${String(ownerId)}`).emit('support:ticket_updated', {
+          ticketId: String(ticket._id),
+          ticket: sanitizeTicketForCustomer(ticket),
+          source: 'admin'
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('[Socket] Failed to emit admin ticket response:', err.message);
   }
 
   return ApiResponse.success(res, ticket, 'Response added successfully');
