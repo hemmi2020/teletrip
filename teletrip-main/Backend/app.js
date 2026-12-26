@@ -38,11 +38,14 @@ const { siteAccessGuard } = require('./middlewares/siteAccess.middleware');
 const { corsOriginValidator } = require('./config/cors.config');
 const { requestMetricsMiddleware, getLatencyStats } = require('./middlewares/requestMetrics.middleware');
 const { streamHeroMedia } = require('./services/heroMedia.service');
+const { initSentry } = require('./config/sentry.config');
+const { isRedisReady, redisGetJson, redisSetJson } = require('./config/redis.config');
 require('./models/blacklistToken.model');
 require('./models/notification.model');
 require('./models/review.model');
 
 dotenv.config();
+initSentry();
 connectToDb();
 const app = express();
 
@@ -150,7 +153,9 @@ app.get('/health', (req, res) => {
         uptime: process.uptime(),
         environment: process.env.NODE_ENV || 'development',
         latency: getLatencyStats(),
-        version: '2026-12-26-v6'
+        redis: !process.env.REDIS_URL ? 'not_configured' : (isRedisReady() ? 'connected' : 'disconnected'),
+        sentry: Boolean(process.env.SENTRY_DSN),
+        version: '2026-12-26-v7'
     });
 });
 
@@ -161,11 +166,12 @@ app.use('/api/site-access', siteAccessRoutes);
 const SystemSettings = require('./models/systemsetting.model');
 app.get('/api/settings/whatsapp', async (req, res) => {
   try {
+    const cached = await redisGetJson('settings:whatsapp');
+    if (cached) return res.json({ success: true, data: cached });
     const doc = await SystemSettings.findOne({ key: 'whatsapp_settings' }).lean();
-    res.json({
-      success: true,
-      data: doc?.value || { enabled: false, phoneNumber: '', defaultMessage: '', businessName: 'Telitrip Support', greetingText: 'Chat with us on WhatsApp', position: 'bottom-right' }
-    });
+    const value = doc?.value || { enabled: false, phoneNumber: '', defaultMessage: '', businessName: 'Telitrip Support', greetingText: 'Chat with us on WhatsApp', position: 'bottom-right' };
+    await redisSetJson('settings:whatsapp', value, 120);
+    res.json({ success: true, data: value });
   } catch (err) {
     res.json({ success: true, data: { enabled: false } });
   }
@@ -173,8 +179,12 @@ app.get('/api/settings/whatsapp', async (req, res) => {
 
 app.get('/api/settings/hero', async (req, res) => {
   try {
+    const cached = await redisGetJson('settings:hero');
+    if (cached !== null) return res.json({ success: true, data: cached });
     const doc = await SystemSettings.findOne({ key: 'hero_settings' }).lean();
-    res.json({ success: true, data: doc?.value || null });
+    const value = doc?.value || null;
+    if (value) await redisSetJson('settings:hero', value, 120);
+    res.json({ success: true, data: value });
   } catch (err) {
     res.json({ success: true, data: null });
   }
@@ -186,8 +196,12 @@ app.get('/api/settings/hero/media/:id', (req, res) => {
 
 app.get('/api/settings/announcement', async (req, res) => {
   try {
+    const cached = await redisGetJson('settings:announcement');
+    if (cached) return res.json({ success: true, data: cached });
     const doc = await SystemSettings.findOne({ key: 'announcement_settings' }).lean();
-    res.json({ success: true, data: doc?.value || { enabled: false } });
+    const value = doc?.value || { enabled: false };
+    await redisSetJson('settings:announcement', value, 120);
+    res.json({ success: true, data: value });
   } catch (err) {
     res.json({ success: true, data: { enabled: false } });
   }
@@ -195,7 +209,10 @@ app.get('/api/settings/announcement', async (req, res) => {
 
 const { getBookingPolicySettings } = require('./utils/bookingRules.util');
 app.get('/api/settings/booking-policy', async (req, res) => {
+  const cached = await redisGetJson('settings:booking_policy');
+  if (cached) return res.json({ success: true, data: cached });
   const policy = await getBookingPolicySettings();
+  await redisSetJson('settings:booking_policy', policy, 120);
   res.json({ success: true, data: policy });
 });
 

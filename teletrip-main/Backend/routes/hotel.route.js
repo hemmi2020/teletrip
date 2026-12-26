@@ -14,6 +14,7 @@ const User = require('../models/user.model');
 const MarkupEngine = require('../services/markupEngine.service');
 const PricingEngine = require('../services/pricingEngine.service');
 const { hotelbedsBreaker, withHotelbedsBreaker } = require('../utils/hotelbedsCircuitBreaker.util');
+const { redisGetJson, redisSetJson } = require('../config/redis.config');
 
 async function resolveUserOverrideDaysFromReq(req) {
     try {
@@ -628,6 +629,30 @@ router.post('/hotels/search', authUser, async (req, res) => {
             }
         }
 
+        // Check Redis cache before calling Hotelbeds (fails open if REDIS_URL is unset)
+        const searchHash = crypto
+            .createHash('sha256')
+            .update(JSON.stringify({
+                stay: searchBody.stay,
+                occupancies: searchBody.occupancies,
+                destination: searchBody.destination,
+                geolocation: searchBody.geolocation,
+                hotels: searchBody.hotels,
+                sourceMarket: searchBody.sourceMarket,
+                filter: searchBody.filter
+            }))
+            .digest('hex');
+        const redisSearchKey = `hotels:search:${searchHash}`;
+        const cachedSearch = await redisGetJson(redisSearchKey);
+        if (cachedSearch) {
+            return res.json({
+                success: true,
+                data: cachedSearch,
+                cached: true,
+                cacheSource: 'redis'
+            });
+        }
+
         const agent = getMTLSAgent();
         const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/hotels`, {
             method: 'POST',
@@ -687,6 +712,10 @@ router.post('/hotels/search', authUser, async (req, res) => {
             await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
         }
 
+        if (Array.isArray(data?.hotels?.hotels) && data.hotels.hotels.length > 0) {
+            redisSetJson(redisSearchKey, data, 300).catch(() => {});
+        }
+
         res.json({
             success: true,
             data: data
@@ -729,6 +758,30 @@ router.post('/hotels/search-auth', authUser, async (req, res) => {
                     searchBody.destination = { code: 'DXB' };
                 }
             }
+        }
+
+        // Check Redis cache before calling Hotelbeds (fails open if REDIS_URL is unset)
+        const searchHash = crypto
+            .createHash('sha256')
+            .update(JSON.stringify({
+                stay: searchBody.stay,
+                occupancies: searchBody.occupancies,
+                destination: searchBody.destination,
+                geolocation: searchBody.geolocation,
+                hotels: searchBody.hotels,
+                sourceMarket: searchBody.sourceMarket,
+                filter: searchBody.filter
+            }))
+            .digest('hex');
+        const redisSearchKey = `hotels:search:${searchHash}`;
+        const cachedSearch = await redisGetJson(redisSearchKey);
+        if (cachedSearch) {
+            return res.json({
+                success: true,
+                data: cachedSearch,
+                cached: true,
+                cacheSource: 'redis'
+            });
         }
 
         const url = `${baseUrl}/hotel-api/1.0/hotels`;
@@ -789,6 +842,10 @@ router.post('/hotels/search-auth', authUser, async (req, res) => {
 
         if (data && data.hotel) {
             await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
+        }
+
+        if (Array.isArray(data?.hotels?.hotels) && data.hotels.hotels.length > 0) {
+            redisSetJson(redisSearchKey, data, 300).catch(() => {});
         }
 
         res.json({

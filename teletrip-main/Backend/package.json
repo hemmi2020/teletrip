@@ -17,6 +17,7 @@
   },
   "type": "commonjs",
   "dependencies": {
+    "@sentry/node": "^11.29.0",
     "agenda": "^5.0.0",
     "axios": "^1.6.2",
     "bcrypt": "^6.0.0",

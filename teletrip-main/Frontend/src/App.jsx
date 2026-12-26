@@ -6,6 +6,7 @@ import AnnouncementBar from './components/AnnouncementBar';
 import PushOptInBanner from './components/PushOptInBanner';
 import { HelmetProvider } from 'react-helmet-async';
 import { CurrencyProvider } from './context/CurrencyContext';
+import { captureFrontendException } from './utils/sentry';
 
 // Core eager pages
 import Home from './Home';
@@ -60,6 +61,7 @@ class ErrorBoundary extends React.Component {
 
   componentDidCatch(error, errorInfo) {
     console.error('Error caught by boundary:', error, errorInfo);
+    captureFrontendException(error, errorInfo);
     if (
       error?.message?.includes('dynamically imported module') ||
       error?.name === 'ChunkLoadError'

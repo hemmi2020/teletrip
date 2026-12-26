@@ -1,6 +1,7 @@
 const logger = require('../utils/logger.util');
 const ApiResponse = require('../utils/response.util');
 const { redactSensitive, isSensitiveKey } = require('../utils/querySanitizer.util');
+const { captureBackendException } = require('../config/sentry.config');
 
 function escapeHtmlAttr(value) {
   return String(value ?? '')
@@ -93,6 +94,14 @@ const globalErrorHandler = (error, req, res, next) => {
   if (error.statusCode === 429) {
     return ApiResponse.error(res, 'Too many requests. Please try again later.', 429);
   }
+
+  // Report unexpected 5xx errors to Sentry (no-op if SENTRY_DSN is unset)
+  captureBackendException(error, {
+    requestId,
+    method: req.method,
+    url: req.url,
+    userId: req.user?.id || req.user?._id
+  });
 
   // Default error response
   const isDevelopment = process.env.NODE_ENV === 'development';

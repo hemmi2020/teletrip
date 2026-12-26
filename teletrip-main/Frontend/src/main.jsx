@@ -2,6 +2,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "../src/App.css";
 import App from "./App.jsx";
+import { initFrontendSentry } from "./utils/sentry";
+
+initFrontendSentry();
 
 // Handle Vite dynamic import / chunk loading errors after new deployment
 window.addEventListener("vite:preloadError", () => {
