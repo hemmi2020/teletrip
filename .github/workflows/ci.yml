@@ -24,7 +24,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: teletrip-main/Frontend/package-lock.json
-      - run: npm ci --legacy-peer-deps
+      - run: npm install --legacy-peer-deps
       - run: npm run build
 
   backend-check:
@@ -38,7 +38,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: teletrip-main/Backend/package-lock.json
-      - run: npm ci --legacy-peer-deps
-      - run: node -c app.js && node -c server.js
+      - name: Check syntax across backend JS files
+        run: |
+          node -c app.js
+          node -c server.js
+          find routes controllers services middlewares models utils -name '*.js' -print0 | xargs -0 -n1 node -c
