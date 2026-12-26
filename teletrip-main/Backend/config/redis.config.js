@@ -78,11 +78,15 @@ async function redisGetJson(key) {
   }
 }
 
-async function redisSetJson(key, value, ttlSeconds = 120) {
+async function redisSetJson(key, value, ttlSeconds = 120, maxBytes = 4 * 1024 * 1024) {
   const client = getRedisClient();
   if (!client || !redisReady) return false;
   try {
-    await client.set(key, JSON.stringify(value), 'EX', Math.max(1, Number(ttlSeconds) || 120));
+    const payload = JSON.stringify(value);
+    if (Buffer.byteLength(payload, 'utf8') > maxBytes) {
+      return false;
+    }
+    await client.set(key, payload, 'EX', Math.max(1, Number(ttlSeconds) || 120));
     return true;
   } catch {
     return false;

@@ -1173,7 +1173,7 @@ const HotelSearchResults = () => {
               isAuthenticated = true;
             } else if (hotelResponse.status === 401 || hotelResponse.status === 403) {
               throw new Error('Please sign in with an authorized account to search and book hotels.');
-            } else {
+            } else if (hotelResponse.status === 404) {
               hotelResponse = await fetch(searchEndpoint, {
                 method: "POST",
                 headers: {
@@ -1185,14 +1185,7 @@ const HotelSearchResults = () => {
             }
           } catch (authErr) {
             if (authErr?.message?.includes('sign in')) throw authErr;
-            hotelResponse = await fetch(searchEndpoint, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-              },
-              body: JSON.stringify(searchBody),
-            });
+            throw authErr;
           }
         } else {
           hotelResponse = await fetch(searchEndpoint, {

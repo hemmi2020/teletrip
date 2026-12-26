@@ -4,7 +4,7 @@
   "description": "",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
+    "start": "node --max-old-space-size=384 server.js",
     "dev": "nodemon --security-revert=CVE-2023-46809 app.js",
     "test": "jest --watchAll",
     "test:coverage": "jest --coverage",

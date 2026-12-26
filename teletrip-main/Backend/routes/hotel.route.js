@@ -16,6 +16,21 @@ const PricingEngine = require('../services/pricingEngine.service');
 const { hotelbedsBreaker, withHotelbedsBreaker } = require('../utils/hotelbedsCircuitBreaker.util');
 const { redisGetJson, redisSetJson } = require('../config/redis.config');
 
+// Coalesce concurrent identical Hotelbeds availability searches to prevent OOM spikes
+const inFlightHotelSearches = new Map();
+
+function applyDefaultSearchCap(searchBody) {
+    if (!searchBody || searchBody.hotels) return searchBody;
+    if (searchBody.filter && searchBody.filter.maxHotels !== undefined && searchBody.filter.maxHotels !== null) {
+        return searchBody;
+    }
+    searchBody.filter = {
+        maxHotels: 150,
+        ...(searchBody.filter || {})
+    };
+    return searchBody;
+}
+
 async function resolveUserOverrideDaysFromReq(req) {
     try {
         let userDoc = req.user;
@@ -629,6 +644,9 @@ router.post('/hotels/search', authUser, async (req, res) => {
             }
         }
 
+        // Cap large destination/geo searches (e.g. Dubai) to protect Render's 512MB RAM limit
+        applyDefaultSearchCap(searchBody);
+
         // Check Redis cache before calling Hotelbeds (fails open if REDIS_URL is unset)
         const searchHash = crypto
             .createHash('sha256')
@@ -653,72 +671,98 @@ router.post('/hotels/search', authUser, async (req, res) => {
             });
         }
 
-        const agent = getMTLSAgent();
-        const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/hotels`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Api-key': creds.apiKey,
-                'X-Signature': signature,
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip'
-            },
-            body: JSON.stringify(searchBody),
-            timeout: 30000,
-            ...(agent && { agent })
-        }, 30000);
+        let searchPromise = inFlightHotelSearches.get(redisSearchKey);
+        const isInitiator = !searchPromise;
+        if (!searchPromise) {
+            searchPromise = (async () => {
+                const agent = getMTLSAgent();
+                const response = await fetchWithTimeout(`${baseUrl}/hotel-api/1.0/hotels`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Api-key': creds.apiKey,
+                        'X-Signature': signature,
+                        'Accept': 'application/json',
+                        'Accept-Encoding': 'gzip'
+                    },
+                    body: JSON.stringify(searchBody),
+                    timeout: 30000,
+                    ...(agent && { agent })
+                }, 30000);
 
-        const responseText = await response.text();
-        if (!response.ok) {
-            console.error('Hotelbeds API Error:', response.status, responseText);
-            return sendHbxHttpError(res, response.status, responseText, 'Failed to fetch hotels');
-        }
-
-        const data = safeJsonParse(responseText);
-        if (!data) {
-            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
-        }
-
-        // Log for certification
-        addLog({
-            step: 'Availability',
-            request: {
-                method: 'POST',
-                url: `${baseUrl}/hotel-api/1.0/hotels`,
-                headers: { 'Content-Type': 'application/json', 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
-                body: searchBody
-            },
-            response: {
-                status: response.status,
-                body: {
-                    auditData: data.auditData,
-                    hotels: {
-                        total: data.hotels?.total,
-                        checkIn: data.hotels?.checkIn,
-                        checkOut: data.hotels?.checkOut,
-                        hotels: (data.hotels?.hotels || []).slice(0, 5)
-                    }
+                const responseText = await response.text();
+                if (!response.ok) {
+                    console.error('Hotelbeds API Error:', response.status, responseText);
+                    return { error: true, status: response.status, responseText };
                 }
+
+                const data = safeJsonParse(responseText);
+                if (!data) {
+                    return { error: true, status: 502, directJson: { success: false, error: 'Invalid response received from hotel supplier' } };
+                }
+
+                // Log for certification
+                addLog({
+                    step: 'Availability',
+                    request: {
+                        method: 'POST',
+                        url: `${baseUrl}/hotel-api/1.0/hotels`,
+                        headers: { 'Content-Type': 'application/json', 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
+                        body: searchBody
+                    },
+                    response: {
+                        status: response.status,
+                        body: {
+                            auditData: data.auditData,
+                            hotels: {
+                                total: data.hotels?.total,
+                                checkIn: data.hotels?.checkIn,
+                                checkOut: data.hotels?.checkOut,
+                                hotels: (data.hotels?.hotels || []).slice(0, 5)
+                            }
+                        }
+                    }
+                });
+
+                const userOverrideDays = await resolveUserOverrideDaysFromReq(req);
+                if (data.hotels && data.hotels.hotels) {
+                    data.hotels.hotels = await enhanceHotelsWithContent(data.hotels.hotels);
+                    await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
+                }
+
+                if (data && data.hotel) {
+                    await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
+                }
+
+                if (Array.isArray(data?.hotels?.hotels) && data.hotels.hotels.length > 0) {
+                    redisSetJson(redisSearchKey, data, 300).catch(() => {});
+                }
+
+                return { error: false, data };
+            })();
+            inFlightHotelSearches.set(redisSearchKey, searchPromise);
+        }
+
+        let result;
+        try {
+            result = await searchPromise;
+        } finally {
+            if (isInitiator) {
+                inFlightHotelSearches.delete(redisSearchKey);
             }
-        });
-
-        const userOverrideDays = await resolveUserOverrideDaysFromReq(req);
-        if (data.hotels && data.hotels.hotels) {
-            data.hotels.hotels = await enhanceHotelsWithContent(data.hotels.hotels);
-            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
         }
 
-        if (data && data.hotel) {
-            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
-        }
-
-        if (Array.isArray(data?.hotels?.hotels) && data.hotels.hotels.length > 0) {
-            redisSetJson(redisSearchKey, data, 300).catch(() => {});
+        if (result.error) {
+            if (result.directJson) {
+                return res.status(result.status).json(result.directJson);
+            }
+            return sendHbxHttpError(res, result.status, result.responseText, 'Failed to fetch hotels');
         }
 
         res.json({
             success: true,
-            data: data
+            data: result.data,
+            ...(isInitiator ? {} : { coalesced: true })
         });
 
     } catch (error) {
@@ -760,6 +804,9 @@ router.post('/hotels/search-auth', authUser, async (req, res) => {
             }
         }
 
+        // Cap large destination/geo searches (e.g. Dubai) to protect Render's 512MB RAM limit
+        applyDefaultSearchCap(searchBody);
+
         // Check Redis cache before calling Hotelbeds (fails open if REDIS_URL is unset)
         const searchHash = crypto
             .createHash('sha256')
@@ -784,73 +831,99 @@ router.post('/hotels/search-auth', authUser, async (req, res) => {
             });
         }
 
-        const url = `${baseUrl}/hotel-api/1.0/hotels`;
-        const agent = getMTLSAgent();
-        const response = await fetchWithTimeout(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Api-key': creds.apiKey,
-                'X-Signature': signature,
-                'Accept': 'application/json',
-                'Accept-Encoding': 'gzip'
-            },
-            body: JSON.stringify(searchBody),
-            timeout: 30000,
-            ...(agent && { agent })
-        }, 30000);
+        let searchPromise = inFlightHotelSearches.get(redisSearchKey);
+        const isInitiator = !searchPromise;
+        if (!searchPromise) {
+            searchPromise = (async () => {
+                const url = `${baseUrl}/hotel-api/1.0/hotels`;
+                const agent = getMTLSAgent();
+                const response = await fetchWithTimeout(url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Api-key': creds.apiKey,
+                        'X-Signature': signature,
+                        'Accept': 'application/json',
+                        'Accept-Encoding': 'gzip'
+                    },
+                    body: JSON.stringify(searchBody),
+                    timeout: 30000,
+                    ...(agent && { agent })
+                }, 30000);
 
-        const responseText = await response.text();
-        if (!response.ok) {
-            console.error('Hotelbeds API Error:', response.status, responseText);
-            return sendHbxHttpError(res, response.status, responseText, 'Failed to fetch hotels');
-        }
-
-        const data = safeJsonParse(responseText);
-        if (!data) {
-            return res.status(502).json({ success: false, error: 'Invalid response received from hotel supplier' });
-        }
-
-        // Log for certification (store first 3 hotels with full details for certification)
-        addLog({
-            step: 'Availability',
-            request: {
-                method: 'POST',
-                url,
-                headers: { 'Content-Type': 'application/json', 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
-                body: searchBody
-            },
-            response: {
-                status: response.status,
-                body: {
-                    auditData: data.auditData,
-                    hotels: {
-                        total: data.hotels?.total,
-                        checkIn: data.hotels?.checkIn,
-                        checkOut: data.hotels?.checkOut,
-                        hotels: (data.hotels?.hotels || []).slice(0, 3)
-                    }
+                const responseText = await response.text();
+                if (!response.ok) {
+                    console.error('Hotelbeds API Error:', response.status, responseText);
+                    return { error: true, status: response.status, responseText };
                 }
+
+                const data = safeJsonParse(responseText);
+                if (!data) {
+                    return { error: true, status: 502, directJson: { success: false, error: 'Invalid response received from hotel supplier' } };
+                }
+
+                // Log for certification (store first 3 hotels with full details for certification)
+                addLog({
+                    step: 'Availability',
+                    request: {
+                        method: 'POST',
+                        url,
+                        headers: { 'Content-Type': 'application/json', 'Api-key': creds.apiKey, 'X-Signature': signature, 'Accept': 'application/json', 'Accept-Encoding': 'gzip' },
+                        body: searchBody
+                    },
+                    response: {
+                        status: response.status,
+                        body: {
+                            auditData: data.auditData,
+                            hotels: {
+                                total: data.hotels?.total,
+                                checkIn: data.hotels?.checkIn,
+                                checkOut: data.hotels?.checkOut,
+                                hotels: (data.hotels?.hotels || []).slice(0, 3)
+                            }
+                        }
+                    }
+                });
+
+                const userOverrideDays = await resolveUserOverrideDaysFromReq(req);
+                if (data.hotels && data.hotels.hotels) {
+                    data.hotels.hotels = await enhanceHotelsWithContent(data.hotels.hotels);
+                    await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
+                }
+
+                if (data && data.hotel) {
+                    await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
+                }
+
+                if (Array.isArray(data?.hotels?.hotels) && data.hotels.hotels.length > 0) {
+                    redisSetJson(redisSearchKey, data, 300).catch(() => {});
+                }
+
+                return { error: false, data };
+            })();
+            inFlightHotelSearches.set(redisSearchKey, searchPromise);
+        }
+
+        let result;
+        try {
+            result = await searchPromise;
+        } finally {
+            if (isInitiator) {
+                inFlightHotelSearches.delete(redisSearchKey);
             }
-        });
-
-        const userOverrideDays = await resolveUserOverrideDaysFromReq(req);
-        if (data.hotels && data.hotels.hotels) {
-            data.hotels.hotels = await enhanceHotelsWithContent(data.hotels.hotels);
-            await PricingEngine.processHotelsList(data.hotels.hotels, req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
         }
 
-        if (data && data.hotel) {
-            await PricingEngine.processHotelsList([data.hotel], req.body.destination?.name || req.body.destination?.code || '', { userOverrideDaysBeforeSupplier: userOverrideDays });
-        }
-
-        if (Array.isArray(data?.hotels?.hotels) && data.hotels.hotels.length > 0) {
-            redisSetJson(redisSearchKey, data, 300).catch(() => {});
+        if (result.error) {
+            if (result.directJson) {
+                return res.status(result.status).json(result.directJson);
+            }
+            return sendHbxHttpError(res, result.status, result.responseText, 'Failed to fetch hotels');
         }
 
         res.json({
             success: true,
-            data: data
+            data: result.data,
+            ...(isInitiator ? {} : { coalesced: true })
         });
 
     } catch (error) {
