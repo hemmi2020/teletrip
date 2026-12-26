@@ -1216,8 +1216,110 @@ const getMySupportTickets = asyncErrorHandler(async (req, res) => {
   };
 
   const tickets = await SupportTicket.paginate(query, options);
+  if (tickets && Array.isArray(tickets.docs)) {
+    tickets.docs = tickets.docs.map((doc) => {
+      const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+      delete obj.internalNotes;
+      if (Array.isArray(obj.responses)) {
+        obj.responses = obj.responses.filter((r) => !r.isInternal);
+      }
+      return obj;
+    });
+  }
   
   return ApiResponse.success(res, tickets, 'Support tickets retrieved successfully');
+});
+
+const getMySupportTicketDetails = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
+  const { ticketId } = req.params;
+
+  const ticket = await SupportTicket.findOne({ _id: ticketId, userId }).populate([
+    { path: 'bookingId', select: 'bookingReference status bookingType hotelBooking.hotelName hotelBooking.checkIn hotelBooking.checkOut pricing.totalAmount payment.status' },
+    { path: 'responses.userId', model: userModel, select: 'fullname email role' }
+  ]);
+
+  if (!ticket) {
+    return ApiResponse.error(res, 'Support ticket not found', 404);
+  }
+
+  const obj = typeof ticket.toObject === 'function' ? ticket.toObject() : { ...ticket };
+  delete obj.internalNotes;
+  if (Array.isArray(obj.responses)) {
+    obj.responses = obj.responses.filter((r) => !r.isInternal);
+  }
+
+  return ApiResponse.success(res, obj, 'Support ticket details retrieved successfully');
+});
+
+const addMySupportTicketResponse = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
+  const { ticketId } = req.params;
+  const message = String(req.body?.message || '').trim();
+
+  if (!message || message.length > 2000) {
+    return ApiResponse.error(res, 'Message is required (1-2000 characters)', 400);
+  }
+
+  const ticket = await SupportTicket.findOne({ _id: ticketId, userId });
+  if (!ticket) {
+    return ApiResponse.error(res, 'Support ticket not found', 404);
+  }
+
+  ticket.responses.push({
+    userId,
+    message,
+    isInternal: false,
+    createdAt: new Date()
+  });
+  ticket.lastResponseAt = new Date();
+  ticket.lastResponseBy = userId;
+  if (ticket.status === 'resolved' || ticket.status === 'closed') {
+    ticket.status = 'open';
+    ticket.closedAt = undefined;
+    ticket.closedBy = undefined;
+  }
+
+  await ticket.save();
+  await ticket.populate([
+    { path: 'bookingId', select: 'bookingReference status bookingType hotelBooking.hotelName hotelBooking.checkIn hotelBooking.checkOut pricing.totalAmount payment.status' },
+    { path: 'responses.userId', model: userModel, select: 'fullname email role' }
+  ]);
+
+  const obj = typeof ticket.toObject === 'function' ? ticket.toObject() : { ...ticket };
+  delete obj.internalNotes;
+  if (Array.isArray(obj.responses)) {
+    obj.responses = obj.responses.filter((r) => !r.isInternal);
+  }
+
+  return ApiResponse.success(res, obj, 'Reply sent successfully');
+});
+
+const updateMySupportTicketStatus = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
+  const { ticketId } = req.params;
+  const status = String(req.body?.status || '').toLowerCase();
+
+  if (!['closed', 'open'].includes(status)) {
+    return ApiResponse.error(res, 'Status must be either open or closed', 400);
+  }
+
+  const ticket = await SupportTicket.findOne({ _id: ticketId, userId });
+  if (!ticket) {
+    return ApiResponse.error(res, 'Support ticket not found', 404);
+  }
+
+  ticket.status = status;
+  if (status === 'closed') {
+    ticket.closedAt = new Date();
+    ticket.closedBy = userId;
+  } else {
+    ticket.closedAt = undefined;
+    ticket.closedBy = undefined;
+  }
+
+  await ticket.save();
+  return ApiResponse.success(res, { _id: ticket._id, status: ticket.status }, 'Ticket status updated');
 });
 
 // ========== ANALYTICS & INSIGHTS ==========
@@ -1466,6 +1568,9 @@ module.exports = {
   createReview,
   createSupportTicket,
   getMySupportTickets,
+  getMySupportTicketDetails,
+  addMySupportTicketResponse,
+  updateMySupportTicketStatus,
   getTravelInsights,
   exportUserData,
   deleteAccount,

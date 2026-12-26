@@ -437,6 +437,33 @@ router.get('/support/tickets',
   userDashboardController.getMySupportTickets
 );
 
+router.get('/support/tickets/:ticketId',
+  authUser,
+  [param('ticketId').isMongoId().withMessage('Valid ticket ID required')],
+  validateRequest,
+  userDashboardController.getMySupportTicketDetails
+);
+
+router.post('/support/tickets/:ticketId/responses',
+  authUser,
+  [
+    param('ticketId').isMongoId().withMessage('Valid ticket ID required'),
+    body('message').isString().trim().isLength({ min: 1, max: 2000 }).withMessage('Message must be 1-2000 characters')
+  ],
+  validateRequest,
+  userDashboardController.addMySupportTicketResponse
+);
+
+router.patch('/support/tickets/:ticketId/status',
+  authUser,
+  [
+    param('ticketId').isMongoId().withMessage('Valid ticket ID required'),
+    body('status').isIn(['open', 'closed']).withMessage('Status must be open or closed')
+  ],
+  validateRequest,
+  userDashboardController.updateMySupportTicketStatus
+);
+
 // ========== ANALYTICS & INSIGHTS ==========
 /**
  * @route   GET /api/v1/user/insights/travel

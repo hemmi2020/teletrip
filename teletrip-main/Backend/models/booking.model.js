@@ -46,6 +46,24 @@ const bookingSchema = new mongoose.Schema({
     required: true,
     index: true // Index for user-based queries
   },
+
+  createdByAdmin: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'user',
+    default: null
+  },
+
+  assignedByAdmin: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'user',
+    default: null
+  },
+
+  bookingSource: {
+    type: String,
+    enum: ['customer_web', 'admin_on_behalf', 'admin_manual'],
+    default: 'customer_web'
+  },
   
   bookingType: {
     type: String,

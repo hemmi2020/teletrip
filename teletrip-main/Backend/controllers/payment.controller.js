@@ -2507,8 +2507,28 @@ module.exports.extractHBLData = (req, res) => {
 };
 
 module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
-  const { bookingData, userData, bookingId, currencyConversion, quoteId } = req.body;
-  const userId = req.user._id;
+  const { bookingData, userData, bookingId, currencyConversion, quoteId, adminSettlementMode, sendCustomerEmail } = req.body;
+  const onBehalfUserId = req.headers['x-admin-on-behalf-user'];
+  const isAdminCaller = ['admin', 'super_admin'].includes(req.user?.role);
+  let isAdminOnBehalf = false;
+  let effectiveUser = req.user;
+  let userId = req.user._id;
+
+  if (onBehalfUserId && isAdminCaller) {
+    if (!mongoose.Types.ObjectId.isValid(onBehalfUserId)) {
+      return ApiResponse.error(res, 'Invalid on-behalf user ID', 400);
+    }
+    const targetUser = await userModel.findById(onBehalfUserId);
+    if (!targetUser) {
+      return ApiResponse.error(res, 'Target customer account not found', 404);
+    }
+    isAdminOnBehalf = true;
+    effectiveUser = targetUser;
+    userId = targetUser._id;
+  }
+
+  const settleAsPaid = isAdminOnBehalf && adminSettlementMode === 'paid';
+  const shouldEmailCustomer = sendCustomerEmail !== false;
 
   if (!userData || !userData.email || !userData.firstName) {
     return ApiResponse.error(res, 'Invalid user data - email and name required', 400);
@@ -2554,11 +2574,11 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     }
   }
 
-  // Enforce dynamic per-user/global restrictions for Pay-on-Site (free-cancellation) bookings
+  // Enforce dynamic per-user/global restrictions for Pay-on-Site (admin on-behalf bypasses limits)
   const globalPolicy = await getBookingPolicySettings();
-  const userPolicy = getEffectiveUserBookingPolicy(req.user, globalPolicy);
+  const userPolicy = getEffectiveUserBookingPolicy(effectiveUser, globalPolicy);
 
-  if (globalPolicy.requireEmailVerificationForPayOnSite && !req.user.isEmailVerified) {
+  if (!isAdminOnBehalf && globalPolicy.requireEmailVerificationForPayOnSite && !effectiveUser.isEmailVerified) {
     return ApiResponse.error(
       res,
       'Please verify your email address via OTP in your Dashboard before making a Pay-on-Site reservation.',
@@ -2566,7 +2586,7 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     );
   }
 
-  if (!userPolicy.payOnSiteAllowed) {
+  if (!isAdminOnBehalf && !userPolicy.payOnSiteAllowed) {
     return ApiResponse.error(
       res,
       userPolicy.restrictionNote || 'Pay-on-Site / free-cancellation reservations are disabled for your account. Please pay online or contact support.',
@@ -2594,7 +2614,7 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
       totalPkr: preloadedQuote?.totalPkr || bookingRecord?.pricing?.totalAmount || 0,
     }
   );
-  if (cancellationInfo.isNrf) {
+  if (!isAdminOnBehalf && cancellationInfo.isNrf) {
     return ApiResponse.error(
       res,
       'Non-refundable (NRF) bookings require immediate online payment and cannot be reserved with Pay-on-Site.',
@@ -2610,8 +2630,8 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
   if (bookingRecord?._id) {
     unpaidFilter._id = { $ne: bookingRecord._id };
   }
-  const unpaidBookingsCount = await bookingModel.countDocuments(unpaidFilter);
-  if (unpaidBookingsCount >= userPolicy.maxUnpaidBookings) {
+  const unpaidBookingsCount = isAdminOnBehalf ? 0 : await bookingModel.countDocuments(unpaidFilter);
+  if (!isAdminOnBehalf && unpaidBookingsCount >= userPolicy.maxUnpaidBookings) {
     return ApiResponse.error(
       res,
       `You have reached the maximum limit of ${userPolicy.maxUnpaidBookings} unpaid booking${userPolicy.maxUnpaidBookings === 1 ? '' : 's'} per account. Please complete payment for your existing bookings or contact us for assistance.`,
@@ -2889,9 +2909,15 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
 
         newBooking = await Booking.create({
           user: userId,
+          ...(isAdminOnBehalf ? {
+            createdByAdmin: req.user._id,
+            assignedByAdmin: req.user._id,
+            bookingSource: 'admin_on_behalf'
+          } : {}),
           bookingType: bookingData.bookingType || 'hotel',
           bookingReference,
-          status: 'pending',
+          status: settleAsPaid ? 'confirmed' : 'pending',
+          ...(settleAsPaid ? { confirmedAt: new Date() } : {}),
           currencyConversion: resolvedConversion ? {
             ...resolvedConversion,
             originalCurrency: resolvedSupplierCurrency,
@@ -2958,8 +2984,9 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
           },
           payment: {
             method: 'pay_on_site',
-            status: 'pending',
-            paidAmount: 0
+            status: settleAsPaid ? 'completed' : 'pending',
+            paidAmount: settleAsPaid ? paymentAmount : 0,
+            ...(settleAsPaid ? { paidAt: new Date() } : {})
           },
           travelDates: {
             departureDate: checkInDate,
@@ -3091,7 +3118,7 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
       bookingId: newBooking._id,
       amount: paymentAmount,
       currency,
-      status: 'pending',
+      status: settleAsPaid ? 'completed' : 'pending',
       paymentMethod: 'pay_on_site',
       orderId,
       billing: {
@@ -3131,11 +3158,27 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     await payment.save();
     console.log('💾 Pay on Site payment record created:', paymentId);
 
+    if (isAdminOnBehalf) {
+      try {
+        const AdminActivity = require('../models/adminactivity.model');
+        await AdminActivity.create({
+          adminId: req.user._id,
+          action: 'booking_created_on_behalf',
+          targetType: 'booking',
+          targetId: newBooking._id,
+          details: `Created booking ${newBooking.bookingReference} on behalf of ${effectiveUser.email} (${settleAsPaid ? 'paid' : 'unpaid'})`
+        });
+      } catch (actErr) {
+        console.warn('[AdminOnBehalf] Activity log warning:', actErr.message);
+      }
+    }
+
     setImmediate(() => {
-      Promise.all([
-        notificationService.sendReservedBookingNotification(userData.email, newBooking, payment),
-        notificationService.sendAdminNewBookingAlert(newBooking)
-      ]).catch(err => console.warn('⚠️ Pay-later reservation email warning:', err.message));
+      const tasks = [notificationService.sendAdminNewBookingAlert(newBooking)];
+      if (shouldEmailCustomer) {
+        tasks.push(notificationService.sendReservedBookingNotification(userData.email, newBooking, payment));
+      }
+      Promise.all(tasks).catch(err => console.warn('⚠️ Pay-later reservation email warning:', err.message));
     });
 
     const checkInDate = bookingData.checkIn ? new Date(bookingData.checkIn) : null;

@@ -564,6 +564,42 @@ export class DashboardAPIService {
     }
   }
 
+  static async getSupportTicketDetails(ticketId) {
+    try {
+      const response = await apiClient.get(`/api/user/support/tickets/${ticketId}`);
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Failed to load ticket details'
+      };
+    }
+  }
+
+  static async replyToSupportTicket(ticketId, message) {
+    try {
+      const response = await apiClient.post(`/api/user/support/tickets/${ticketId}/responses`, { message });
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Failed to send reply'
+      };
+    }
+  }
+
+  static async updateSupportTicketStatus(ticketId, status) {
+    try {
+      const response = await apiClient.patch(`/api/user/support/tickets/${ticketId}/status`, { status });
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Failed to update ticket status'
+      };
+    }
+  }
+
   // ========== TRAVEL INSIGHTS ==========
   static async getTravelInsights(year) {
     try {

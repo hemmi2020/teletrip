@@ -6,6 +6,7 @@ import { SlideOutCart, AuthModal, useCart } from './CartSystem';
 import { UserDataContext } from './CartSystem';
 import BottomNavBar from './BottomNavBar';
 import HeaderSearchModal from './HeaderSearchModal';
+import { getOnBehalfUser, clearOnBehalfUser, getOnBehalfDisplayName } from '../utils/onBehalfSession';
 import { X, ShoppingCart, Phone, User, LogOut, Globe, MessageSquare, Search } from 'lucide-react';
 
 const Header = () => {
@@ -17,6 +18,16 @@ const Header = () => {
   const [isSearchModalOpen, setIsSearchModalOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [searchReachedHeader, setSearchReachedHeader] = useState(false);
+  const [onBehalfUser, setOnBehalfUserState] = useState(() => getOnBehalfUser());
+  useEffect(() => {
+    const sync = () => setOnBehalfUserState(getOnBehalfUser());
+    window.addEventListener('onBehalfChanged', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('onBehalfChanged', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
   const { user, setUser } = useContext(UserDataContext);
   const { getTotalItems, items: cartItems, getTotalPrice } = useCart();
 
@@ -131,7 +142,34 @@ const Header = () => {
           animation: headerPillBounceIn 800ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
         }
       `}</style>
-      <header className={headerClass} style={{ transition: 'padding 0.3s ease, top 0.2s ease', top: 'var(--announcement-h, 0px)' }}>
+      {onBehalfUser && (
+        <div
+          className="fixed left-0 right-0 z-[110] bg-[#0f172a] text-white px-3 sm:px-6 h-9 flex items-center justify-between gap-3 text-[11px] sm:text-xs shadow-sm"
+          style={{ top: 'var(--announcement-h, 0px)' }}
+        >
+          <span className="truncate font-medium">
+            Booking on behalf of: <strong className="text-blue-300">{getOnBehalfDisplayName(onBehalfUser)}</strong>{' '}
+            <span className="hidden sm:inline text-slate-300">({onBehalfUser.email})</span>
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigate('/admin/dashboard?tab=bookings')}
+              className="px-2.5 py-0.5 rounded-full bg-white/10 hover:bg-white/20 text-white font-semibold transition cursor-pointer"
+            >
+              Back to Admin
+            </button>
+            <button
+              type="button"
+              onClick={() => clearOnBehalfUser()}
+              className="px-2.5 py-0.5 rounded-full bg-red-500/80 hover:bg-red-500 text-white font-semibold transition cursor-pointer"
+            >
+              Exit
+            </button>
+          </div>
+        </div>
+      )}
+      <header className={headerClass} style={{ transition: 'padding 0.3s ease, top 0.2s ease', top: onBehalfUser ? 'calc(var(--announcement-h, 0px) + 36px)' : 'var(--announcement-h, 0px)' }}>
         <div
           data-testid="header-pill"
           className="header-pill-bounce pointer-events-auto w-full max-w-5xl flex items-center justify-between gap-3 py-2"

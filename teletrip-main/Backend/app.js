@@ -77,6 +77,7 @@ app.use(cors({
         'api-key',
         'Idempotency-Key',
         'X-Request-Id',
+        'X-Admin-On-Behalf-User',
         'Accept',
         'Origin'
     ]

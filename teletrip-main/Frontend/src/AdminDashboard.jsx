@@ -13,7 +13,7 @@ import {
   History, Tag, Percent, ExternalLink, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react';
 import logo from './images/Telitrip-Logo.png';
-import { getApiUrl } from './utils/apiConfig';
+import { getApiBaseUrl } from './utils/apiConfig';
 import { AdminDashboardAPI } from './services/adminApi';
 import {
 RevenueTrendChart,
@@ -84,6 +84,8 @@ import { Button } from './components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from './components/ui/sheet';
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from './components/ui/table';
 import BookingDetailSheet from './components/admin/BookingDetailSheet';
+import AdminCreateBookingModal from './components/admin/AdminCreateBookingModal';
+import SupportDetailSheet from './components/admin/SupportDetailSheet';
 import FullWidthBookingsTable from './components/admin/FullWidthBookingsTable';
 import FullWidthUsersTable from './components/admin/FullWidthUsersTable';
 import FullWidthHotelsTable from './components/admin/FullWidthHotelsTable';
@@ -234,6 +236,7 @@ const AdminDashboard = () => {
   const [modalType, setModalType] = useState(null);
   const [bookingManagementModal, setBookingManagementModal] = useState(null);
   const [voucherBooking, setVoucherBooking] = useState(null);
+  const [createBookingOpen, setCreateBookingOpen] = useState(false);
 
   // Bulk actions state
   const [selectedIds, setSelectedIds] = useState([]);
@@ -273,7 +276,7 @@ const AdminDashboard = () => {
   // Fetch live /health metrics (DB connectivity + rolling p95 latency)
   const fetchHealthMetrics = useCallback(async () => {
     try {
-      const res = await fetch(getApiUrl('/health'));
+      const res = await fetch(`${getApiBaseUrl()}/health`);
       const json = await res.json().catch(() => ({}));
       const dbOnline = json?.database === 'connected';
       const p95 = json?.latency?.p95Ms;
@@ -1442,6 +1445,7 @@ const AdminDashboard = () => {
           onDeselectAll={bulkHandlers.handleDeselectAll}
           onBulkAction={bulkHandlers.handleBulkAction}
           onRefresh={() => loadData()}
+          onCreateBooking={() => setCreateBookingOpen(true)}
         />
       );
     }
@@ -1619,11 +1623,24 @@ const AdminDashboard = () => {
         onClose={handleCloseModal} 
         hotel={selectedItem}
       />
-      <SupportTicketModal 
-        isOpen={modalType === 'support'} 
-        onClose={handleCloseModal} 
+      <SupportDetailSheet
+        open={modalType === 'support'}
         ticket={selectedItem}
-        onSendMessage={handleSendTicketMessage}
+        onOpenChange={(open) => { if (!open) handleCloseModal(); }}
+        onUpdated={() => loadData()}
+        onInspectBooking={(b) => {
+          handleCloseModal();
+          setInspectBookingTab('overview');
+          setInspectBooking(b);
+        }}
+        showToast={showToast}
+      />
+
+      <AdminCreateBookingModal
+        open={createBookingOpen}
+        onOpenChange={setCreateBookingOpen}
+        onCreated={() => loadData()}
+        showToast={showToast}
       />
 
       {/* Booking Voucher Modal */}

@@ -10,13 +10,13 @@ class WebSocketService {
   }
 
   connect(token) {
-    if (this.socket?.connected) return;
+    if (this.socket) return;
 
     this.socket = io(SOCKET_URL, {
       auth: { token },
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
       reconnection: true,
-      reconnectionDelay: 1000,
+      reconnectionDelay: 3000,
       reconnectionAttempts: 5
     });
 

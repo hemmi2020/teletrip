@@ -420,6 +420,56 @@ export const AdminDashboardAPI = {
     }
   },
 
+  // ========== ADMIN BOOK-ON-BEHALF, QUICK USER & REASSIGN ==========
+  getUsers: async (filters = {}) => {
+    try {
+      const params = new URLSearchParams(filters).toString();
+      const response = await adminApi.get(`/api/admin/users?${params}`);
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Failed to load users'
+      };
+    }
+  },
+
+  quickCreateUser: async (payload) => {
+    try {
+      const response = await adminApi.post('/api/admin/users/quick-create', payload);
+      return { success: true, data: response.data.data, existed: response.data.existed };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Failed to create customer account'
+      };
+    }
+  },
+
+  createManualBooking: async (payload) => {
+    try {
+      const response = await adminApi.post('/api/admin/bookings/manual', payload);
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Failed to create manual booking'
+      };
+    }
+  },
+
+  assignBookingUser: async (bookingId, payload) => {
+    try {
+      const response = await adminApi.patch(`/api/admin/bookings/${bookingId}/assign-user`, payload);
+      return { success: true, data: response.data.data };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Failed to reassign booking'
+      };
+    }
+  },
+
   // ========== ANALYTICS ==========
   getAnalytics: async (filters = {}) => {
     try {

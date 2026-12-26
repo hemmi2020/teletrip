@@ -624,6 +624,27 @@ router.post('/support/tickets/:ticketId/responses',
   adminDashboardController.addTicketResponse
 );
 
+// ========== ADMIN BOOK-ON-BEHALF, QUICK USER & REASSIGN ==========
+router.post('/users/quick-create',
+  ...requireAdmin,
+  adminDashboardController.quickCreateUser
+);
+
+router.post('/bookings/manual',
+  ...requireAdmin,
+  adminDashboardController.createManualBooking
+);
+
+router.patch('/bookings/:bookingId/assign-user',
+  ...requireAdmin,
+  [
+    param('bookingId').isMongoId().withMessage('Valid booking ID required'),
+    body('userId').isMongoId().withMessage('Valid user ID required')
+  ],
+  validateRequest,
+  adminDashboardController.assignBookingToUser
+);
+
 // ========== CREATE USER (CMS ONLY) ==========
 const AdminUserModel = require('../models/user.model');
 

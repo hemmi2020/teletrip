@@ -1430,8 +1430,8 @@ const getSupportTicketDetails = asyncErrorHandler(async (req, res) => {
   const ticket = await SupportTicket.findById(ticketId).populate([
     { path: 'userId', model: userModel, select: 'fullname email phone' },
     { path: 'assignedTo', model: userModel, select: 'fullname email' },
-    { path: 'bookingId', select: 'bookingReference hotelBooking' },
-    { path: 'responses.userId', model: userModel, select: 'fullname email' }
+    { path: 'bookingId', select: 'bookingReference bookingType status hotelBooking pricing payment guestInfo createdAt' },
+    { path: 'responses.userId', model: userModel, select: 'fullname email role' }
   ]);
 
   if (!ticket) {
@@ -1513,7 +1513,7 @@ const addTicketResponse = asyncErrorHandler(async (req, res) => {
 
   await ticket.populate([
     { path: 'userId', model: userModel, select: 'fullname email' },
-    { path: 'responses.userId', model: userModel, select: 'fullname email' }
+    { path: 'responses.userId', model: userModel, select: 'fullname email role' }
   ]);
 
   // Send notification to user if response is not internal (best-effort)
@@ -2719,6 +2719,286 @@ const updateBookingCancellationOverride = asyncErrorHandler(async (req, res) => 
 // Bulk Actions
 const bulkActions = require('./bulkActions.controller');
 
+// ========== ADMIN BOOK-ON-BEHALF, QUICK USER & REASSIGN ==========
+const quickCreateUser = asyncErrorHandler(async (req, res) => {
+  const { firstname, lastname = '', email, phone = '', sendWelcomeEmail = true } = req.body || {};
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanFirst = String(firstname || '').trim();
+  const cleanLast = String(lastname || '').trim();
+
+  if (!cleanEmail || !cleanFirst) {
+    return ApiResponse.error(res, 'First name and email are required', 400);
+  }
+
+  const existing = await userModel.findOne({ email: cleanEmail }).select('-password');
+  if (existing) {
+    return res.status(200).json({
+      success: true,
+      existed: true,
+      message: 'Existing customer account found',
+      data: existing
+    });
+  }
+
+  const crypto = require('crypto');
+  const tempPassword = crypto.randomBytes(12).toString('base64url');
+  const hashedPassword = await userModel.hashPassword(tempPassword);
+
+  const newUser = await userModel.create({
+    fullname: { firstname: cleanFirst, lastname: cleanLast },
+    email: cleanEmail,
+    phone: String(phone || '').trim(),
+    password: hashedPassword,
+    role: 'user',
+    status: 'active',
+    isEmailVerified: true
+  });
+
+  try {
+    await AdminActivity.create({
+      adminId: req.user._id || req.user.id,
+      action: 'user_quick_created',
+      targetType: 'user',
+      targetId: newUser._id,
+      details: `Quick-created customer account ${cleanEmail} during booking flow`
+    });
+  } catch { /* non-blocking */ }
+
+  if (sendWelcomeEmail) {
+    const baseFrontend = (process.env.FRONTEND_URL || 'https://www.telitrip.com').replace(/\/+$/, '');
+    emailService.sendEmail({
+      to: cleanEmail,
+      subject: 'Your Telitrip Account Has Been Created',
+      html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a">
+        <h2 style="margin-bottom:8px">Welcome to Telitrip, ${cleanFirst}!</h2>
+        <p>Our concierge team created an account for you so you can view, pay for, and manage your bookings online.</p>
+        <p><strong>Email:</strong> ${cleanEmail}<br/><strong>Temporary Password:</strong> <code>${tempPassword}</code></p>
+        <p><a href="${baseFrontend}/login" style="display:inline-block;padding:10px 20px;background:#0f172a;color:#fff;text-decoration:none;border-radius:999px;font-weight:bold">Sign In to Your Dashboard</a></p>
+        <p style="font-size:12px;color:#64748b">For security, please change your password after signing in.</p>
+      </div>`
+    }).catch((err) => console.warn('[QuickCreateUser] Welcome email warning:', err.message));
+  }
+
+  const safeUser = newUser.toObject();
+  delete safeUser.password;
+  return res.status(201).json({
+    success: true,
+    existed: false,
+    message: 'Customer account created successfully',
+    data: safeUser
+  });
+});
+
+const createManualBooking = asyncErrorHandler(async (req, res) => {
+  const {
+    userId,
+    bookingType = 'hotel',
+    hotelName,
+    destination = '',
+    roomName = 'Standard Room',
+    boardName = 'Room Only',
+    checkIn,
+    checkOut,
+    adults = 2,
+    children = 0,
+    roomsCount = 1,
+    totalAmountPKR,
+    paymentStatus = 'unpaid',
+    paymentMethod = 'pay_on_site',
+    supplierReference = '',
+    hotelConfirmationNumber = '',
+    cancellationDeadline = '',
+    isFreeCancellation = false,
+    specialRequests = '',
+    guestInfo = {},
+    sendEmail = true
+  } = req.body || {};
+
+  if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
+    return ApiResponse.error(res, 'Valid target customer userId is required', 400);
+  }
+  const targetUser = await userModel.findById(userId);
+  if (!targetUser) {
+    return ApiResponse.error(res, 'Target customer account not found', 404);
+  }
+  const cleanHotel = String(hotelName || '').trim();
+  const parsedAmount = Math.round(parseFloat(totalAmountPKR || 0));
+  if (!cleanHotel || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    return ApiResponse.error(res, 'Service/Hotel name and positive PKR amount are required', 400);
+  }
+
+  const checkInDate = checkIn ? new Date(checkIn) : new Date();
+  const checkOutDate = checkOut ? new Date(checkOut) : new Date(checkInDate.getTime() + 86400000);
+  const nights = Math.max(1, Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24)));
+  const isPaid = paymentStatus === 'paid';
+  const ref = String(supplierReference || '').trim() || `TT-MNL-${Date.now().toString().slice(-6)}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+
+  const primaryFirst = guestInfo.firstName || targetUser.fullname?.firstname || 'Guest';
+  const primaryLast = guestInfo.lastName || targetUser.fullname?.lastname || '';
+  const primaryEmail = guestInfo.email || targetUser.email;
+  const primaryPhone = guestInfo.phone || targetUser.phone || '';
+
+  const booking = await bookingModel.create({
+    user: targetUser._id,
+    createdByAdmin: req.user._id || req.user.id,
+    assignedByAdmin: req.user._id || req.user.id,
+    bookingSource: 'admin_manual',
+    bookingType: ['hotel', 'transfer', 'activity', 'flight', 'package'].includes(bookingType) ? bookingType : 'hotel',
+    bookingReference: ref,
+    status: isPaid ? 'confirmed' : 'pending',
+    confirmedAt: isPaid ? new Date() : undefined,
+    isFreeCancellation: Boolean(isFreeCancellation),
+    customerCancellationDeadline: cancellationDeadline ? new Date(cancellationDeadline) : undefined,
+    pricing: {
+      basePrice: parsedAmount,
+      totalAmount: parsedAmount,
+      currency: 'PKR',
+      taxes: 0,
+      fees: 0,
+      discounts: 0
+    },
+    currencyConversion: {
+      originalAmount: parsedAmount,
+      originalCurrency: 'PKR',
+      fromCurrency: 'PKR',
+      totalPKR: parsedAmount,
+      conversionDate: new Date()
+    },
+    hotelBooking: {
+      hotelName: cleanHotel,
+      destinationName: destination,
+      checkIn: checkInDate,
+      checkOut: checkOutDate,
+      nights,
+      confirmationNumber: String(supplierReference || '').trim() || null,
+      hotelConfirmationNumber: String(hotelConfirmationNumber || '').trim() || null,
+      currency: 'PKR',
+      remark: specialRequests || null,
+      hotelAddress: { city: destination, fullAddress: destination },
+      rooms: Array.from({ length: Math.max(1, parseInt(roomsCount, 10) || 1) }).map((_, idx) => ({
+        roomName: roomName || `Room ${idx + 1}`,
+        boardName: boardName || 'Room Only',
+        adults: Math.max(1, parseInt(adults, 10) || 2),
+        children: Math.max(0, parseInt(children, 10) || 0),
+        sellingPrice: Math.round(parsedAmount / Math.max(1, parseInt(roomsCount, 10) || 1)),
+        netPrice: Math.round(parsedAmount / Math.max(1, parseInt(roomsCount, 10) || 1)),
+        paymentType: isPaid ? 'AT_WEB' : 'AT_HOTEL',
+        rateClass: isFreeCancellation ? 'NOR' : 'NRF'
+      }))
+    },
+    guestInfo: {
+      primaryGuest: {
+        firstName: primaryFirst,
+        lastName: primaryLast,
+        email: primaryEmail,
+        phone: primaryPhone
+      },
+      totalGuests: {
+        adults: Math.max(1, parseInt(adults, 10) || 2),
+        children: Math.max(0, parseInt(children, 10) || 0),
+        infants: 0
+      }
+    },
+    payment: {
+      method: paymentMethod || 'pay_on_site',
+      status: isPaid ? 'completed' : 'pending',
+      paidAmount: isPaid ? parsedAmount : 0,
+      ...(isPaid ? { paidAt: new Date() } : {})
+    },
+    travelDates: {
+      departureDate: checkInDate,
+      returnDate: checkOutDate,
+      duration: nights
+    },
+    source: { platform: 'admin' }
+  });
+
+  try {
+    await AdminActivity.create({
+      adminId: req.user._id || req.user.id,
+      action: 'booking_created_manual',
+      targetType: 'booking',
+      targetId: booking._id,
+      details: `Created manual booking ${booking.bookingReference} (${cleanHotel}) for ${targetUser.email} — PKR ${parsedAmount.toLocaleString()} (${isPaid ? 'paid' : 'unpaid'})`
+    });
+  } catch { /* non-blocking */ }
+
+  if (sendEmail) {
+    const baseFrontend = (process.env.FRONTEND_URL || 'https://www.telitrip.com').replace(/\/+$/, '');
+    const actionUrl = isPaid ? `${baseFrontend}/account` : `${baseFrontend}/checkout?bookingId=${booking._id}`;
+    const actionLabel = isPaid ? 'View Booking & Voucher' : 'Complete Payment Now';
+    emailService.sendEmail({
+      to: targetUser.email,
+      subject: isPaid
+        ? `Booking Confirmed: ${booking.bookingReference} — ${cleanHotel}`
+        : `Booking Reserved: ${booking.bookingReference} — Payment Pending`,
+      html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a">
+        <h2 style="margin-bottom:8px">${isPaid ? 'Your Booking Is Confirmed' : 'Your Booking Has Been Reserved'}</h2>
+        <p>Hi ${primaryFirst}, our Telitrip team has added a booking to your account:</p>
+        <p><strong>Reference:</strong> ${booking.bookingReference}<br/>
+        <strong>Property / Service:</strong> ${cleanHotel}<br/>
+        <strong>Total Amount:</strong> PKR ${parsedAmount.toLocaleString()}<br/>
+        <strong>Status:</strong> ${isPaid ? 'Confirmed & Paid' : 'Pending Payment'}</p>
+        <p><a href="${actionUrl}" style="display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:999px;font-weight:bold">${actionLabel}</a></p>
+      </div>`
+    }).catch((err) => console.warn('[ManualBooking] Customer email warning:', err.message));
+  }
+
+  return ApiResponse.success(res, booking, 'Manual booking created and assigned to customer', 201);
+});
+
+const assignBookingToUser = asyncErrorHandler(async (req, res) => {
+  const { bookingId } = req.params;
+  const { userId, sendEmail = true, note = '' } = req.body || {};
+
+  if (!mongoose.Types.ObjectId.isValid(bookingId) || !mongoose.Types.ObjectId.isValid(userId)) {
+    return ApiResponse.error(res, 'Valid bookingId and userId are required', 400);
+  }
+
+  const [booking, targetUser] = await Promise.all([
+    bookingModel.findById(bookingId),
+    userModel.findById(userId)
+  ]);
+
+  if (!booking) return ApiResponse.error(res, 'Booking not found', 404);
+  if (!targetUser) return ApiResponse.error(res, 'Target user not found', 404);
+
+  const prevUserId = booking.user;
+  booking.user = targetUser._id;
+  booking.assignedByAdmin = req.user._id || req.user.id;
+  await booking.save();
+
+  // Keep linked payments aligned with reassigned user
+  await Payment.updateMany({ bookingId: booking._id }, { $set: { userId: targetUser._id } }).catch(() => {});
+
+  try {
+    await AdminActivity.create({
+      adminId: req.user._id || req.user.id,
+      action: 'booking_reassigned',
+      targetType: 'booking',
+      targetId: booking._id,
+      details: `Reassigned booking ${booking.bookingReference} from ${prevUserId} to ${targetUser.email}${note ? ` — ${note}` : ''}`
+    });
+  } catch { /* non-blocking */ }
+
+  if (sendEmail) {
+    const baseFrontend = (process.env.FRONTEND_URL || 'https://www.telitrip.com').replace(/\/+$/, '');
+    const hotelLabel = booking.hotelBooking?.hotelName || 'Your Telitrip Booking';
+    emailService.sendEmail({
+      to: targetUser.email,
+      subject: `Booking Linked to Your Account: ${booking.bookingReference}`,
+      html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a">
+        <h2 style="margin-bottom:8px">Booking Assigned to Your Dashboard</h2>
+        <p>Hi ${targetUser.fullname?.firstname || 'Customer'}, booking <strong>${booking.bookingReference}</strong> (${hotelLabel}) has been linked to your Telitrip account.</p>
+        ${note ? `<p><strong>Note:</strong> ${note}</p>` : ''}
+        <p><a href="${baseFrontend}/account" style="display:inline-block;padding:10px 20px;background:#0f172a;color:#fff;text-decoration:none;border-radius:999px;font-weight:bold">Open My Bookings</a></p>
+      </div>`
+    }).catch((err) => console.warn('[AssignBooking] Customer email warning:', err.message));
+  }
+
+  return ApiResponse.success(res, booking, `Booking assigned to ${targetUser.email}`);
+});
+
 module.exports = {
   getDashboardOverview,
   getAllUsers,
@@ -2743,6 +3023,9 @@ module.exports = {
   getSupportTicketDetails,
   updateSupportTicket,
   addTicketResponse,
+  quickCreateUser,
+  createManualBooking,
+  assignBookingToUser,
   getAnalytics,
   exportData,
   getPayOnSiteBookings,

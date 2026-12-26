@@ -1021,6 +1021,61 @@ const AccountDashboard = () => {
     description: '',
   });
   const [submittingTicket, setSubmittingTicket] = useState(false);
+  const [selectedSupportTicket, setSelectedSupportTicket] = useState(null);
+  const [loadingTicketThread, setLoadingTicketThread] = useState(false);
+  const [ticketReplyText, setTicketReplyText] = useState('');
+  const [sendingTicketReply, setSendingTicketReply] = useState(false);
+  const [updatingTicketStatus, setUpdatingTicketStatus] = useState(false);
+
+  const openSupportTicketThread = async (ticket) => {
+    setSelectedSupportTicket(ticket);
+    setTicketReplyText('');
+    setLoadingTicketThread(true);
+    try {
+      const res = await DashboardAPIService.getSupportTicketDetails(ticket._id);
+      if (res.success && res.data) {
+        setSelectedSupportTicket(res.data);
+      }
+    } finally {
+      setLoadingTicketThread(false);
+    }
+  };
+
+  const handleReplyToSupportTicket = async (e) => {
+    e.preventDefault();
+    if (!selectedSupportTicket?._id || !ticketReplyText.trim()) return;
+    setSendingTicketReply(true);
+    try {
+      const res = await DashboardAPIService.replyToSupportTicket(selectedSupportTicket._id, ticketReplyText.trim());
+      if (res.success && res.data) {
+        setSelectedSupportTicket(res.data);
+        setTicketReplyText('');
+        showToastSuccess('Reply sent to Telitrip Support.');
+        loadTabData('support');
+      } else {
+        setError(res.error || 'Failed to send reply');
+      }
+    } finally {
+      setSendingTicketReply(false);
+    }
+  };
+
+  const handleToggleSupportTicketStatus = async (nextStatus) => {
+    if (!selectedSupportTicket?._id) return;
+    setUpdatingTicketStatus(true);
+    try {
+      const res = await DashboardAPIService.updateSupportTicketStatus(selectedSupportTicket._id, nextStatus);
+      if (res.success) {
+        setSelectedSupportTicket((prev) => (prev ? { ...prev, status: nextStatus } : prev));
+        showToastSuccess(nextStatus === 'closed' ? 'Ticket closed.' : 'Ticket reopened.');
+        loadTabData('support');
+      } else {
+        setError(res.error || 'Failed to update ticket status');
+      }
+    } finally {
+      setUpdatingTicketStatus(false);
+    }
+  };
 
   const [cancelTarget, setCancelTarget] = useState(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -2893,47 +2948,149 @@ const AccountDashboard = () => {
                     </button>
                   </form>
 
-                  {/* Ticket History */}
-                  <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs">
-                    <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-sm font-bold text-slate-900">Your Support Tickets</h3>
-                      <button
-                        type="button"
-                        onClick={() => loadTabData('support')}
-                        className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
-                      >
-                        Refresh
-                      </button>
-                    </div>
-                    {supportTickets.docs?.length > 0 ? (
-                      <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
-                        {supportTickets.docs.map((ticket) => (
-                          <div
-                            key={ticket._id}
-                            className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-mono font-bold text-slate-600">
-                                {ticket.ticketNumber || ticket._id.slice(-8)}
+                  {/* Ticket History & 2-Way Conversation Thread */}
+                  <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs flex flex-col">
+                    {selectedSupportTicket ? (
+                      <div className="flex flex-col h-full space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSupportTicket(null)}
+                              className="text-xs font-semibold text-blue-600 hover:text-blue-700 mb-1 cursor-pointer"
+                            >
+                              ← Back to all tickets
+                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[11px] font-mono font-bold text-slate-500">
+                                {selectedSupportTicket.ticketNumber || selectedSupportTicket._id.slice(-8)}
                               </span>
-                              <StatusBadge status={ticket.status} />
+                              <StatusBadge status={selectedSupportTicket.status} />
                             </div>
-                            <p className="text-sm font-bold text-slate-900">{ticket.subject}</p>
-                            <p className="text-xs text-slate-600 line-clamp-2">{ticket.description}</p>
-                            <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
-                              <span className="capitalize">
-                                {ticket.category} · {ticket.priority} priority
-                              </span>
-                              <span>{safeFormatDate(ticket.createdAt)}</span>
-                            </div>
+                            <h3 className="text-sm font-bold text-slate-900 mt-1">{selectedSupportTicket.subject}</h3>
+                            {selectedSupportTicket.bookingId?.bookingReference && (
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Linked Booking: <strong>{selectedSupportTicket.bookingId.bookingReference}</strong>
+                                {selectedSupportTicket.bookingId?.hotelBooking?.hotelName
+                                  ? ` — ${selectedSupportTicket.bookingId.hotelBooking.hotelName}`
+                                  : ''}
+                              </p>
+                            )}
                           </div>
-                        ))}
+                          <button
+                            type="button"
+                            disabled={updatingTicketStatus}
+                            onClick={() =>
+                              handleToggleSupportTicketStatus(
+                                selectedSupportTicket.status === 'closed' ? 'open' : 'closed'
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-full text-xs font-semibold border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 disabled:opacity-50 cursor-pointer shrink-0"
+                          >
+                            {selectedSupportTicket.status === 'closed' ? 'Reopen Ticket' : 'Close Ticket'}
+                          </button>
+                        </div>
+
+                        <div className="flex-1 space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
+                          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                              <span className="font-bold text-slate-800">You</span>
+                              <span>{safeFormatDate(selectedSupportTicket.createdAt)}</span>
+                            </div>
+                            <p className="text-xs text-slate-700 whitespace-pre-wrap">{selectedSupportTicket.description}</p>
+                          </div>
+
+                          {loadingTicketThread ? (
+                            <LoadingSpinner text="Loading replies..." />
+                          ) : (
+                            (selectedSupportTicket.responses || []).map((resp, idx) => {
+                              const isStaff = ['admin', 'super_admin'].includes(resp.userId?.role);
+                              return (
+                                <div
+                                  key={resp._id || idx}
+                                  className={`p-3 rounded-xl border ${
+                                    isStaff
+                                      ? 'bg-blue-50/70 border-blue-200'
+                                      : 'bg-slate-50 border-slate-200'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1">
+                                    <span className="font-bold text-slate-800">
+                                      {isStaff ? 'Telitrip Support' : 'You'}
+                                    </span>
+                                    <span>{safeFormatDate(resp.createdAt)}</span>
+                                  </div>
+                                  <p className="text-xs text-slate-700 whitespace-pre-wrap">{resp.message}</p>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+
+                        <form onSubmit={handleReplyToSupportTicket} className="pt-2 border-t border-slate-100 flex items-end gap-2">
+                          <textarea
+                            rows={2}
+                            value={ticketReplyText}
+                            onChange={(e) => setTicketReplyText(e.target.value)}
+                            placeholder="Write your reply..."
+                            className="flex-1 px-3 py-2 text-xs rounded-xl resize-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={sendingTicketReply || !ticketReplyText.trim()}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>{sendingTicketReply ? 'Sending...' : 'Reply'}</span>
+                          </button>
+                        </form>
                       </div>
                     ) : (
-                      <div className="text-center py-10">
-                        <LifeBuoy className="w-10 h-10 text-slate-300 mx-auto mb-2" />
-                        <p className="text-xs sm:text-sm text-slate-500">No support tickets submitted yet.</p>
-                      </div>
+                      <>
+                        <div className="flex items-center justify-between mb-4">
+                          <h3 className="text-sm font-bold text-slate-900">Your Support Tickets</h3>
+                          <button
+                            type="button"
+                            onClick={() => loadTabData('support')}
+                            className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                          >
+                            Refresh
+                          </button>
+                        </div>
+                        {supportTickets.docs?.length > 0 ? (
+                          <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                            {supportTickets.docs.map((ticket) => (
+                              <button
+                                key={ticket._id}
+                                type="button"
+                                onClick={() => openSupportTicketThread(ticket)}
+                                className="w-full text-left p-3.5 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-blue-50/40 hover:border-blue-200 transition space-y-1.5 cursor-pointer"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-mono font-bold text-slate-600">
+                                    {ticket.ticketNumber || ticket._id.slice(-8)}
+                                  </span>
+                                  <StatusBadge status={ticket.status} />
+                                </div>
+                                <p className="text-sm font-bold text-slate-900">{ticket.subject}</p>
+                                <p className="text-xs text-slate-600 line-clamp-2">{ticket.description}</p>
+                                <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+                                  <span className="capitalize">
+                                    {ticket.category} · {ticket.priority} priority
+                                    {ticket.responses?.length > 0 ? ` · ${ticket.responses.length} repl${ticket.responses.length === 1 ? 'y' : 'ies'}` : ''}
+                                  </span>
+                                  <span className="text-blue-600 font-semibold">Open Thread →</span>
+                                </div>
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="text-center py-10">
+                            <LifeBuoy className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+                            <p className="text-xs sm:text-sm text-slate-500">No support tickets submitted yet.</p>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>

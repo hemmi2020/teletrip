@@ -65,6 +65,48 @@ export const BookingDetailSheet = ({
   const [overrideSyncAutoCancel, setOverrideSyncAutoCancel] = useState(true);
   const [overrideNote, setOverrideNote] = useState('');
   const [savingOverride, setSavingOverride] = useState(false);
+  const [reassignSearch, setReassignSearch] = useState('');
+  const [reassignUsers, setReassignUsers] = useState([]);
+  const [reassignTargetId, setReassignTargetId] = useState('');
+  const [reassignEmail, setReassignEmail] = useState(true);
+  const [reassigning, setReassigning] = useState(false);
+
+  useEffect(() => {
+    if (!open || !reassignSearch.trim()) {
+      setReassignUsers([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      const res = await AdminDashboardAPI.getUsers({ search: reassignSearch.trim(), limit: 6 });
+      if (res?.success) {
+        const docs = res.data?.docs || res.data?.users || res.data || [];
+        setReassignUsers(Array.isArray(docs) ? docs : []);
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [reassignSearch, open]);
+
+  const handleReassignBooking = async () => {
+    if (!booking?._id || !reassignTargetId) return;
+    setReassigning(true);
+    try {
+      const res = await AdminDashboardAPI.assignBookingUser(booking._id, {
+        userId: reassignTargetId,
+        sendEmail: reassignEmail
+      });
+      if (res?.success) {
+        showToast?.('Booking reassigned to customer successfully', 'success');
+        setReassignSearch('');
+        setReassignUsers([]);
+        setReassignTargetId('');
+        onHcnSent?.(res.data);
+      } else {
+        showToast?.(res?.error || 'Failed to reassign booking', 'error');
+      }
+    } finally {
+      setReassigning(false);
+    }
+  };
 
   // Reset all transient state whenever the inspected booking changes
   useEffect(() => {
@@ -780,6 +822,61 @@ export const BookingDetailSheet = ({
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            {/* Reassign Booking to Another Customer */}
+            <div className="rounded-xl border border-slate-200 p-4 bg-slate-50/70 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-blue-600" />
+                  Assign / Reassign Customer Account
+                </h4>
+                {booking.bookingSource && booking.bookingSource !== 'customer_web' && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                    {booking.bookingSource === 'admin_manual' ? 'Manual Concierge' : 'Admin on Behalf'}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={reassignSearch}
+                  onChange={(e) => setReassignSearch(e.target.value)}
+                  placeholder="Search user email or name..."
+                  className="px-3 py-1.5 text-xs rounded-lg bg-white"
+                />
+                <select
+                  value={reassignTargetId}
+                  onChange={(e) => setReassignTargetId(e.target.value)}
+                  className="px-3 py-1.5 text-xs rounded-lg bg-white"
+                >
+                  <option value="">Select target user...</option>
+                  {reassignUsers.map((u) => (
+                    <option key={u._id} value={u._id}>
+                      {`${u.fullname?.firstname || ''} ${u.fullname?.lastname || ''}`.trim() || u.email} ({u.email})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reassignEmail}
+                    onChange={(e) => setReassignEmail(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  Notify new customer by email
+                </label>
+                <button
+                  type="button"
+                  disabled={!reassignTargetId || reassigning}
+                  onClick={handleReassignBooking}
+                  className="px-3 py-1.5 text-[11px] font-bold rounded-full bg-[#0f172a] hover:bg-slate-800 text-white disabled:opacity-50 cursor-pointer"
+                >
+                  {reassigning ? 'Reassigning...' : 'Reassign Booking'}
+                </button>
               </div>
             </div>
 

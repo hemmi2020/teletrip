@@ -5,7 +5,7 @@ import {
 import { Button } from '../ui/button';
 import {
   Eye, FileText, Search, RefreshCw, Copy, Check, Send,
-  Package, Clock, AlertTriangle, XCircle, ChevronLeft, ChevronRight, CreditCard
+  Package, Clock, AlertTriangle, XCircle, ChevronLeft, ChevronRight, CreditCard, Plus
 } from 'lucide-react';
 import { getBookingStatusConfig, getPaymentStatusConfig } from '../../lib/stateMachines';
 import {
@@ -45,6 +45,7 @@ export const FullWidthBookingsTable = ({
   onOpenVoucher,
   onSendHcn,
   onRefresh,
+  onCreateBooking,
   selectedIds = [],
   onSelectItem,
   onSelectAll,
@@ -242,6 +243,16 @@ export const FullWidthBookingsTable = ({
               className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-colors"
             />
           </div>
+          {onCreateBooking && (
+            <Button
+              size="sm"
+              onClick={onCreateBooking}
+              className="shrink-0 text-xs font-semibold h-8 bg-[#0f172a] hover:bg-slate-800 text-white rounded-full px-3.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 mr-1" />
+              New Booking
+            </Button>
+          )}
           <Button
             variant="outline"
             size="sm"

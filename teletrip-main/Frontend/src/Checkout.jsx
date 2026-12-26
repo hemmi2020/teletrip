@@ -7,6 +7,7 @@ import { formatFullDate, formatFullDateTime } from './utils/dateFormat';
 import Header from './components/Header';
 import BookingVoucher from './components/BookingVoucher';
 import CheckoutErrorModal from './components/CheckoutErrorModal';
+import { getOnBehalfUser, clearOnBehalfUser, getOnBehalfDisplayName } from './utils/onBehalfSession';
 import axios from 'axios';
 import { hotelApi } from './services/hotelApi';
 import { 
@@ -290,6 +291,15 @@ const Checkout = () => {
   const [errorModalMessage, setErrorModalMessage] = useState('');
   const [success, setSuccess] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('hblpay'); // 'hblpay' or 'pay_on_site' (Pay Later)
+  const [onBehalfUser, setOnBehalfUserState] = useState(() => getOnBehalfUser());
+  const [adminSettlementMode, setAdminSettlementMode] = useState('unpaid'); // 'unpaid' | 'paid'
+  const [sendCustomerEmail, setSendCustomerEmail] = useState(true);
+
+  useEffect(() => {
+    const sync = () => setOnBehalfUserState(getOnBehalfUser());
+    window.addEventListener('onBehalfChanged', sync);
+    return () => window.removeEventListener('onBehalfChanged', sync);
+  }, []);
   const [serverQuoteId, setServerQuoteId] = useState(null);
   const [rateComments, setRateComments] = useState([]);
   const [excludedTaxes, setExcludedTaxes] = useState([]);
@@ -439,6 +449,19 @@ const Checkout = () => {
     postalCode: '',
     specialRequests: ''
   });
+
+  // Auto-select Pay-on-Site / Concierge Settlement and fill customer details when Admin is booking on behalf
+  useEffect(() => {
+    if (!onBehalfUser) return;
+    setPaymentMethod('pay_on_site');
+    setBillingInfo((prev) => ({
+      ...prev,
+      firstName: prev.firstName || onBehalfUser.fullname?.firstname || '',
+      lastName: prev.lastName || onBehalfUser.fullname?.lastname || '',
+      email: prev.email || onBehalfUser.email || '',
+      phone: prev.phone || onBehalfUser.phone || ''
+    }));
+  }, [onBehalfUser]);
 
   // Authentication check function
   const checkAuthentication = () => {
@@ -1481,18 +1504,21 @@ const handlePayOnSiteBooking = async () => {
         quoteId: activeQuoteId,
         rateKey: roomsWithFreshKeys[0]?.rateKey,
         confirmImmediately: true,
-        bookingId: `HOTELBEDS_${Date.now()}`
+        bookingId: `HOTELBEDS_${Date.now()}`,
+        ...(onBehalfUser ? { adminSettlementMode, sendCustomerEmail } : {})
       };
 
       setBookingStage('confirming');
+      const authToken = onBehalfUser ? localStorage.getItem('adminToken') : localStorage.getItem('token');
       bookingResponse = await axios.post(
         `${baseUrl}/api/payments/pay-on-site`,
         payOnSitePayload,
         {
           headers: {
-            'Authorization': `Bearer ${localStorage.getItem('token')}`,
+            'Authorization': `Bearer ${authToken}`,
             'Content-Type': 'application/json',
-            'Idempotency-Key': getIdempotencyKey(`onsite_hotel:${activeQuoteId || ''}:${roomsWithFreshKeys[0]?.rateKey || ''}:${verifiedRounded}`)
+            'Idempotency-Key': getIdempotencyKey(`onsite_hotel:${activeQuoteId || ''}:${roomsWithFreshKeys[0]?.rateKey || ''}:${verifiedRounded}`),
+            ...(onBehalfUser ? { 'X-Admin-On-Behalf-User': onBehalfUser._id } : {})
           }
         }
       );
@@ -1826,6 +1852,29 @@ const handlePaymentSubmit = () => {
           256-bit Encrypted
         </span>
       </div>
+
+      {/* Admin Concierge Settlement Panel (visible only in Book on Behalf mode) */}
+      {onBehalfUser && (
+        <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-4 space-y-2.5">
+          <div className="text-xs font-extrabold text-slate-900">
+            Admin Concierge Mode — Assigning to {getOnBehalfDisplayName(onBehalfUser)} ({onBehalfUser.email})
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs cursor-pointer bg-white ${adminSettlementMode === 'unpaid' ? 'border-blue-600 ring-1 ring-blue-600' : 'border-slate-200'}`}>
+              <input type="radio" name="adminSettlementMode" checked={adminSettlementMode === 'unpaid'} onChange={() => setAdminSettlementMode('unpaid')} className="mt-0.5" />
+              <span><strong className="block text-slate-900">Unpaid / Pay-Later</strong><span className="text-[11px] text-slate-500">Customer gets Pay Now button in dashboard</span></span>
+            </label>
+            <label className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs cursor-pointer bg-white ${adminSettlementMode === 'paid' ? 'border-emerald-600 ring-1 ring-emerald-600' : 'border-slate-200'}`}>
+              <input type="radio" name="adminSettlementMode" checked={adminSettlementMode === 'paid'} onChange={() => setAdminSettlementMode('paid')} className="mt-0.5" />
+              <span><strong className="block text-slate-900">Paid / Offline Settled</strong><span className="text-[11px] text-slate-500">Voucher unlocked immediately</span></span>
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input type="checkbox" checked={sendCustomerEmail} onChange={(e) => setSendCustomerEmail(e.target.checked)} />
+            <span>Email booking confirmation / payment link to customer</span>
+          </label>
+        </div>
+      )}
 
       {/* Payment Method Selector */}
       {renderPaymentMethodSelector()}
