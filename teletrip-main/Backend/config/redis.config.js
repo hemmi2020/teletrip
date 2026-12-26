@@ -4,9 +4,22 @@ let redisClient = null;
 let redisReady = false;
 let initAttempted = false;
 
+function normalizeRedisUrl(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  let cleaned = raw.trim().replace(/^["']+|["']+$/g, '');
+  if (!cleaned) return null;
+
+  // Handle accidental copy-paste of full `redis-cli --tls -u rediss://...` command
+  const urlMatch = cleaned.match(/rediss?:\/\/[^\s"']+/i);
+  if (urlMatch) {
+    cleaned = urlMatch[0];
+  }
+  return cleaned;
+}
+
 function getRedisClient() {
-  const url = process.env.REDIS_URL;
-  if (!url || !String(url).trim()) {
+  const normalizedUrl = normalizeRedisUrl(process.env.REDIS_URL);
+  if (!normalizedUrl) {
     return null;
   }
 
@@ -16,13 +29,15 @@ function getRedisClient() {
   initAttempted = true;
 
   try {
-    const trimmedUrl = String(url).trim();
-    const isTls = trimmedUrl.startsWith('rediss://');
+    const isTls =
+      normalizedUrl.toLowerCase().startsWith('rediss://') ||
+      /\.upstash\.io\b/i.test(normalizedUrl);
 
-    redisClient = new Redis(trimmedUrl, {
+    redisClient = new Redis(normalizedUrl, {
+      family: 4,
       maxRetriesPerRequest: 2,
       enableOfflineQueue: false,
-      connectTimeout: 5000,
+      connectTimeout: 8000,
       ...(isTls ? { tls: { rejectUnauthorized: false } } : {})
     });
 

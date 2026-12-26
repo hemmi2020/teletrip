@@ -39,7 +39,7 @@ const { corsOriginValidator } = require('./config/cors.config');
 const { requestMetricsMiddleware, getLatencyStats } = require('./middlewares/requestMetrics.middleware');
 const { streamHeroMedia } = require('./services/heroMedia.service');
 const { initSentry } = require('./config/sentry.config');
-const { isRedisReady, redisGetJson, redisSetJson } = require('./config/redis.config');
+const { getRedisClient, isRedisReady, redisGetJson, redisSetJson } = require('./config/redis.config');
 require('./models/blacklistToken.model');
 require('./models/notification.model');
 require('./models/review.model');
@@ -47,6 +47,7 @@ require('./models/review.model');
 dotenv.config();
 initSentry();
 connectToDb();
+getRedisClient();
 const app = express();
 
 // Trust proxy - IMPORTANT for rate limiting on Render
