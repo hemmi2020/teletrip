@@ -159,6 +159,9 @@ export const BookingDetailSheet = ({
   const cancellationDeadline = getCancellationDeadline(booking);
   const customerDeadline = getCustomerCancellationDeadline(booking);
   const autoCancel = getAutoCancelInfo(booking);
+  const hbBooking = booking.backup?.hotelbedsBookingData?.booking || null;
+  const hbRoom = hbBooking?.hotel?.rooms?.[0] || null;
+  const hbRate = hbRoom?.rates?.[0] || null;
   const rawSupplierPolicies =
     (Array.isArray(booking.rawSupplierCancellationPolicies) && booking.rawSupplierCancellationPolicies.length > 0
       ? booking.rawSupplierCancellationPolicies
@@ -208,10 +211,6 @@ export const BookingDetailSheet = ({
     booking.backup?.hotelbedsBookingData?.booking?.hotel?.destinationName ||
     booking.hotelBooking?.destination ||
     '';
-
-  const hbBooking = booking.backup?.hotelbedsBookingData?.booking || null;
-  const hbRoom = hbBooking?.hotel?.rooms?.[0] || null;
-  const hbRate = hbRoom?.rates?.[0] || null;
 
   const roomName =
     hbRoom?.name ||

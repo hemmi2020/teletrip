@@ -1235,4 +1235,185 @@ router.get('/audit-logs',
   adminDashboardController.getAuditLogs
 );
 
+// ========== LIVE SYSTEM STATUS (ALL APIS & SERVICES) ==========
+/**
+ * GET /api/admin/system-status
+ * Live health and configuration status for core infrastructure, supplier APIs, and services.
+ * Never exposes secrets, API keys, or credentials.
+ * @access Private (Admin only)
+ */
+router.get('/system-status',
+  ...requireAdmin,
+  async (req, res) => {
+    try {
+      const mongoose = require('mongoose');
+      const { isRedisReady } = require('../config/redis.config');
+      const { hotelbedsBreaker } = require('../utils/hotelbedsCircuitBreaker.util');
+      const { getLatencyStats } = require('../middlewares/requestMetrics.middleware');
+
+      const dbReady = mongoose.connection.readyState === 1;
+      const envName = process.env.NODE_ENV || 'development';
+      const uptimeSeconds = Math.floor(process.uptime());
+      const mem = process.memoryUsage();
+      const rssMb = Math.round(mem.rss / (1024 * 1024));
+      const heapUsedMb = Math.round(mem.heapUsed / (1024 * 1024));
+      const memory = { rssMb, heapUsedMb, limitMb: 512 };
+      const latency = getLatencyStats();
+
+      const formatUptime = (sec) => {
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        if (h > 0) return `${h}h ${m}m`;
+        return `${m}m ${sec % 60}s`;
+      };
+
+      const io = req.app.get('io');
+      const wsClients = io?.engine?.clientsCount ?? 0;
+
+      const redisConfigured = Boolean(process.env.REDIS_URL);
+      const redisOnline = isRedisReady();
+      const sentryConfigured = Boolean(process.env.SENTRY_DSN);
+
+      // Supplier / Travel APIs
+      const hbEnv = (process.env.HOTELBEDS_ENV || 'test').toUpperCase();
+      const hbMtls = Boolean(process.env.HOTELBEDS_MTLS_CERT || process.env.HOTELBEDS_MTLS_CERT_PATH);
+      const hbHotelsConfigured = Boolean(process.env.HOTELBEDS_API_KEY && process.env.HOTELBEDS_SECRET);
+      const hbBreakerState = hotelbedsBreaker?.state || 'CLOSED';
+      const hbHotelsStatus = !hbHotelsConfigured
+        ? 'unconfigured'
+        : hbBreakerState === 'OPEN'
+        ? 'offline'
+        : hbBreakerState === 'HALF_OPEN'
+        ? 'warning'
+        : 'online';
+
+      const hbTransfersConfigured = Boolean(
+        (process.env.TRANSFERS_API_KEY || process.env.HOTELBEDS_API_KEY) &&
+        (process.env.TRANSFERS_SECRET || process.env.HOTELBEDS_SECRET)
+      );
+      const hbActivitiesConfigured = Boolean(
+        (process.env.ACTIVITIES_API_KEY || process.env.HOTELBEDS_API_KEY) &&
+        (process.env.ACTIVITIES_SECRET || process.env.HOTELBEDS_SECRET)
+      );
+      const geocodingConfigured = Boolean(process.env.GEOCODING_API_KEY);
+
+      // Payments & Delivery Services
+      const hblConfigured = Boolean(
+        process.env.HBLPAY_USER_ID &&
+        process.env.HBLPAY_PASSWORD &&
+        process.env.HBL_PUBLIC_KEY_PEM &&
+        process.env.MERCHANT_PRIVATE_KEY_PEM
+      );
+
+      let smtpHost = process.env.SMTP_HOST || process.env.EMAIL_HOST || '';
+      try {
+        const emailDoc = await SystemSettings.findOne({ key: 'email_settings' }).lean();
+        if (emailDoc?.value?.host) smtpHost = emailDoc.value.host;
+        else if (emailDoc?.value?.smtpHost) smtpHost = emailDoc.value.smtpHost;
+      } catch {
+        // Fallback to env-only detection
+      }
+      const smtpLabel = smtpHost ? String(smtpHost).trim() : '';
+
+      const cloudinaryReady =
+        String(process.env.CLOUDINARY_ENABLED || '').toLowerCase() === 'true' &&
+        Boolean(process.env.CLOUDINARY_CLOUD_NAME) &&
+        Boolean(process.env.CLOUDINARY_API_KEY) &&
+        Boolean(process.env.CLOUDINARY_API_SECRET);
+
+      const vapidConfigured = Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
+
+      const p95 = latency?.p95Ms;
+      let overall = 'online';
+      if (!dbReady) {
+        overall = 'offline';
+      } else if (
+        (redisConfigured && !redisOnline) ||
+        hbBreakerState === 'OPEN' ||
+        hbBreakerState === 'HALF_OPEN' ||
+        (typeof p95 === 'number' && p95 >= 2000) ||
+        rssMb >= 430
+      ) {
+        overall = 'warning';
+      }
+
+      return res.json({
+        success: true,
+        data: {
+          overall,
+          timestamp: new Date().toISOString(),
+          uptimeSeconds,
+          memory,
+          latency,
+          services: {
+            api: {
+              status: 'online',
+              detail: `${envName} · ${formatUptime(uptimeSeconds)}`,
+              uptimeSeconds,
+              memory,
+            },
+            database: {
+              status: dbReady ? 'online' : 'offline',
+              detail: dbReady ? 'MongoDB Atlas' : 'Disconnected',
+            },
+            redis: {
+              status: !redisConfigured ? 'unconfigured' : (redisOnline ? 'online' : 'offline'),
+              detail: !redisConfigured ? 'Not configured' : (redisOnline ? 'Upstash connected' : 'Disconnected'),
+            },
+            websocket: {
+              status: io ? 'online' : 'offline',
+              detail: `${wsClients} connected`,
+              clients: wsClients,
+            },
+            sentry: {
+              status: sentryConfigured ? 'online' : 'unconfigured',
+              detail: sentryConfigured ? 'Error tracking active' : 'Not configured',
+            },
+            hotelbedsHotels: {
+              status: hbHotelsStatus,
+              detail: !hbHotelsConfigured
+                ? 'Not configured'
+                : `${hbEnv} · ${hbMtls ? 'mTLS' : 'TLS'}${hbBreakerState !== 'CLOSED' ? ` · ${hbBreakerState}` : ''}`,
+              breakerState: hbBreakerState,
+            },
+            hotelbedsTransfers: {
+              status: hbTransfersConfigured ? 'online' : 'unconfigured',
+              detail: hbTransfersConfigured ? `${hbEnv} API` : 'Not configured',
+            },
+            hotelbedsActivities: {
+              status: hbActivitiesConfigured ? 'online' : 'unconfigured',
+              detail: hbActivitiesConfigured ? `${hbEnv} API` : 'Not configured',
+            },
+            geocoding: {
+              status: geocodingConfigured ? 'online' : 'warning',
+              detail: geocodingConfigured ? 'OpenCage' : 'Nominatim fallback',
+            },
+            hblpay: {
+              status: hblConfigured ? 'online' : 'unconfigured',
+              detail: hblConfigured
+                ? (envName === 'production' ? 'Production' : 'Sandbox')
+                : 'Not configured',
+            },
+            emailSmtp: {
+              status: smtpLabel ? 'online' : 'unconfigured',
+              detail: smtpLabel || 'Not configured',
+            },
+            mediaStorage: {
+              status: cloudinaryReady ? 'online' : (dbReady ? 'online' : 'offline'),
+              detail: cloudinaryReady ? 'Cloudinary CDN' : (dbReady ? 'MongoDB GridFS' : 'Unavailable'),
+            },
+            webPush: {
+              status: vapidConfigured ? 'online' : 'unconfigured',
+              detail: vapidConfigured ? 'VAPID active' : 'Not configured',
+            },
+          },
+        },
+      });
+    } catch (error) {
+      console.error('System status error:', error);
+      return res.status(500).json({ success: false, message: 'Failed to retrieve system status' });
+    }
+  }
+);
+
 module.exports = router;

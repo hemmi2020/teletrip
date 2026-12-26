@@ -273,9 +273,41 @@ const AdminDashboard = () => {
   // Admin user info
   const userData = JSON.parse(localStorage.getItem('userData') || '{}');
 
-  // Fetch live /health metrics (DB connectivity + rolling p95 latency)
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
+
+  // Fetch live status for all APIs, infrastructure, and services (with /health fallback)
   const fetchHealthMetrics = useCallback(async () => {
+    setRefreshingStatus(true);
     try {
+      const wsConnected = WebSocketService.isConnected();
+      try {
+        const res = await AdminDashboardAPI.getSystemStatus();
+        const data = res?.data;
+        if (data?.services) {
+          setSystemStatus({
+            overall: data.overall || 'online',
+            websocket: wsConnected ? 'online' : (data.services.websocket?.status || 'offline'),
+            database: data.services.database?.status || 'offline',
+            api: data.services.api?.status || 'online',
+            performance: (data.latency?.p95Ms === undefined || data.latency.p95Ms < 2000) ? 'online' : 'warning',
+            latency: data.latency,
+            memory: data.memory,
+            uptimeSeconds: data.uptimeSeconds,
+            services: {
+              ...data.services,
+              websocket: {
+                ...data.services.websocket,
+                status: wsConnected ? 'online' : (data.services.websocket?.status || 'offline'),
+              },
+            },
+            lastUpdate: data.timestamp || new Date().toISOString()
+          });
+          return;
+        }
+      } catch {
+        // Fallback to public /health endpoint below
+      }
+
       const res = await fetch(`${getApiBaseUrl()}/health`);
       const json = await res.json().catch(() => ({}));
       const dbOnline = json?.database === 'connected';
@@ -285,8 +317,10 @@ const AdminDashboard = () => {
         overall: res.ok && dbOnline ? 'online' : 'warning',
         database: dbOnline ? 'online' : 'offline',
         api: res.ok ? 'online' : 'warning',
+        websocket: wsConnected ? 'online' : prev.websocket,
         performance: (p95 === undefined || p95 < 2000) ? 'online' : 'warning',
         latency: json?.latency,
+        uptimeSeconds: json?.uptime ? Math.floor(json.uptime) : prev.uptimeSeconds,
         lastUpdate: new Date().toISOString()
       }));
     } catch {
@@ -296,6 +330,8 @@ const AdminDashboard = () => {
         overall: 'warning',
         lastUpdate: new Date().toISOString()
       }));
+    } finally {
+      setRefreshingStatus(false);
     }
   }, []);
 
@@ -1336,12 +1372,14 @@ const AdminDashboard = () => {
             </div>
           )}
           
-          {/* System Status & Real-time Metrics */}
-          <div className="grid grid-cols-1 xl:grid-cols-4 gap-4 sm:gap-5">
-            <div className="xl:col-span-3">
-              <RealTimeMetrics metrics={analyticsData.realTimeMetrics} />
-            </div>
-            <SystemStatus status={systemStatus} />
+          {/* Real-time Metrics & Full System Status */}
+          <div className="space-y-4 sm:space-y-5">
+            <RealTimeMetrics metrics={analyticsData.realTimeMetrics} />
+            <SystemStatus
+              status={systemStatus}
+              onRefresh={fetchHealthMetrics}
+              refreshing={refreshingStatus}
+            />
           </div>
 
           {/* Period Selector */}

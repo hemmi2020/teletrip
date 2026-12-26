@@ -891,6 +891,11 @@ export const AdminDashboardAPI = {
         error: error.response?.data?.message || 'Invalid coupon'
       };
     }
+  },
+
+  getSystemStatus: async () => {
+    const response = await adminApi.get('/api/admin/system-status');
+    return response.data;
   }
 };
 
