@@ -129,7 +129,7 @@ async function processExpiredUnpaidBookings() {
     const now = new Date();
     const expiredBookings = await Booking.find({
       autoCancelAt: { $lte: now },
-      status: { $in: ['pending', 'confirmed', 'on_hold'] },
+      status: { $in: ['pending', 'confirmed', 'on_hold', 'cancellation_requested'] },
       'payment.status': { $nin: ['completed', 'paid'] }
     }).limit(50);
 
