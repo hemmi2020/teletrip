@@ -310,7 +310,7 @@ const HeroAnnouncementSettings = ({ showToast }) => {
                     type="text"
                     value={tabState.videoUrl}
                     onChange={(e) => updateTabField('videoUrl', e.target.value)}
-                    placeholder="/uploads/hero/... or https://..."
+                    placeholder="Upload below or paste https://..."
                     className="flex-1 px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none"
                   />
                   <label className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-100 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
@@ -318,7 +318,21 @@ const HeroAnnouncementSettings = ({ showToast }) => {
                     <span>Upload Desktop Video</span>
                     <input type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => handleMediaUpload(e.target.files?.[0], 'video')} />
                   </label>
+                  {tabState.videoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateTabField('videoUrl', '')}
+                      className="px-3 py-2 bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
                 </div>
+                {String(tabState.videoUrl || '').includes('/uploads/hero/') && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    This video uses a temporary disk path that resets after server restarts. Please re-upload it once so it is saved permanently in the database/CDN.
+                  </p>
+                )}
                 {tabState.videoUrl && (
                   <video
                     src={previewSrc(tabState.videoUrl)}
@@ -337,7 +351,7 @@ const HeroAnnouncementSettings = ({ showToast }) => {
                     type="text"
                     value={tabState.mobileVideoUrl || ''}
                     onChange={(e) => updateTabField('mobileVideoUrl', e.target.value)}
-                    placeholder="/uploads/hero/... or https://..."
+                    placeholder="Upload below or paste https://..."
                     className="flex-1 px-3 py-2 text-xs bg-white border border-gray-300 rounded-lg outline-none"
                   />
                   <label className="px-3 py-2 bg-white border border-gray-300 hover:bg-gray-100 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer">
@@ -345,7 +359,21 @@ const HeroAnnouncementSettings = ({ showToast }) => {
                     <span>Upload Mobile Video</span>
                     <input type="file" accept="video/mp4,video/webm,video/quicktime" className="hidden" onChange={(e) => handleMediaUpload(e.target.files?.[0], 'mobileVideo')} />
                   </label>
+                  {tabState.mobileVideoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => updateTabField('mobileVideoUrl', '')}
+                      className="px-3 py-2 bg-red-50 border border-red-200 hover:bg-red-100 text-red-700 rounded-lg text-xs font-bold cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
                 </div>
+                {String(tabState.mobileVideoUrl || '').includes('/uploads/hero/') && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    This mobile video uses a temporary disk path that resets after server restarts. Please re-upload it once so it is saved permanently in the database/CDN.
+                  </p>
+                )}
                 {tabState.mobileVideoUrl && (
                   <video
                     src={previewSrc(tabState.mobileVideoUrl)}
