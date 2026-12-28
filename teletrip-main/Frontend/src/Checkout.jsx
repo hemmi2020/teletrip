@@ -1751,12 +1751,24 @@ const handlePaymentSubmit = () => {
           <textarea
             value={billingInfo.specialRequests}
             onChange={(e) => handleInputChange('specialRequests', e.target.value)}
-            placeholder="E.g. High floor, quiet room, late check-in..."
+            placeholder={
+              checkoutItems.every((i) => i.type === 'activity')
+                ? 'E.g. Dietary preferences, accessibility needs, pickup notes...'
+                : checkoutItems.every((i) => i.type === 'transfer')
+                  ? 'E.g. Flight number, child seat, extra luggage...'
+                  : 'E.g. High floor, quiet room, late check-in...'
+            }
             className="w-full px-3.5 py-2.5 text-xs bg-slate-50/70 border border-slate-300 rounded-xl focus:bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none resize-none text-slate-900 transition-colors"
             rows={2}
             maxLength={500}
           />
-          <p className="text-[10px] text-gray-400 mt-0.5">Relayed directly to hotel reservation desk upon voucher issuance.</p>
+          <p className="text-[10px] text-gray-400 mt-0.5">
+            {checkoutItems.every((i) => i.type === 'activity')
+              ? 'Relayed to the experience provider upon voucher issuance.'
+              : checkoutItems.every((i) => i.type === 'transfer')
+                ? 'Relayed to the transfer operator upon confirmation.'
+                : 'Relayed directly to hotel reservation desk upon voucher issuance.'}
+          </p>
         </div>
       </div>
     </div>
@@ -2060,9 +2072,13 @@ const handlePaymentSubmit = () => {
               Grand Total
             </span>
             <span className="text-[10px] text-gray-400">
-              {excludedTaxes.length > 0
-                ? 'City/tourist taxes payable at hotel (see breakdown below)'
-                : 'Prepaid room charges · City/local taxes (if applicable) payable at hotel'}
+              {checkoutItems.every((i) => i.type === 'activity')
+                ? 'All-inclusive experience ticket · Local surcharges (if any) payable on site'
+                : checkoutItems.every((i) => i.type === 'transfer')
+                  ? 'All-inclusive transfer fare · Waiting/extra stop charges payable directly'
+                  : excludedTaxes.length > 0
+                    ? 'City/tourist taxes payable at hotel (see breakdown below)'
+                    : 'Prepaid room charges · City/local taxes (if applicable) payable at hotel'}
             </span>
           </div>
           <div className="text-right">
@@ -2404,7 +2420,15 @@ const handlePaymentSubmit = () => {
                   </div>
                   <div>
                     <div className={`text-xs sm:text-sm font-extrabold flex items-center gap-2 ${isExpiringSoon ? 'text-red-900' : 'text-amber-950'}`}>
-                      <span>{isExpiringSoon ? 'Hurry! Hold Expiring Soon' : 'Room & Confirmed Rate Held'}</span>
+                      <span>
+                        {isExpiringSoon
+                          ? 'Hurry! Hold Expiring Soon'
+                          : checkoutItems.every((i) => i.type === 'activity')
+                            ? 'Experience & Rate Held'
+                            : checkoutItems.every((i) => i.type === 'transfer')
+                              ? 'Transfer & Rate Held'
+                              : 'Room & Confirmed Rate Held'}
+                      </span>
                       <span className={`font-mono text-xs px-2 py-0.5 rounded-md font-black ${
                         isExpiringSoon ? 'bg-red-200 text-red-900' : 'bg-amber-200/80 text-amber-900'
                       }`}>
@@ -2439,17 +2463,46 @@ const handlePaymentSubmit = () => {
                   const checkInDate = item.checkIn ? new Date(item.checkIn) : new Date();
                   const checkOutDate = item.checkOut ? new Date(item.checkOut) : new Date();
                   const nights = Math.max(1, Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24)));
-                  const itemImg = item.thumbnail || item.image || (item.images && item.images[0]?.path ? `https://photos.hotelbeds.com/giata/original/${item.images[0].path.replace(/^\/+/, '')}` : "https://images.pexels.com/photos/261102/pexels-photo-261102.jpeg");
+                  const rawActivityImg = item.thumbnail || item.image || (typeof item.images?.[0] === 'string' ? item.images[0] : null);
+                  const itemImg = isActivity || isTransfer
+                    ? rawActivityImg
+                    : (item.thumbnail || item.image || (item.images && item.images[0]?.path ? `https://photos.hotelbeds.com/giata/bigger/${item.images[0].path.replace(/^\/+/, '')}` : "https://images.pexels.com/photos/261102/pexels-photo-261102.jpeg"));
+                  const adultsCount = item.adults || (isActivity || isTransfer ? 1 : 2);
+                  const displayDateRange = (() => {
+                    const startRaw = item.selectedDate || item.pickupDate || item.from || item.checkIn || checkInDate;
+                    const endRaw = item.checkOut || item.to || startRaw;
+                    const startStr = formatFullDate(startRaw);
+                    const endStr = formatFullDate(endRaw);
+                    if (isActivity) {
+                      return [startStr, item.selectedTime, item.duration].filter(Boolean).join(' · ');
+                    }
+                    if (isTransfer) {
+                      return [startStr, item.pickupTime].filter(Boolean).join(' · ');
+                    }
+                    return `${startStr} – ${endStr} (${nights} ${nights === 1 ? 'night' : 'nights'})`;
+                  })();
 
                   return (
                     <div key={idx} className="p-4 sm:p-5 rounded-2xl bento-card border-0 bg-slate-50/70 space-y-3 shadow-xs text-left">
                       <div className="flex items-start gap-3.5">
-                        <img
-                          src={itemImg}
-                          alt=""
-                          className="w-20 h-20 rounded-xl object-cover shrink-0 border-0"
-                          onError={(e) => { e.target.src = "https://images.pexels.com/photos/261102/pexels-photo-261102.jpeg"; }}
-                        />
+                        {itemImg ? (
+                          <img
+                            src={itemImg}
+                            alt=""
+                            className="w-20 h-20 rounded-xl object-cover shrink-0 border-0 bg-slate-200"
+                            onError={(e) => {
+                              if (isActivity || isTransfer) {
+                                e.currentTarget.style.display = 'none';
+                              } else {
+                                e.currentTarget.src = "https://images.pexels.com/photos/261102/pexels-photo-261102.jpeg";
+                              }
+                            }}
+                          />
+                        ) : (
+                          <div className="w-20 h-20 rounded-xl shrink-0 bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600 text-xs font-bold">
+                            {isActivity ? 'Experience' : isTransfer ? 'Transfer' : 'Stay'}
+                          </div>
+                        )}
                         <div className="min-w-0 flex-1">
                           <span className="text-[10px] font-black uppercase text-blue-600 bg-blue-50 px-2 py-0.5 rounded">
                             {isActivity ? 'Selected Experience' : isTransfer ? 'Selected Transfer' : 'Selected Property'}
@@ -2457,11 +2510,17 @@ const handlePaymentSubmit = () => {
                           <h3 className="text-base font-extrabold text-gray-900 mt-1 truncate">
                             {isActivity ? item.name : isTransfer ? (item.vehicle || item.name) : item.hotelName}
                           </h3>
-                          {item.location && <p className="text-xs text-gray-500 truncate">{item.location}</p>}
+                          {(item.location || item.destination) && (
+                            <p className="text-xs text-gray-500 truncate">{item.location || item.destination}</p>
+                          )}
                           <div className="flex items-center gap-2 text-xs text-gray-700 font-semibold mt-1 flex-wrap">
-                            <span>
-                              {formatFullDate(item.checkIn || checkInDate)} – {formatFullDate(item.checkOut || checkOutDate)} ({nights} {nights === 1 ? 'night' : 'nights'})
-                            </span>
+                            <span>{displayDateRange}</span>
+                            {isActivity && item.modalityName && (
+                              <>
+                                <span>·</span>
+                                <span className="text-blue-600 truncate">{item.modalityName}</span>
+                              </>
+                            )}
                             {!isActivity && !isTransfer && item.roomName && (
                               <>
                                 <span>·</span>
@@ -2478,7 +2537,9 @@ const handlePaymentSubmit = () => {
                           {item.rateClass === 'NRF' ? 'Non-refundable rate' : 'Free Cancellation Available'}
                         </span>
                         <span className="font-semibold text-gray-800">
-                          {item.adults || 2} Adults{item.children > 0 ? `, ${item.children} Children` : ''} · 1 Room
+                          {adultsCount} {adultsCount === 1 ? 'Adult' : 'Adults'}
+                          {item.children > 0 ? `, ${item.children} ${item.children === 1 ? 'Child' : 'Children'}` : ''}
+                          {!isActivity && !isTransfer ? ' · 1 Room' : ''}
                         </span>
                       </div>
                     </div>
