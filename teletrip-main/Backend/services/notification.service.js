@@ -3,12 +3,16 @@ const emailService = require('./email.service');
 const pushService = require('./push.service');
 const { getDisplayBookingReference } = require('../utils/bookingRef.util');
 const { formatPktDateTime } = require('../utils/bookingRules.util');
+const { isNotificationEnabled } = require('../utils/notificationSettings.util');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'https://telitrip.com';
 
-async function pushCustomer(target, payload) {
+async function pushCustomer(target, payload, eventKey = null) {
   try {
     if (!target) return null;
+    if (eventKey && !(await isNotificationEnabled('customer', eventKey, 'push'))) {
+      return null;
+    }
     if (typeof target === 'object' && (target._id || target.id)) {
       return await pushService.sendToUser(target._id || target.id, payload);
     }
@@ -24,8 +28,11 @@ async function pushCustomer(target, payload) {
   }
 }
 
-async function pushAdmins(payload) {
+async function pushAdmins(payload, eventKey = null) {
   try {
+    if (eventKey && !(await isNotificationEnabled('admin', eventKey, 'push'))) {
+      return null;
+    }
     return await pushService.sendToAdmins(payload);
   } catch (err) {
     console.warn('[Push] admin push skipped:', err.message);
@@ -213,34 +220,37 @@ class NotificationService {
     const to = email || resolveBookingRecipientEmail(booking);
     if (!to) return { success: false, error: 'Recipient email missing' };
 
-    const result = await emailService.sendTemplatedEmail(
-      'booking_confirmation',
-      to,
-      {
-        userName: vars.userName,
-        bookingReference: vars.bookingReference,
-        hotelName: vars.hotelName,
-        hotelAddress: vars.hotelAddress,
-        roomName: vars.roomName,
-        paxSummary: vars.paxSummary,
-        checkInDate: vars.checkInDate,
-        checkOutDate: vars.checkOutDate,
-        totalAmount: vars.totalAmount,
-        guests: vars.guests,
-        rooms: vars.rooms,
-        excludedTaxesNotice: vars.excludedTaxesNotice,
-        paidFacilitiesNotice: vars.paidFacilitiesNotice,
-        legalFooter: vars.legalFooter,
-        voucherUrl: vars.voucherUrl
-      },
-      { bookingId: booking?._id ? String(booking._id) : undefined }
-    );
+    const emailOn = await isNotificationEnabled('customer', 'bookingConfirmation', 'email');
+    const result = emailOn
+      ? await emailService.sendTemplatedEmail(
+          'booking_confirmation',
+          to,
+          {
+            userName: vars.userName,
+            bookingReference: vars.bookingReference,
+            hotelName: vars.hotelName,
+            hotelAddress: vars.hotelAddress,
+            roomName: vars.roomName,
+            paxSummary: vars.paxSummary,
+            checkInDate: vars.checkInDate,
+            checkOutDate: vars.checkOutDate,
+            totalAmount: vars.totalAmount,
+            guests: vars.guests,
+            rooms: vars.rooms,
+            excludedTaxesNotice: vars.excludedTaxesNotice,
+            paidFacilitiesNotice: vars.paidFacilitiesNotice,
+            legalFooter: vars.legalFooter,
+            voucherUrl: vars.voucherUrl
+          },
+          { bookingId: booking?._id ? String(booking._id) : undefined }
+        )
+      : { success: true, skipped: true };
     pushCustomer(resolveBookingUserId(booking) || to, {
       title: 'Booking Confirmed',
       body: `${vars.hotelName} (${vars.bookingReference}) is confirmed. Check-in: ${vars.checkInDate}.`,
-      url: '/account',
+      url: booking?._id ? `/account?tab=bookings&bookingId=${booking._id}` : '/account?tab=bookings',
       tag: `booking-confirm-${vars.bookingReference || 'hotel'}`,
-    });
+    }, 'bookingConfirmation');
     return result;
   }
 
@@ -252,29 +262,32 @@ class NotificationService {
     const cleanAmountNumeric = String(vars.totalAmount || '').replace(/^PKR\s+/i, '').trim();
     const autoCancelAtStr = booking?.autoCancelAt ? formatPktDateTime(booking.autoCancelAt, '') : '';
 
-    const result = await emailService.sendTemplatedEmail(
-      'pay_on_site_confirmation',
-      to,
-      {
-        userName: vars.userName,
-        hotelName: vars.hotelName,
-        bookingReference: vars.bookingReference,
-        checkInDate: vars.checkInDate,
-        checkOutDate: vars.checkOutDate,
-        totalAmount: cleanAmountNumeric || vars.totalAmount,
-        currency: 'PKR',
-        paymentId: payment?.paymentId || 'Pending',
-        autoCancelAt: autoCancelAtStr,
-        payNowUrl: vars.payNowUrl
-      },
-      { bookingId: booking?._id ? String(booking._id) : undefined }
-    );
+    const emailOn = await isNotificationEnabled('customer', 'reservedBooking', 'email');
+    const result = emailOn
+      ? await emailService.sendTemplatedEmail(
+          'pay_on_site_confirmation',
+          to,
+          {
+            userName: vars.userName,
+            hotelName: vars.hotelName,
+            bookingReference: vars.bookingReference,
+            checkInDate: vars.checkInDate,
+            checkOutDate: vars.checkOutDate,
+            totalAmount: cleanAmountNumeric || vars.totalAmount,
+            currency: 'PKR',
+            paymentId: payment?.paymentId || 'Pending',
+            autoCancelAt: autoCancelAtStr,
+            payNowUrl: vars.payNowUrl
+          },
+          { bookingId: booking?._id ? String(booking._id) : undefined }
+        )
+      : { success: true, skipped: true };
     pushCustomer(resolveBookingUserId(booking) || to, {
       title: 'Reservation Held — Pay Later',
       body: `Booking ${vars.bookingReference} at ${vars.hotelName} is reserved. Complete payment before the deadline.`,
-      url: '/account',
+      url: booking?._id ? `/account?tab=bookings&bookingId=${booking._id}` : '/account?tab=bookings',
       tag: `booking-hold-${vars.bookingReference || 'hotel'}`,
-    });
+    }, 'reservedBooking');
     return result;
   }
 
@@ -400,25 +413,28 @@ class NotificationService {
     if (booking?.bookingType === 'activity') {
       return this.sendActivityCancellation(to, booking);
     }
-    const result = await emailService.sendTemplatedEmail(
-      'booking_cancellation',
-      to,
-      {
-        userName: vars.userName,
-        bookingReference: vars.bookingReference,
-        hotelName: vars.hotelName,
-        totalAmount: vars.totalAmount,
-        cancellationFee: vars.cancellationFee,
-        refundAmount: vars.refundAmount
-      },
-      { bookingId: booking?._id ? String(booking._id) : undefined }
-    );
+    const emailOn = await isNotificationEnabled('customer', 'bookingCancellation', 'email');
+    const result = emailOn
+      ? await emailService.sendTemplatedEmail(
+          'booking_cancellation',
+          to,
+          {
+            userName: vars.userName,
+            bookingReference: vars.bookingReference,
+            hotelName: vars.hotelName,
+            totalAmount: vars.totalAmount,
+            cancellationFee: vars.cancellationFee,
+            refundAmount: vars.refundAmount
+          },
+          { bookingId: booking?._id ? String(booking._id) : undefined }
+        )
+      : { success: true, skipped: true };
     pushCustomer(resolveBookingUserId(booking) || to, {
       title: 'Booking Cancelled',
       body: `Your booking ${vars.bookingReference} at ${vars.hotelName} has been cancelled. Refund: ${vars.refundAmount}.`,
-      url: '/account',
+      url: booking?._id ? `/account?tab=bookings&bookingId=${booking._id}` : '/account?tab=bookings',
       tag: `booking-cancel-${vars.bookingReference}`,
-    });
+    }, 'bookingCancellation');
     return result;
   }
 
@@ -432,24 +448,27 @@ class NotificationService {
 
   async sendBookingStatusUpdate(email, booking) {
     const vars = extractBookingVars(booking);
-    const result = await emailService.sendTemplatedEmail(
-      'booking_status_update',
-      email,
-      {
-        userName: vars.userName,
-        bookingReference: vars.bookingReference,
-        hotelName: vars.hotelName,
-        status: vars.status,
-        adminNotes: vars.adminNotes || 'Status updated by Telitrip Operations'
-      },
-      { bookingId: booking?._id ? String(booking._id) : undefined }
-    );
+    const emailOn = await isNotificationEnabled('customer', 'bookingStatusUpdate', 'email');
+    const result = emailOn
+      ? await emailService.sendTemplatedEmail(
+          'booking_status_update',
+          email,
+          {
+            userName: vars.userName,
+            bookingReference: vars.bookingReference,
+            hotelName: vars.hotelName,
+            status: vars.status,
+            adminNotes: vars.adminNotes || 'Status updated by Telitrip Operations'
+          },
+          { bookingId: booking?._id ? String(booking._id) : undefined }
+        )
+      : { success: true, skipped: true };
     pushCustomer(resolveBookingUserId(booking) || email, {
       title: `Booking Updated: ${vars.status || 'Status Changed'}`,
       body: `Booking ${vars.bookingReference} (${vars.hotelName}): ${vars.adminNotes || 'Status updated by Telitrip Operations.'}`,
-      url: '/account',
+      url: booking?._id ? `/account?tab=bookings&bookingId=${booking._id}` : '/account?tab=bookings',
       tag: `booking-status-${vars.bookingReference}`,
-    });
+    }, 'bookingStatusUpdate');
     return result;
   }
 
@@ -613,22 +632,27 @@ class NotificationService {
     const ref = vars.bookingReference || bookingPayload.bookingReference || '';
     const amount = String(vars.totalAmount || bookingPayload.totalAmount || 'PKR 0');
     const hotel = vars.hotelName || bookingPayload.hotelName || 'Reservation';
-    const result = await emailService.sendAdminAlert('admin_new_booking', {
-      bookingReference: ref,
-      customerName: bookingPayload.customerName || vars.userName || 'Customer',
-      customerEmail: bookingPayload.customerEmail || resolveBookingRecipientEmail(bookingPayload) || 'N/A',
-      hotelName: hotel,
-      checkInDate: vars.checkInDate || bookingPayload.checkInDate || '',
-      checkOutDate: vars.checkOutDate || bookingPayload.checkOutDate || '',
-      totalAmount: amount,
-      bookingType: bookingPayload.bookingType || 'hotel'
-    });
+    const bookingId = bookingPayload?._id || bookingPayload?.bookingId || '';
+    const targetUrl = bookingId ? `/admin/dashboard?tab=bookings&bookingId=${bookingId}` : '/admin/dashboard?tab=bookings';
+    const emailOn = await isNotificationEnabled('admin', 'newBooking', 'email');
+    const result = emailOn
+      ? await emailService.sendAdminAlert('admin_new_booking', {
+          bookingReference: ref,
+          customerName: bookingPayload.customerName || vars.userName || 'Customer',
+          customerEmail: bookingPayload.customerEmail || resolveBookingRecipientEmail(bookingPayload) || 'N/A',
+          hotelName: hotel,
+          checkInDate: vars.checkInDate || bookingPayload.checkInDate || '',
+          checkOutDate: vars.checkOutDate || bookingPayload.checkOutDate || '',
+          totalAmount: amount,
+          bookingType: bookingPayload.bookingType || 'hotel'
+        })
+      : { success: true, skipped: true };
     pushAdmins({
       title: `New Booking: ${ref || 'Reservation'}`,
       body: `${hotel} • ${amount} (${bookingPayload.bookingType || 'hotel'})`,
-      url: '/admin/dashboard?tab=bookings',
+      url: targetUrl,
       tag: `admin-new-booking-${ref || 'order'}`,
-    });
+    }, 'newBooking');
     return result;
   }
 
@@ -642,22 +666,27 @@ class NotificationService {
     const ref = vars.bookingReference || bookingPayload.bookingReference || '';
     const amount = String(vars.totalAmount || bookingPayload.totalAmount || 'PKR 0');
     const hotel = vars.hotelName || bookingPayload.hotelName || 'Reservation';
-    const result = await emailService.sendAdminAlert('admin_booking_cancellation', {
-      bookingReference: ref,
-      customerName: bookingPayload.customerName || vars.userName || 'Customer',
-      customerEmail: bookingPayload.customerEmail || resolveBookingRecipientEmail(bookingPayload) || 'N/A',
-      hotelName: hotel,
-      totalAmount: amount,
-      cancellationFee: String(vars.cancellationFee || bookingPayload.cancellationFee || 'PKR 0'),
-      refundAmount: String(vars.refundAmount || bookingPayload.refundAmount || 'PKR 0'),
-      cancellationReason: bookingPayload.cancellationReason || 'Customer requested'
-    });
+    const bookingId = bookingPayload?._id || bookingPayload?.bookingId || '';
+    const targetUrl = bookingId ? `/admin/dashboard?tab=bookings&bookingId=${bookingId}` : '/admin/dashboard?tab=bookings';
+    const emailOn = await isNotificationEnabled('admin', 'bookingCancellation', 'email');
+    const result = emailOn
+      ? await emailService.sendAdminAlert('admin_booking_cancellation', {
+          bookingReference: ref,
+          customerName: bookingPayload.customerName || vars.userName || 'Customer',
+          customerEmail: bookingPayload.customerEmail || resolveBookingRecipientEmail(bookingPayload) || 'N/A',
+          hotelName: hotel,
+          totalAmount: amount,
+          cancellationFee: String(vars.cancellationFee || bookingPayload.cancellationFee || 'PKR 0'),
+          refundAmount: String(vars.refundAmount || bookingPayload.refundAmount || 'PKR 0'),
+          cancellationReason: bookingPayload.cancellationReason || 'Customer requested'
+        })
+      : { success: true, skipped: true };
     pushAdmins({
       title: `Booking Cancelled: ${ref}`,
       body: `${hotel} • ${amount} — ${bookingPayload.cancellationReason || 'Customer requested'}`,
-      url: '/admin/dashboard?tab=bookings',
+      url: targetUrl,
       tag: `admin-cancel-${ref || 'order'}`,
-    });
+    }, 'bookingCancellation');
     return result;
   }
 
@@ -668,22 +697,27 @@ class NotificationService {
   async sendAdminUrgentOnHoldAlert(booking = {}, payment = {}, errorMsg = '') {
     const vars = extractBookingVars(booking);
     const ref = vars.bookingReference || payment?.orderId || 'N/A';
-    const result = await emailService.sendAdminAlert('admin_urgent_on_hold', {
-      bookingReference: ref,
-      paymentId: payment?.paymentId || 'N/A',
-      customerEmail: resolveBookingRecipientEmail(booking, payment?.billing) || 'N/A',
-      hotelName: vars.hotelName,
-      totalAmount: vars.totalAmount,
-      errorMessage: errorMsg || 'Supplier booking confirmation failed after payment capture'
-    });
+    const bookingId = booking?._id || payment?.bookingId || '';
+    const targetUrl = bookingId ? `/admin/dashboard?tab=bookings&bookingId=${bookingId}` : '/admin/dashboard?tab=bookings';
+    const emailOn = await isNotificationEnabled('admin', 'onHoldUrgent', 'email');
+    const result = emailOn
+      ? await emailService.sendAdminAlert('admin_urgent_on_hold', {
+          bookingReference: ref,
+          paymentId: payment?.paymentId || 'N/A',
+          customerEmail: resolveBookingRecipientEmail(booking, payment?.billing) || 'N/A',
+          hotelName: vars.hotelName,
+          totalAmount: vars.totalAmount,
+          errorMessage: errorMsg || 'Supplier booking confirmation failed after payment capture'
+        })
+      : { success: true, skipped: true };
     pushAdmins({
       title: `URGENT On-Hold Booking: ${ref}`,
       body: `Payment captured (${vars.totalAmount}) but supplier confirm failed: ${errorMsg || 'Action required'}`,
-      url: '/admin/dashboard?tab=bookings',
+      url: targetUrl,
       tag: `admin-onhold-${ref}`,
       requireInteraction: true,
-      actions: [{ action: 'open-bookings', title: 'Review Booking', url: '/admin/dashboard?tab=bookings' }],
-    });
+      actions: [{ action: 'open-bookings', title: 'Review Booking', url: targetUrl }],
+    }, 'onHoldUrgent');
     return result;
   }
 
@@ -699,21 +733,26 @@ class NotificationService {
     const ticketUser = (ticket?.userId && typeof ticket.userId === 'object')
       ? ticket.userId
       : (ticket?.user && typeof ticket.user === 'object' ? ticket.user : {});
-    const result = await emailService.sendAdminAlert('support_ticket_created', {
-      ticketNumber: ticket?.ticketNumber || '',
-      userName: resolveUserName(ticketUser, 'Customer'),
-      userEmail: ticketUser?.email || '',
-      subject: ticket?.subject || '',
-      category: ticket?.category || 'general',
-      priority: ticket?.priority || 'medium',
-      description: ticket?.description || ''
-    });
+    const ticketId = ticket?._id || '';
+    const targetUrl = ticketId ? `/admin/dashboard?tab=support&ticketId=${ticketId}` : '/admin/dashboard?tab=support';
+    const emailOn = await isNotificationEnabled('admin', 'supportTicket', 'email');
+    const result = emailOn
+      ? await emailService.sendAdminAlert('support_ticket_created', {
+          ticketNumber: ticket?.ticketNumber || '',
+          userName: resolveUserName(ticketUser, 'Customer'),
+          userEmail: ticketUser?.email || '',
+          subject: ticket?.subject || '',
+          category: ticket?.category || 'general',
+          priority: ticket?.priority || 'medium',
+          description: ticket?.description || ''
+        })
+      : { success: true, skipped: true };
     pushAdmins({
       title: `New Support Ticket: ${ticket?.ticketNumber || ''}`,
       body: `${resolveUserName(ticketUser, 'Customer')}: ${ticket?.subject || 'Support request'}`,
-      url: '/admin/dashboard?tab=support',
+      url: targetUrl,
       tag: `admin-ticket-${ticket?.ticketNumber || 'new'}`,
-    });
+    }, 'supportTicket');
     return result;
   }
 
@@ -724,17 +763,20 @@ class NotificationService {
     if (!user?.email) {
       return { success: false, error: 'Recipient email missing' };
     }
-    const result = await emailService.sendTemplatedEmail('support_ticket_response', user.email, {
-      firstName: resolveFirstName(user, 'Customer'),
-      ticketNumber: ticket?.ticketNumber || '',
-      subject: ticket?.subject || ''
-    });
+    const emailOn = await isNotificationEnabled('customer', 'supportTicketReply', 'email');
+    const result = emailOn
+      ? await emailService.sendTemplatedEmail('support_ticket_response', user.email, {
+          firstName: resolveFirstName(user, 'Customer'),
+          ticketNumber: ticket?.ticketNumber || '',
+          subject: ticket?.subject || ''
+        })
+      : { success: true, skipped: true };
     pushCustomer(user._id || user.email, {
       title: `Support Reply: ${ticket?.ticketNumber || ''}`,
       body: `Our team replied to "${ticket?.subject || 'your support ticket'}".`,
-      url: '/account',
+      url: '/account?tab=support',
       tag: `ticket-reply-${ticket?.ticketNumber || 'update'}`,
-    });
+    }, 'supportTicketReply');
     return result;
   }
 
@@ -767,19 +809,22 @@ class NotificationService {
   }
 
   async sendAdminContactAlert({ name, email, phone, subject, message }) {
-    const result = await emailService.sendAdminAlert('admin_contact_inquiry', {
-      name: name || 'Guest',
-      email: email || 'N/A',
-      phone: phone || 'N/A',
-      subject: subject || 'Website Inquiry',
-      message: message || ''
-    });
+    const emailOn = await isNotificationEnabled('admin', 'contactInquiry', 'email');
+    const result = emailOn
+      ? await emailService.sendAdminAlert('admin_contact_inquiry', {
+          name: name || 'Guest',
+          email: email || 'N/A',
+          phone: phone || 'N/A',
+          subject: subject || 'Website Inquiry',
+          message: message || ''
+        })
+      : { success: true, skipped: true };
     pushAdmins({
       title: `New Contact Inquiry`,
       body: `${name || 'Guest'}: ${subject || 'Website Inquiry'}`,
       url: '/admin/dashboard?tab=support',
       tag: 'admin-contact-inquiry',
-    });
+    }, 'contactInquiry');
     return result;
   }
 

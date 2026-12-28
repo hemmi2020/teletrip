@@ -3,6 +3,7 @@ const Payment = require('../models/payment.model');
 const { cancelBookingWithHotelbeds } = require('./hotelbeds.booking.service');
 const emailService = require('./email.service');
 const pushService = require('./push.service');
+const { isNotificationEnabled } = require('../utils/notificationSettings.util');
 
 const CHECK_INTERVAL_MS = 15 * 60 * 1000; // Check every 15 minutes
 const WARNING_WINDOW_MS = 24 * 60 * 60 * 1000; // Warn 24 hours before auto-cancel
@@ -44,7 +45,7 @@ async function sendUpcomingAutoCancelWarnings({ windowMs = WARNING_WINDOW_MS, ur
     const subjectPrefix = urgent ? 'FINAL WARNING (2h left)' : 'Action Required';
 
     // 1. Warning Email to User (+ automatic admin BCC handled by emailService; NEVER leak raw supplier deadline)
-    if (userEmail) {
+    if (userEmail && (await isNotificationEnabled('customer', 'autoCancelWarning', 'email'))) {
       try {
         await emailService.sendEmail({
           to: userEmail,
@@ -76,11 +77,11 @@ async function sendUpcomingAutoCancelWarnings({ windowMs = WARNING_WINDOW_MS, ur
     // 2. Push Notification to User
     try {
       const targetUserId = booking.user?._id || booking.user;
-      if (targetUserId) {
+      if (targetUserId && (await isNotificationEnabled('customer', 'autoCancelWarning', 'push'))) {
         await pushService.sendToUser(targetUserId, {
           title: `${urgent ? 'URGENT: ' : ''}Payment Due Soon: ${ref}`,
           body: `${hotelName} will auto-cancel on ${autoCancelStr} if unpaid.`,
-          url: '/account?tab=bookings',
+          url: `/account?tab=bookings&bookingId=${booking._id}`,
           tag: `autocancel-${urgent ? 'urgent-' : 'warn-'}${ref}`,
         });
       }
@@ -90,12 +91,14 @@ async function sendUpcomingAutoCancelWarnings({ windowMs = WARNING_WINDOW_MS, ur
 
     // 3. Push Notification to Admins
     try {
-      await pushService.sendToAdmins({
-        title: `${urgent ? 'URGENT (2h): ' : ''}Unpaid Booking Expiring Soon: ${ref}`,
-        body: `${guestName} • ${hotelName} • Auto-cancels ${autoCancelStr}`,
-        url: '/admin?tab=bookings',
-        tag: `admin-autocancel-${urgent ? 'urgent-' : 'warn-'}${ref}`,
-      });
+      if (await isNotificationEnabled('admin', 'autoCancelWarning', 'push')) {
+        await pushService.sendToAdmins({
+          title: `${urgent ? 'URGENT (2h): ' : ''}Unpaid Booking Expiring Soon: ${ref}`,
+          body: `${guestName} • ${hotelName} • Auto-cancels ${autoCancelStr}`,
+          url: `/admin/dashboard?tab=bookings&bookingId=${booking._id}`,
+          tag: `admin-autocancel-${urgent ? 'urgent-' : 'warn-'}${ref}`,
+        });
+      }
     } catch (adminPushErr) {
       console.warn(`[AutoCancel] Admin push warning failed for ${ref}:`, adminPushErr.message);
     }

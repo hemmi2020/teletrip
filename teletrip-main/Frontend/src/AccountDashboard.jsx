@@ -52,11 +52,15 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Compass,
+  Car,
 } from 'lucide-react';
+import { getBookingSummary } from './lib/bookingDisplay';
 import { UserDataContext, AuthModal } from './components/CartSystem';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import BookingVoucher from './components/BookingVoucher';
+import NotificationBell from './components/NotificationBell';
 import logo from './images/Telitrip-Logo.png';
 import { DashboardAPIService, handleApiError, formatCurrency } from './services/dashboardApi';
 import WebSocketService from './services/websocket.service';
@@ -588,38 +592,60 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
   const refundAmount = isBeforeDeadline ? (booking.pricing?.totalAmount || booking.totalAmount || 0) : 0;
   const canSelfCancel = canCancel && (!isPaidBooking || Boolean(freeCancellation));
 
+  const summary = getBookingSummary(booking);
+  const isHotelBooking = summary.type === 'hotel';
+  const isActivityBooking = summary.type === 'activity';
+  const isTransferBooking = summary.type === 'transfer';
+
   return (
     <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs">
       <div className="p-4 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-4">
           <div className="flex items-start gap-3 sm:gap-4 min-w-0">
             <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
-              {!isUnpaidLocked && (booking.hotelId?.images?.[0] || booking.hotelBooking?.images?.[0]) ? (
+              {!isUnpaidLocked && isHotelBooking && (booking.hotelId?.images?.[0] || booking.hotelBooking?.images?.[0]) ? (
                 <img
                   src={booking.hotelId?.images?.[0] || booking.hotelBooking.images[0]}
-                  alt={booking.hotelId?.name || booking.hotelBooking?.hotelName}
+                  alt={summary.title}
                   className="w-full h-full object-cover"
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center">
-                  <Hotel className="w-5 h-5 text-slate-400" />
+                  {isActivityBooking ? (
+                    <Compass className="w-5 h-5 text-purple-500" />
+                  ) : isTransferBooking ? (
+                    <Car className="w-5 h-5 text-cyan-600" />
+                  ) : (
+                    <Hotel className="w-5 h-5 text-slate-400" />
+                  )}
                 </div>
               )}
             </div>
             <div className="min-w-0">
-              <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
-                {isUnpaidLocked
-                  ? 'Reserved Booking (Payment Pending)'
-                  : booking.bookingReference?.startsWith('A')
-                    ? activityName || 'Activity Booking'
-                    : booking.hotelId?.name || booking.hotelBooking?.hotelName || 'Hotel Booking'}
-              </h3>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                  {isUnpaidLocked
+                    ? 'Reserved Booking (Payment Pending)'
+                    : isActivityBooking
+                      ? (activityName || summary.title)
+                      : summary.title}
+                </h3>
+                {!isHotelBooking && (
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    isActivityBooking
+                      ? 'bg-purple-50 text-purple-700 border-purple-200'
+                      : 'bg-cyan-50 text-cyan-700 border-cyan-200'
+                  }`}>
+                    {summary.typeLabel}
+                  </span>
+                )}
+              </div>
               <p className="text-xs sm:text-sm text-slate-500 flex items-center gap-1 mt-0.5 truncate">
                 <MapPin className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">
                   {isUnpaidLocked
-                    ? 'Hotel details & voucher unlock after payment'
-                    : booking.hotelId?.location?.city || booking.hotelBooking?.hotelAddress?.city || 'Location'}
+                    ? 'Booking details & voucher unlock after payment'
+                    : (summary.location || summary.subtitle || 'Location')}
                 </span>
               </p>
               <p className="text-xs font-mono text-slate-500 mt-1">Ref: {booking.bookingReference}</p>
@@ -644,42 +670,84 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
         )}
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4 text-xs sm:text-sm bg-slate-50 rounded-lg p-3 border border-slate-100">
-          <div>
-            <p className="text-slate-500 text-xs">Check-in</p>
-            <p className="font-semibold text-slate-900">{safeFormatDate(booking.checkInDate || booking.hotelBooking?.checkIn)}</p>
-          </div>
-          <div>
-            <p className="text-slate-500 text-xs">Check-out</p>
-            <p className="font-semibold text-slate-900">{safeFormatDate(booking.checkOutDate || booking.hotelBooking?.checkOut)}</p>
-          </div>
-          {!isUnpaidLocked && (
+          {isActivityBooking ? (
             <>
               <div>
-                <p className="text-slate-500 text-xs">Travelers</p>
-                <p className="font-semibold text-slate-900">
-                  {(() => {
-                    const rooms = booking.hotelBooking?.rooms || [];
-                    const totalAdults =
-                      rooms.reduce((sum, r) => sum + (r.adults || 0), 0) ||
-                      booking.guestInfo?.totalGuests?.adults ||
-                      booking.guests ||
-                      1;
-                    const totalChildren =
-                      rooms.reduce((sum, r) => sum + (r.children || 0), 0) ||
-                      booking.guestInfo?.totalGuests?.children ||
-                      0;
-                    return `${totalAdults} Adult${totalAdults !== 1 ? 's' : ''}${
-                      totalChildren > 0 ? `, ${totalChildren} Child${totalChildren !== 1 ? 'ren' : ''}` : ''
-                    }`;
-                  })()}
-                </p>
+                <p className="text-slate-500 text-xs">Date</p>
+                <p className="font-semibold text-slate-900">{safeFormatDate(summary.startDate)}</p>
               </div>
               <div>
-                <p className="text-slate-500 text-xs">Rooms</p>
-                <p className="font-semibold text-slate-900">
-                  {booking.hotelBooking?.rooms?.length || 1} Room{(booking.hotelBooking?.rooms?.length || 1) > 1 ? 's' : ''}
-                </p>
+                <p className="text-slate-500 text-xs">Package</p>
+                <p className="font-semibold text-slate-900 truncate">{summary.subtitle}</p>
               </div>
+              <div>
+                <p className="text-slate-500 text-xs">Travelers</p>
+                <p className="font-semibold text-slate-900">{summary.unitLabel}</p>
+              </div>
+              <div>
+                <p className="text-slate-500 text-xs">Type</p>
+                <p className="font-semibold text-purple-700">Activity</p>
+              </div>
+            </>
+          ) : isTransferBooking ? (
+            <>
+              <div>
+                <p className="text-slate-500 text-xs">Pickup Date</p>
+                <p className="font-semibold text-slate-900">{safeFormatDate(summary.startDate)}</p>
+              </div>
+              <div>
+                <p className="text-slate-500 text-xs">Route</p>
+                <p className="font-semibold text-slate-900 truncate">{summary.location || 'Transfer'}</p>
+              </div>
+              <div>
+                <p className="text-slate-500 text-xs">Passengers</p>
+                <p className="font-semibold text-slate-900">{summary.unitLabel}</p>
+              </div>
+              <div>
+                <p className="text-slate-500 text-xs">Vehicle</p>
+                <p className="font-semibold text-slate-900 truncate">{summary.title}</p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <p className="text-slate-500 text-xs">Check-in</p>
+                <p className="font-semibold text-slate-900">{safeFormatDate(booking.checkInDate || booking.hotelBooking?.checkIn)}</p>
+              </div>
+              <div>
+                <p className="text-slate-500 text-xs">Check-out</p>
+                <p className="font-semibold text-slate-900">{safeFormatDate(booking.checkOutDate || booking.hotelBooking?.checkOut)}</p>
+              </div>
+              {!isUnpaidLocked && (
+                <>
+                  <div>
+                    <p className="text-slate-500 text-xs">Travelers</p>
+                    <p className="font-semibold text-slate-900">
+                      {(() => {
+                        const rooms = booking.hotelBooking?.rooms || [];
+                        const totalAdults =
+                          rooms.reduce((sum, r) => sum + (r.adults || 0), 0) ||
+                          booking.guestInfo?.totalGuests?.adults ||
+                          booking.guests ||
+                          1;
+                        const totalChildren =
+                          rooms.reduce((sum, r) => sum + (r.children || 0), 0) ||
+                          booking.guestInfo?.totalGuests?.children ||
+                          0;
+                        return `${totalAdults} Adult${totalAdults !== 1 ? 's' : ''}${
+                          totalChildren > 0 ? `, ${totalChildren} Child${totalChildren !== 1 ? 'ren' : ''}` : ''
+                        }`;
+                      })()}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500 text-xs">Rooms</p>
+                    <p className="font-semibold text-slate-900">
+                      {booking.hotelBooking?.rooms?.length || 1} Room{(booking.hotelBooking?.rooms?.length || 1) > 1 ? 's' : ''}
+                    </p>
+                  </div>
+                </>
+              )}
             </>
           )}
         </div>
@@ -687,7 +755,7 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
         {isUnpaidLocked ? (
           <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 mb-4 text-xs text-amber-900">
             <strong className="block mb-0.5">Payment Required</strong>
-            Your booking has been reserved. Complete payment to unlock full hotel details and download your Telitrip voucher.
+            Your booking has been reserved. Complete payment to unlock full booking details and download your Telitrip voucher.
           </div>
         ) : (
           <>
@@ -915,17 +983,35 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, toPKR }) =
                 <p className="text-slate-600 text-xs">{booking.guestInfo.primaryGuest.phone}</p>
               )}
               <p className="text-slate-700 text-xs pt-1">
-                Check-in:{' '}
-                <span className="font-semibold">
-                  {booking.hotelBooking?.checkIn ? new Date(booking.hotelBooking.checkIn).toLocaleDateString() : 'N/A'}
-                </span>
-                {' • '}Check-out:{' '}
-                <span className="font-semibold">
-                  {booking.hotelBooking?.checkOut ? new Date(booking.hotelBooking.checkOut).toLocaleDateString() : 'N/A'}
-                </span>
+                {isHotelBooking ? (
+                  <>
+                    Check-in:{' '}
+                    <span className="font-semibold">
+                      {booking.hotelBooking?.checkIn ? new Date(booking.hotelBooking.checkIn).toLocaleDateString() : 'N/A'}
+                    </span>
+                    {' • '}Check-out:{' '}
+                    <span className="font-semibold">
+                      {booking.hotelBooking?.checkOut ? new Date(booking.hotelBooking.checkOut).toLocaleDateString() : 'N/A'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    {isTransferBooking ? 'Pickup Date: ' : 'Experience Date: '}
+                    <span className="font-semibold">{safeFormatDate(summary.startDate)}</span>
+                  </>
+                )}
               </p>
               <p className="text-slate-700 text-xs">
-                Duration: <span className="font-semibold">{booking.hotelBooking?.nights || booking.travelDates?.duration || 1} Night(s)</span>
+                {isHotelBooking ? (
+                  <>
+                    Duration: <span className="font-semibold">{booking.hotelBooking?.nights || booking.travelDates?.duration || 1} Night(s)</span>
+                  </>
+                ) : (
+                  <>
+                    {isTransferBooking ? 'Route: ' : 'Package: '}
+                    <span className="font-semibold">{isTransferBooking ? (summary.location || summary.subtitle) : summary.subtitle}</span>
+                  </>
+                )}
               </p>
               {booking.hotelBooking?.remark && (
                 <p className="text-slate-600 text-xs pt-1 italic">Note: {booking.hotelBooking.remark}</p>
@@ -1753,17 +1839,33 @@ const AccountDashboard = () => {
                 return null;
               })()}
 
-              <button
-                type="button"
-                onClick={() => handleTabChange('notifications')}
-                title="Notifications"
-                className="relative p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
-              >
-                <Bell className="w-4 h-4" />
-                {Array.isArray(notifications) && notifications.some((n) => !n.read) && (
-                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500" />
-                )}
-              </button>
+              <NotificationBell
+                notifications={(Array.isArray(notifications) ? notifications : []).map((n) => ({
+                  ...n,
+                  id: n._id || n.id,
+                  read: Boolean(n.isRead ?? n.read),
+                  timestamp: n.createdAt || n.timestamp,
+                  message: n.message || n.body || '',
+                }))}
+                onMarkAsRead={handleMarkNotificationRead}
+                onClearAll={handleMarkAllRead}
+                onNotificationClick={(n) => {
+                  const t = String(n.type || '').toLowerCase();
+                  if (t.includes('booking') || t.includes('cancel') || t.includes('hcn') || n.data?.bookingId) {
+                    handleTabChange('bookings');
+                  } else if (t.includes('payment') || t.includes('refund')) {
+                    handleTabChange('payments');
+                  } else if (t.includes('support') || t.includes('ticket')) {
+                    handleTabChange('support');
+                  } else {
+                    handleTabChange('preferences');
+                  }
+                }}
+                footerAction={{
+                  label: 'Notification Preferences',
+                  onClick: () => handleTabChange('preferences'),
+                }}
+              />
 
               <button
                 type="button"

@@ -11,6 +11,7 @@ import { getBookingStatusConfig, getPaymentStatusConfig } from '../../lib/stateM
 import {
   getBookingReference,
   getBookingGuest,
+  getBookingSummary,
   getEffectivePaymentStatus,
   getBookingPricing,
   getAutoCancelInfo,
@@ -303,7 +304,7 @@ export const FullWidthBookingsTable = ({
                   Guest
                 </TableHead>
                 <TableHead className="px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                  Hotel &amp; Room
+                  Booking &amp; Details
                 </TableHead>
                 <TableHead className="px-4 py-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   Dates
@@ -355,22 +356,17 @@ export const FullWidthBookingsTable = ({
                   const paymentConfig = getPaymentStatusConfig(paymentStatus);
                   const pnr = getBookingReference(b);
                   const guest = getBookingGuest(b);
+                  const summary = getBookingSummary(b);
                   const pricing = getBookingPricing(b);
                   const inactive = isBookingInactive(b);
                   const payLater = isPayLaterPending(b);
                   const isPaid = paymentStatus === 'completed';
                   const autoCancel = getAutoCancelInfo(b);
                   const isSelected = selectedIds.includes(b._id);
+                  const isHotel = summary.type === 'hotel';
 
-                  const hotelName =
-                    b.hotelBooking?.hotel?.name ||
-                    b.hotelName ||
-                    b.backup?.hotelbedsBookingData?.booking?.hotel?.name ||
-                    'Hotel Reservation';
-                  const roomName =
-                    b.hotelBooking?.rooms?.[0]?.name || b.roomType || 'Standard Room';
-                  const checkIn = b.hotelBooking?.checkIn || b.checkIn;
-                  const checkOut = b.hotelBooking?.checkOut || b.checkOut;
+                  const checkIn = summary.startDate;
+                  const checkOut = summary.endDate;
 
                   return (
                     <TableRow
@@ -410,15 +406,25 @@ export const FullWidthBookingsTable = ({
                           </button>
                         </div>
 
-                        {b.hotelBooking?.hotelConfirmationNumber ? (
-                          <span className="inline-flex items-center gap-1 mt-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold font-mono tabular-nums">
-                            HCN: {b.hotelBooking.hotelConfirmationNumber}
+                        {isHotel ? (
+                          b.hotelBooking?.hotelConfirmationNumber ? (
+                            <span className="inline-flex items-center gap-1 mt-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold font-mono tabular-nums">
+                              HCN: {b.hotelBooking.hotelConfirmationNumber}
+                            </span>
+                          ) : !inactive && isPaid ? (
+                            <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
+                              HCN Pending
+                            </span>
+                          ) : null
+                        ) : (
+                          <span className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded font-bold border ${
+                            summary.type === 'activity'
+                              ? 'bg-purple-50 text-purple-700 border-purple-200'
+                              : 'bg-cyan-50 text-cyan-700 border-cyan-200'
+                          }`}>
+                            {summary.typeLabel}
                           </span>
-                        ) : !inactive && isPaid ? (
-                          <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
-                            HCN Pending
-                          </span>
-                        ) : null}
+                        )}
                       </TableCell>
 
                       <TableCell className="px-4 py-3">
@@ -432,10 +438,10 @@ export const FullWidthBookingsTable = ({
 
                       <TableCell className="px-4 py-3 max-w-[220px]">
                         <span className="text-xs font-bold text-slate-800 block truncate">
-                          {hotelName}
+                          {summary.title}
                         </span>
                         <span className="text-[11px] text-slate-500 block truncate">
-                          {roomName}
+                          {summary.subtitle}
                         </span>
                       </TableCell>
 
@@ -444,17 +450,17 @@ export const FullWidthBookingsTable = ({
                           {checkIn
                             ? new Date(checkIn).toLocaleDateString(undefined, {
                                 month: 'short',
-                                day: 'numeric'
+                                day: 'numeric',
+                                ...(checkOut ? {} : { year: 'numeric' })
                               })
-                            : 'N/A'}{' '}
-                          –{' '}
+                            : 'N/A'}
                           {checkOut
-                            ? new Date(checkOut).toLocaleDateString(undefined, {
+                            ? ` – ${new Date(checkOut).toLocaleDateString(undefined, {
                                 month: 'short',
                                 day: 'numeric',
                                 year: 'numeric'
-                              })
-                            : 'N/A'}
+                              })}`
+                            : ''}
                         </span>
                         {autoCancel && (
                           <span
@@ -509,7 +515,7 @@ export const FullWidthBookingsTable = ({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="flex items-center justify-end gap-1.5">
-                          {!inactive && onSendHcn && (
+                          {isHotel && !inactive && onSendHcn && (
                             <Button
                               variant="outline"
                               size="sm"

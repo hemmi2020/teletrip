@@ -54,6 +54,7 @@ import WhatsAppSettings from './components/WhatsAppSettings';
 import HeroAnnouncementSettings from './components/HeroAnnouncementSettings';
 import EmailSettings from './components/EmailSettings';
 import BookingPolicySettings from './components/BookingPolicySettings';
+import NotificationSettings from './components/NotificationSettings';
 import HotelApprovalWorkflow from './components/HotelApprovalWorkflow';
 import RoomInventoryManager from './components/RoomInventoryManager';
 import PricingCalendar from './components/PricingCalendar';
@@ -258,8 +259,22 @@ const AdminDashboard = () => {
     ];
   });
 
-  // Real-time features state
-  const [notifications, setNotifications] = useState([]);
+  // Real-time features state (persisted in localStorage so notifications survive reloads)
+  const [notifications, setNotifications] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('admin_notifications_v1') || '[]');
+      return Array.isArray(saved) ? saved.slice(0, 50) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('admin_notifications_v1', JSON.stringify(notifications.slice(0, 50)));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [notifications]);
   const [activities, setActivities] = useState([]);
   const [systemStatus, setSystemStatus] = useState({
     overall: 'online',
@@ -363,25 +378,40 @@ const AdminDashboard = () => {
     WebSocketService.connect(token);
 
     const onNewBooking = (payload) => {
-      addNotification('booking', 'New Booking', `Booking ${payload.bookingReference} created`);
+      addNotification('booking', 'New Booking', `Booking ${payload.bookingReference} created`, {
+        tab: 'bookings',
+        bookingId: payload.bookingId || payload._id,
+        bookingReference: payload.bookingReference
+      });
       addActivity('booking', 'New booking', `Booking ${payload.bookingReference} was created`, payload);
       if (activeTabRef.current === 'bookings') loadData(true);
     };
 
     const onNewPayment = (payload) => {
-      addNotification('payment', 'New Payment', `Payment of PKR ${payload.amount} received`);
+      addNotification('payment', 'New Payment', `Payment of PKR ${payload.amount} received`, {
+        tab: 'payments',
+        paymentId: payload.paymentId || payload._id,
+        bookingId: payload.bookingId
+      });
       addActivity('payment', 'Payment received', `PKR ${payload.amount} payment processed`, payload);
       if (activeTabRef.current === 'payments') loadData(true);
     };
 
     const onNewUser = (payload) => {
-      addNotification('user', 'New User', `${payload.email} registered`);
+      addNotification('user', 'New User', `${payload.email} registered`, {
+        tab: 'users',
+        userId: payload.userId || payload._id
+      });
       addActivity('user', 'User registered', `${payload.email} joined the platform`, payload);
       if (activeTabRef.current === 'users') loadData(true);
     };
 
     const onBookingCancelled = (payload) => {
-      addNotification('booking', 'Booking Cancelled', `Booking ${payload.bookingReference} cancelled`);
+      addNotification('booking', 'Booking Cancelled', `Booking ${payload.bookingReference} cancelled`, {
+        tab: 'bookings',
+        bookingId: payload.bookingId || payload._id,
+        bookingReference: payload.bookingReference
+      });
       addActivity('booking', 'Booking cancelled', `Booking ${payload.bookingReference} was cancelled`, payload);
       if (activeTabRef.current === 'bookings') loadData(true);
     };
@@ -394,7 +424,10 @@ const AdminDashboard = () => {
       const incoming = payload?.ticket;
       if (!incoming?._id) return;
       const ticketLabel = incoming.ticketNumber || incoming._id.slice(-6);
-      addNotification('support', 'New Support Ticket', `#${ticketLabel}: ${incoming.subject || 'New inquiry'}`);
+      addNotification('support', 'New Support Ticket', `#${ticketLabel}: ${incoming.subject || 'New inquiry'}`, {
+        tab: 'support',
+        ticketId: incoming._id
+      });
       addActivity('support', 'New support ticket', `#${ticketLabel} opened`, payload);
       if (activeTabRef.current === 'support') {
         setData((prev) => {
@@ -488,14 +521,15 @@ const AdminDashboard = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const addNotification = (type, title, message) => {
+  const addNotification = (type, title, message, meta = {}) => {
     const notification = {
-      id: Date.now().toString(),
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type,
       title,
       message,
       timestamp: new Date().toISOString(),
-      read: false
+      read: false,
+      ...meta
     };
     setNotifications(prev => [notification, ...prev].slice(0, 50));
   };
@@ -520,6 +554,80 @@ const AdminDashboard = () => {
 
   const handleClearAllNotifications = () => {
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+  };
+
+  const openEntityById = useCallback(async ({ bookingId, userId, ticketId }) => {
+    try {
+      if (bookingId) {
+        setActiveTab('bookings');
+        const res = await AdminDashboardAPI.getBookingDetails(bookingId);
+        const found = res?.success && res.data ? (res.data.booking || res.data) : null;
+        if (found) {
+          setInspectBookingTab('overview');
+          setInspectBooking(found);
+        } else {
+          showToast('Opened Bookings tab (record details unavailable)', 'info');
+        }
+        return;
+      }
+      if (userId) {
+        setActiveTab('users');
+        const res = await AdminDashboardAPI.getUserDetails(userId);
+        const found = res?.success && res.data ? (res.data.user || res.data) : null;
+        if (found) {
+          handleViewDetails(found, 'users');
+        }
+        return;
+      }
+      if (ticketId) {
+        setActiveTab('support');
+        const res = await AdminDashboardAPI.getSupportTicketDetails(ticketId);
+        const found = res?.success && res.data ? (res.data.ticket || res.data) : null;
+        if (found) {
+          handleViewDetails(found, 'support');
+        }
+      }
+    } catch (err) {
+      console.warn('Deep-link entity fetch failed:', err?.message);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setActiveTab]);
+
+  // Open specific booking/user/ticket modal when arriving via Push Notification URL (?bookingId=...)
+  useEffect(() => {
+    const bId = searchParams.get('bookingId');
+    const uId = searchParams.get('userId');
+    const tId = searchParams.get('ticketId');
+    if (bId || uId || tId) {
+      openEntityById({ bookingId: bId, userId: uId, ticketId: tId });
+      setSearchParams(prev => {
+        const next = new URLSearchParams(prev);
+        next.delete('bookingId');
+        next.delete('userId');
+        next.delete('ticketId');
+        return next;
+      }, { replace: true });
+    }
+  }, [searchParams, setSearchParams, openEntityById]);
+
+  const handleNotificationClick = (notification) => {
+    const targetTab =
+      notification.tab ||
+      (notification.type === 'booking' ? 'bookings'
+        : notification.type === 'payment' ? 'payments'
+          : notification.type === 'user' ? 'users'
+            : notification.type === 'support' ? 'support'
+              : 'overview');
+
+    if (notification.bookingId || notification.userId || notification.ticketId) {
+      openEntityById({
+        bookingId: notification.bookingId,
+        userId: notification.userId,
+        ticketId: notification.ticketId
+      });
+    } else {
+      setActiveTab(targetTab);
+    }
   };
 
   // Toast function
@@ -1418,6 +1526,7 @@ const AdminDashboard = () => {
       return (
         <div className="space-y-6">
           <BookingPolicySettings showToast={showToast} />
+          <NotificationSettings showToast={showToast} />
           <EmailSettings showToast={showToast} />
           <CurrencySettings showToast={showToast} />
           <WhatsAppSettings showToast={showToast} />
@@ -1875,6 +1984,11 @@ const AdminDashboard = () => {
               notifications={notifications}
               onMarkAsRead={handleMarkAsRead}
               onClearAll={handleClearAllNotifications}
+              onNotificationClick={handleNotificationClick}
+              footerAction={{
+                label: 'Notification Settings',
+                onClick: () => setActiveTab('settings')
+              }}
             />
 
             <div className="hidden sm:flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-[#0f172a] text-white">

@@ -9,6 +9,7 @@ import {
   getBookingReference,
   getSupplierReference,
   getBookingGuest,
+  getBookingSummary,
   getEffectivePaymentStatus,
   getBookingPricing,
   getCancellationDeadline,
@@ -155,6 +156,8 @@ export const BookingDetailSheet = ({
   const pnr = getBookingReference(booking);
   const supplierRef = getSupplierReference(booking);
   const guest = getBookingGuest(booking);
+  const summary = getBookingSummary(booking);
+  const isHotel = summary.type === 'hotel';
   const pricing = getBookingPricing(booking);
   const cancellationDeadline = getCancellationDeadline(booking);
   const customerDeadline = getCustomerCancellationDeadline(booking);
@@ -426,6 +429,17 @@ export const BookingDetailSheet = ({
             >
               {statusConfig.label}
             </span>
+            {!isHotel && (
+              <span
+                className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${
+                  summary.type === 'activity'
+                    ? 'bg-purple-50 text-purple-700 border-purple-200'
+                    : 'bg-cyan-50 text-cyan-700 border-cyan-200'
+                }`}
+              >
+                {summary.typeLabel}
+              </span>
+            )}
             <span
               className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold border ${paymentConfig.badgeClass}`}
             >
@@ -480,10 +494,10 @@ export const BookingDetailSheet = ({
           <div className="lg:col-span-8 min-w-0 p-4 sm:p-6 space-y-4 sm:space-y-5 lg:border-r border-slate-200">
             <div>
               <DialogTitle className="text-xl font-extrabold text-slate-900 tracking-tight">
-                {hotelName}
+                {summary.title}
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span>{[destination, roomName, boardName].filter(Boolean).join(' · ')}</span>
+                <span>{[summary.location, summary.subtitle, isHotel ? boardName : ''].filter(Boolean).join(' · ')}</span>
                 {booking.createdAt && (
                   <span className="text-slate-400 tabular-nums">
                     · Booked {new Date(booking.createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
@@ -523,22 +537,25 @@ export const BookingDetailSheet = ({
               <div className="rounded-xl border border-slate-200 p-4 space-y-1.5 bg-white">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-2">
                   <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                  Stay Schedule
+                  {summary.scheduleTitle}
                 </div>
                 <p className="text-sm font-bold text-slate-900 tabular-nums">
-                  {checkIn
-                    ? new Date(checkIn).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-                    : 'N/A'}{' '}
-                  –{' '}
-                  {checkOut
-                    ? new Date(checkOut).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+                  {summary.startDate
+                    ? new Date(summary.startDate).toLocaleDateString(undefined, {
+                        month: 'short',
+                        day: 'numeric',
+                        ...(summary.endDate ? {} : { year: 'numeric' })
+                      })
                     : 'N/A'}
+                  {summary.endDate
+                    ? ` – ${new Date(summary.endDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+                    : ''}
                 </p>
                 <p className="text-xs text-slate-600 tabular-nums">
-                  {nights ? `${nights} night${nights > 1 ? 's' : ''} · ` : ''}
-                  {booking.hotelBooking?.rooms?.length || 1} room(s)
-                  {guestAdults != null && ` · ${guestAdults} adult${guestAdults === 1 ? '' : 's'}`}
-                  {guestChildren > 0 && `, ${guestChildren} child${guestChildren === 1 ? '' : 'ren'}`}
+                  {isHotel && nights ? `${nights} night${nights > 1 ? 's' : ''} · ` : ''}
+                  {summary.unitLabel}
+                  {isHotel && guestAdults != null && ` · ${guestAdults} adult${guestAdults === 1 ? '' : 's'}`}
+                  {isHotel && guestChildren > 0 && `, ${guestChildren} child${guestChildren === 1 ? '' : 'ren'}`}
                 </p>
                 {cancellationDeadline ? (
                   <p className="text-[11px] text-amber-700 font-semibold tabular-nums">
@@ -996,7 +1013,8 @@ export const BookingDetailSheet = ({
               </div>
             )}
 
-            {/* Fast-Track HCN Email */}
+            {/* Fast-Track HCN Email (Hotels only) */}
+            {isHotel && (
             <form
               onSubmit={handleSendHcn}
               className="rounded-xl border border-blue-200 bg-blue-50/60 p-4 space-y-2.5"
@@ -1062,6 +1080,7 @@ export const BookingDetailSheet = ({
                     : 'Email HCN to Guest'}
               </Button>
             </form>
+            )}
 
             {/* Supplier Simulator & Status Controls (Danger Zone) */}
             <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">

@@ -3,6 +3,146 @@
  * Keeps FullWidthBookingsTable and BookingDetailSheet strictly consistent.
  */
 
+export function getBookingType(booking) {
+  if (!booking) return 'hotel';
+  const explicit = String(booking.bookingType || '').toLowerCase();
+  if (explicit === 'activity' || explicit === 'transfer' || explicit === 'hotel') {
+    return explicit;
+  }
+  if (booking.activityBooking?.activities?.length > 0 || booking.activityBooking?.confirmationNumber) {
+    return 'activity';
+  }
+  if (booking.transferBooking?.transfers?.length > 0 || booking.transferBooking?.confirmationNumber) {
+    return 'transfer';
+  }
+  const ref = String(booking.bookingReference || '');
+  if (/^A[A-Z0-9]{6,}/i.test(ref)) return 'activity';
+  if (/^T[A-Z0-9]{6,}/i.test(ref)) return 'transfer';
+  return 'hotel';
+}
+
+export function getBookingSummary(booking) {
+  const type = getBookingType(booking);
+  if (!booking) {
+    return {
+      type: 'hotel',
+      typeLabel: 'Hotel',
+      title: 'Hotel Reservation',
+      subtitle: 'Standard Room',
+      location: '',
+      startDate: null,
+      endDate: null,
+      scheduleTitle: 'Stay Schedule',
+      unitLabel: '1 room(s)'
+    };
+  }
+
+  if (type === 'activity') {
+    const act = booking.activityBooking?.activities?.[0] || {};
+    const backupAct = booking.backup?.activityBookingData?.booking?.activities?.[0] || {};
+    const title =
+      act.name ||
+      backupAct.name ||
+      booking.backup?.originalBookingData?.activities?.[0]?.name ||
+      booking.activityName ||
+      booking.backup?.activityBookingRequest?.activities?.[0]?.name ||
+      booking.hotelBooking?.hotelName ||
+      'Activity Booking';
+    const modality = act.modalityName || act.modality || backupAct.modality?.name || '';
+    const timePart = act.selectedTime || '';
+    const durationPart = act.duration || '';
+    const subtitle = [modality, timePart, durationPart].filter(Boolean).join(' · ') || 'Experience Ticket';
+    const location =
+      act.destination ||
+      backupAct.content?.location?.startingPoints?.[0]?.meetingPoint?.city ||
+      booking.hotelBooking?.hotelAddress?.city ||
+      '';
+    const startDate = act.date || act.from || backupAct.dateFrom || booking.checkInDate || booking.hotelBooking?.checkIn || null;
+    const endDate = act.to || backupAct.dateTo || null;
+    const paxCount =
+      (Array.isArray(act.paxes) && act.paxes.length) ||
+      (booking.guestInfo?.totalGuests?.adults || 0) + (booking.guestInfo?.totalGuests?.children || 0) ||
+      booking.guests ||
+      1;
+
+    return {
+      type,
+      typeLabel: 'Activity',
+      title,
+      subtitle,
+      location,
+      startDate,
+      endDate,
+      scheduleTitle: 'Experience Schedule',
+      unitLabel: `${paxCount} ${paxCount === 1 ? 'Traveler' : 'Travelers'}`
+    };
+  }
+
+  if (type === 'transfer') {
+    const trf = booking.transferBooking?.transfers?.[0] || {};
+    const backupTrf = booking.backup?.transferBookingData?.booking?.transfers?.[0] || {};
+    const vehicle = trf.vehicle || backupTrf.vehicle?.name || booking.transferBooking?.vehicle || 'Transfer Booking';
+    const pickup = trf.pickupLocation?.description || trf.pickupLocation?.code || backupTrf.pickupInformation?.from?.description || '';
+    const dropoff = trf.dropoffLocation?.description || trf.dropoffLocation?.code || backupTrf.pickupInformation?.to?.description || '';
+    const route = pickup && dropoff ? `${pickup} → ${dropoff}` : (pickup || dropoff || trf.category || 'Private Transfer');
+    const timePart = trf.pickupTime ? `at ${trf.pickupTime}` : '';
+    const subtitle = [trf.transferType, trf.category, timePart].filter(Boolean).join(' · ') || route;
+    const startDate = trf.pickupDate || backupTrf.pickupInformation?.date || booking.checkInDate || null;
+    const paxCount =
+      (Array.isArray(trf.passengers) && trf.passengers.length) ||
+      (booking.guestInfo?.totalGuests?.adults || 0) + (booking.guestInfo?.totalGuests?.children || 0) ||
+      booking.guests ||
+      1;
+
+    return {
+      type,
+      typeLabel: 'Transfer',
+      title: vehicle,
+      subtitle,
+      location: route,
+      startDate,
+      endDate: null,
+      scheduleTitle: 'Transfer Schedule',
+      unitLabel: `${paxCount} ${paxCount === 1 ? 'Passenger' : 'Passengers'}`
+    };
+  }
+
+  const hbBooking = booking.backup?.hotelbedsBookingData?.booking || null;
+  const hbRoom = hbBooking?.hotel?.rooms?.[0] || null;
+  const title =
+    booking.hotelBooking?.hotel?.name ||
+    booking.hotelBooking?.hotelName ||
+    booking.hotelName ||
+    hbBooking?.hotel?.name ||
+    'Hotel Reservation';
+  const subtitle =
+    hbRoom?.name ||
+    booking.hotelBooking?.rooms?.[0]?.roomName ||
+    booking.hotelBooking?.rooms?.[0]?.name ||
+    booking.roomType ||
+    'Standard Room';
+  const location =
+    booking.hotelBooking?.hotel?.destinationName ||
+    hbBooking?.hotel?.destinationName ||
+    booking.hotelBooking?.hotelAddress?.city ||
+    '';
+  const startDate = booking.hotelBooking?.checkIn || booking.checkInDate || booking.checkIn || null;
+  const endDate = booking.hotelBooking?.checkOut || booking.checkOutDate || booking.checkOut || null;
+  const roomCount = booking.hotelBooking?.rooms?.length || 1;
+
+  return {
+    type: 'hotel',
+    typeLabel: 'Hotel',
+    title,
+    subtitle,
+    location,
+    startDate,
+    endDate,
+    scheduleTitle: 'Stay Schedule',
+    unitLabel: `${roomCount} room(s)`
+  };
+}
+
 export function getSupplierReference(booking) {
   if (!booking) return null;
   return (
@@ -90,20 +230,29 @@ export function getBookingPricing(booking) {
   const supplierNet = Number(
     booking.hotelBooking?.totalNet ??
     booking.backup?.hotelbedsBookingData?.booking?.totalNet ??
+    booking.activityBooking?.activities?.[0]?.supplierPrice ??
+    booking.backup?.activityBookingData?.booking?.total ??
+    booking.transferBooking?.totalAmount ??
+    booking.backup?.transferBookingData?.booking?.totalAmount ??
+    booking.currencyConversion?.originalAmount ??
     0
   );
 
   const supplierCurrency = (
     booking.backup?.hotelbedsBookingData?.booking?.currency ||
-    (booking.hotelBooking?.currency && booking.hotelBooking.currency.toUpperCase() !== 'PKR'
-      ? booking.hotelBooking.currency
-      : null) ||
+    booking.activityBooking?.activities?.[0]?.supplierCurrency ||
+    booking.backup?.activityBookingData?.booking?.currency ||
+    booking.backup?.transferBookingData?.booking?.currency ||
     (booking.currencyConversion?.fromCurrency && booking.currencyConversion.fromCurrency.toUpperCase() !== 'PKR'
       ? booking.currencyConversion.fromCurrency
       : null) ||
-    booking.currencyConversion?.originalCurrency ||
-    booking.hotelBooking?.currency ||
-    'AED'
+    (booking.currencyConversion?.originalCurrency && booking.currencyConversion.originalCurrency.toUpperCase() !== 'PKR'
+      ? booking.currencyConversion.originalCurrency
+      : null) ||
+    (booking.hotelBooking?.currency && booking.hotelBooking.currency.toUpperCase() !== 'PKR'
+      ? booking.hotelBooking.currency
+      : null) ||
+    'EUR'
   ).toUpperCase();
 
   const exchangeRate = Number(

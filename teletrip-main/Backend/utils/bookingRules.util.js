@@ -3,12 +3,77 @@ const SystemSettings = require('../models/systemsetting.model');
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
+const DEFAULT_CANCELLATION_BRACKETS = [
+  { key: 'within_7d', label: 'Within 7 Days', maxDays: 7, bufferBeforeSupplierDays: 2, minDaysFromNow: 1, maxDaysFromNow: 5 },
+  { key: 'within_15d', label: 'Within 15 Days', maxDays: 15, bufferBeforeSupplierDays: 3, minDaysFromNow: 0, maxDaysFromNow: 12 },
+  { key: 'within_30d', label: 'Within 30 Days', maxDays: 30, bufferBeforeSupplierDays: 10, minDaysFromNow: 12, maxDaysFromNow: 20 },
+  { key: 'within_90d', label: 'Within 90 Days', maxDays: 90, bufferBeforeSupplierDays: 5, minDaysFromNow: 0, maxDaysFromNow: 85 },
+  { key: 'within_180d', label: 'Within 180 Days', maxDays: 180, bufferBeforeSupplierDays: 5, minDaysFromNow: 0, maxDaysFromNow: 175 },
+  { key: 'within_360d', label: 'Within 360 Days', maxDays: 360, bufferBeforeSupplierDays: 5, minDaysFromNow: 0, maxDaysFromNow: 190 },
+];
+
 const DEFAULT_BOOKING_POLICY = {
   defaultMaxUnpaidBookings: 2,
   defaultAutoCancelDays: 3,
   requireEmailVerificationForPayOnSite: true,
   sendPayOnSiteToHotelbeds: true,
+  nrfCutoffHours: 72,
+  safetyBufferHours: 24,
+  overMaxCapDays: 190,
+  cancellationBrackets: DEFAULT_CANCELLATION_BRACKETS,
 };
+
+let cachedPolicy = null;
+
+function normalizeCancellationBrackets(list) {
+  if (!Array.isArray(list) || list.length === 0) {
+    return DEFAULT_CANCELLATION_BRACKETS.map((b) => ({ ...b }));
+  }
+  const normalized = list
+    .map((b, idx) => {
+      const maxDays = Number(b?.maxDays);
+      if (!Number.isFinite(maxDays) || maxDays <= 0) return null;
+      const bufferBeforeSupplierDays = Math.max(0, Number(b?.bufferBeforeSupplierDays) || 0);
+      const minDaysFromNow = Math.max(0, Number(b?.minDaysFromNow) || 0);
+      const maxDaysFromNow = Math.max(0, Number(b?.maxDaysFromNow) || 0);
+      const key = String(b?.key || `within_${maxDays}d`).trim().replace(/[^a-zA-Z0-9_-]/g, '_') || `bracket_${idx}`;
+      const label = String(b?.label || `Within ${maxDays} Days`).trim();
+      return { key, label, maxDays, bufferBeforeSupplierDays, minDaysFromNow, maxDaysFromNow };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.maxDays - b.maxDays);
+  return normalized.length > 0 ? normalized : DEFAULT_CANCELLATION_BRACKETS.map((b) => ({ ...b }));
+}
+
+function setCachedBookingPolicySettings(val) {
+  if (!val || typeof val !== 'object') return;
+  cachedPolicy = {
+    defaultMaxUnpaidBookings: Number.isFinite(Number(val.defaultMaxUnpaidBookings))
+      ? Math.max(0, Number(val.defaultMaxUnpaidBookings))
+      : DEFAULT_BOOKING_POLICY.defaultMaxUnpaidBookings,
+    defaultAutoCancelDays: Number.isFinite(Number(val.defaultAutoCancelDays))
+      ? Math.max(1, Number(val.defaultAutoCancelDays))
+      : DEFAULT_BOOKING_POLICY.defaultAutoCancelDays,
+    requireEmailVerificationForPayOnSite:
+      typeof val.requireEmailVerificationForPayOnSite === 'boolean'
+        ? val.requireEmailVerificationForPayOnSite
+        : DEFAULT_BOOKING_POLICY.requireEmailVerificationForPayOnSite,
+    sendPayOnSiteToHotelbeds:
+      typeof val.sendPayOnSiteToHotelbeds === 'boolean'
+        ? val.sendPayOnSiteToHotelbeds
+        : DEFAULT_BOOKING_POLICY.sendPayOnSiteToHotelbeds,
+    nrfCutoffHours: Number.isFinite(Number(val.nrfCutoffHours))
+      ? Math.max(1, Number(val.nrfCutoffHours))
+      : DEFAULT_BOOKING_POLICY.nrfCutoffHours,
+    safetyBufferHours: Number.isFinite(Number(val.safetyBufferHours))
+      ? Math.max(1, Number(val.safetyBufferHours))
+      : DEFAULT_BOOKING_POLICY.safetyBufferHours,
+    overMaxCapDays: Number.isFinite(Number(val.overMaxCapDays))
+      ? Math.max(1, Number(val.overMaxCapDays))
+      : DEFAULT_BOOKING_POLICY.overMaxCapDays,
+    cancellationBrackets: normalizeCancellationBrackets(val.cancellationBrackets),
+  };
+}
 
 /**
  * Format any valid Date or ISO string consistently in Pakistan Standard Time (Asia/Karachi)
@@ -41,27 +106,17 @@ async function getBookingPolicySettings() {
   try {
     const doc = await SystemSettings.findOne({ key: 'booking_policy_settings' }).lean();
     const val = doc?.value || {};
-    return {
-      defaultMaxUnpaidBookings: Number.isFinite(Number(val.defaultMaxUnpaidBookings))
-        ? Math.max(0, Number(val.defaultMaxUnpaidBookings))
-        : DEFAULT_BOOKING_POLICY.defaultMaxUnpaidBookings,
-      defaultAutoCancelDays: Number.isFinite(Number(val.defaultAutoCancelDays))
-        ? Math.max(1, Number(val.defaultAutoCancelDays))
-        : DEFAULT_BOOKING_POLICY.defaultAutoCancelDays,
-      requireEmailVerificationForPayOnSite:
-        typeof val.requireEmailVerificationForPayOnSite === 'boolean'
-          ? val.requireEmailVerificationForPayOnSite
-          : DEFAULT_BOOKING_POLICY.requireEmailVerificationForPayOnSite,
-      sendPayOnSiteToHotelbeds:
-        typeof val.sendPayOnSiteToHotelbeds === 'boolean'
-          ? val.sendPayOnSiteToHotelbeds
-          : DEFAULT_BOOKING_POLICY.sendPayOnSiteToHotelbeds,
-    };
+    setCachedBookingPolicySettings(val);
+    return { ...cachedPolicy };
   } catch (err) {
     console.warn('[BookingPolicy] Fallback to defaults:', err.message);
-    return { ...DEFAULT_BOOKING_POLICY };
+    return { ...DEFAULT_BOOKING_POLICY, cancellationBrackets: DEFAULT_CANCELLATION_BRACKETS.map((b) => ({ ...b })) };
   }
 }
+
+setImmediate(() => {
+  getBookingPolicySettings().catch(() => {});
+});
 
 function getEffectiveUserBookingPolicy(user, globalSettings = DEFAULT_BOOKING_POLICY) {
   const restrictions = user?.bookingRestrictions || {};
@@ -126,16 +181,28 @@ function computeCustomerCancellationBracket(rawPolicies = [], rateClass = '', op
   const isExplicitNrf = String(rateClass || '').toUpperCase() === 'NRF';
   const distanceMs = earliestMs !== null ? (earliestMs - nowMs) : -1;
 
-  // Within 72 hours (or already active, or missing deadline, or explicit NRF) => Non-Refundable
-  if (isExplicitNrf || earliestMs === null || distanceMs <= 72 * HOUR_MS) {
+  const policyCfg = options?.bracketConfig || cachedPolicy || DEFAULT_BOOKING_POLICY;
+  const nrfCutoffHours = Number.isFinite(Number(policyCfg.nrfCutoffHours))
+    ? Math.max(1, Number(policyCfg.nrfCutoffHours))
+    : DEFAULT_BOOKING_POLICY.nrfCutoffHours;
+  const safetyBufferHours = Number.isFinite(Number(policyCfg.safetyBufferHours))
+    ? Math.max(1, Number(policyCfg.safetyBufferHours))
+    : DEFAULT_BOOKING_POLICY.safetyBufferHours;
+  const overMaxCapDays = Number.isFinite(Number(policyCfg.overMaxCapDays))
+    ? Math.max(1, Number(policyCfg.overMaxCapDays))
+    : DEFAULT_BOOKING_POLICY.overMaxCapDays;
+  const brackets = normalizeCancellationBrackets(policyCfg.cancellationBrackets);
+
+  // Within NRF cutoff hours (or already active, or missing deadline, or explicit NRF) => Non-Refundable
+  if (isExplicitNrf || earliestMs === null || distanceMs <= nrfCutoffHours * HOUR_MS) {
     return {
       isFreeCancellation: false,
       isNrf: true,
       effectiveRateClass: 'NRF',
       supplierDeadline,
       customerDeadline: null,
-      bracketKey: isExplicitNrf ? 'supplier_nrf' : 'within_72h_nrf',
-      bracketLabel: isExplicitNrf ? 'Supplier Non-Refundable' : 'Within 72 Hours / Non-Refundable',
+      bracketKey: isExplicitNrf ? 'supplier_nrf' : `within_${nrfCutoffHours}h_nrf`,
+      bracketLabel: isExplicitNrf ? 'Supplier Non-Refundable' : `Within ${nrfCutoffHours} Hours / Non-Refundable`,
       customerPolicies: [],
     };
   }
@@ -169,38 +236,27 @@ function computeCustomerCancellationBracket(rawPolicies = [], rateClass = '', op
     }
     bracketKey = 'user_override';
     bracketLabel = `CMS User Override (H - ${overrideDays}d)`;
-  } else if (distanceMs <= 7 * DAY_MS) {
-    targetMs = Math.max(nowMs + 24 * HOUR_MS, Math.min(nowMs + 5 * DAY_MS, earliestMs - 2 * DAY_MS));
-    bracketKey = 'within_7d';
-    bracketLabel = 'Within 7 Days';
-  } else if (distanceMs <= 15 * DAY_MS) {
-    targetMs = Math.min(nowMs + 12 * DAY_MS, earliestMs - 3 * DAY_MS);
-    bracketKey = 'within_15d';
-    bracketLabel = 'Within 15 Days';
-  } else if (distanceMs <= 30 * DAY_MS) {
-    targetMs = Math.max(nowMs + 12 * DAY_MS, Math.min(nowMs + 20 * DAY_MS, earliestMs - 10 * DAY_MS));
-    bracketKey = 'within_30d';
-    bracketLabel = 'Within 30 Days';
-  } else if (distanceMs <= 90 * DAY_MS) {
-    targetMs = Math.min(nowMs + 85 * DAY_MS, earliestMs - 5 * DAY_MS);
-    bracketKey = 'within_90d';
-    bracketLabel = 'Within 90 Days';
-  } else if (distanceMs <= 180 * DAY_MS) {
-    targetMs = Math.min(nowMs + 175 * DAY_MS, earliestMs - 5 * DAY_MS);
-    bracketKey = 'within_180d';
-    bracketLabel = 'Within 180 Days';
-  } else if (distanceMs <= 360 * DAY_MS) {
-    targetMs = Math.min(nowMs + 190 * DAY_MS, earliestMs - 5 * DAY_MS);
-    bracketKey = 'within_360d';
-    bracketLabel = 'Within 360 Days';
   } else {
-    targetMs = nowMs + 190 * DAY_MS;
-    bracketKey = 'over_360d';
-    bracketLabel = 'Over 360 Days (T+190d)';
+    const matched = brackets.find((b) => distanceMs <= b.maxDays * DAY_MS);
+    if (matched) {
+      const bySupplierBuffer = earliestMs - matched.bufferBeforeSupplierDays * DAY_MS;
+      targetMs = matched.maxDaysFromNow > 0
+        ? Math.min(nowMs + matched.maxDaysFromNow * DAY_MS, bySupplierBuffer)
+        : bySupplierBuffer;
+      if (matched.minDaysFromNow > 0) {
+        targetMs = Math.max(nowMs + matched.minDaysFromNow * DAY_MS, targetMs);
+      }
+      bracketKey = matched.key;
+      bracketLabel = matched.label;
+    } else {
+      targetMs = nowMs + overMaxCapDays * DAY_MS;
+      bracketKey = 'over_max_cap';
+      bracketLabel = `Over ${brackets[brackets.length - 1]?.maxDays || 360} Days (T+${overMaxCapDays}d)`;
+    }
   }
 
-  // Safety cap: customer deadline must always stay at least 24 hours before supplier deadline
-  targetMs = Math.min(targetMs, earliestMs - 24 * HOUR_MS);
+  // Safety cap: customer deadline must always stay at least safetyBufferHours before supplier deadline
+  targetMs = Math.min(targetMs, earliestMs - safetyBufferHours * HOUR_MS);
   if (targetMs <= nowMs) {
     return {
       isFreeCancellation: false,
@@ -541,7 +597,10 @@ function checkCustomerCancellationAllowed(booking) {
 }
 
 module.exports = {
+  DEFAULT_CANCELLATION_BRACKETS,
   DEFAULT_BOOKING_POLICY,
+  normalizeCancellationBrackets,
+  setCachedBookingPolicySettings,
   formatPktDateTime,
   getBookingPolicySettings,
   getEffectiveUserBookingPolicy,

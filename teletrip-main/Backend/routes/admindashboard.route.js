@@ -244,7 +244,11 @@ router.get('/settings/booking-policy', ...requireAdmin, async (req, res) => {
 router.put('/settings/booking-policy', ...requireAdmin, async (req, res) => {
   try {
     const SystemSettings = require('../models/systemsetting.model');
-    const { DEFAULT_BOOKING_POLICY } = require('../utils/bookingRules.util');
+    const {
+      DEFAULT_BOOKING_POLICY,
+      normalizeCancellationBrackets,
+      setCachedBookingPolicySettings
+    } = require('../utils/bookingRules.util');
     const bodyVal = req.body || {};
     const nextValue = {
       defaultMaxUnpaidBookings: Number.isFinite(Number(bodyVal.defaultMaxUnpaidBookings))
@@ -261,15 +265,56 @@ router.put('/settings/booking-policy', ...requireAdmin, async (req, res) => {
         typeof bodyVal.sendPayOnSiteToHotelbeds === 'boolean'
           ? bodyVal.sendPayOnSiteToHotelbeds
           : DEFAULT_BOOKING_POLICY.sendPayOnSiteToHotelbeds,
+      nrfCutoffHours: Number.isFinite(Number(bodyVal.nrfCutoffHours))
+        ? Math.max(1, Number(bodyVal.nrfCutoffHours))
+        : DEFAULT_BOOKING_POLICY.nrfCutoffHours,
+      safetyBufferHours: Number.isFinite(Number(bodyVal.safetyBufferHours))
+        ? Math.max(1, Number(bodyVal.safetyBufferHours))
+        : DEFAULT_BOOKING_POLICY.safetyBufferHours,
+      overMaxCapDays: Number.isFinite(Number(bodyVal.overMaxCapDays))
+        ? Math.max(1, Number(bodyVal.overMaxCapDays))
+        : DEFAULT_BOOKING_POLICY.overMaxCapDays,
+      cancellationBrackets: normalizeCancellationBrackets(bodyVal.cancellationBrackets),
     };
     const doc = await SystemSettings.findOneAndUpdate(
       { key: 'booking_policy_settings' },
       { key: 'booking_policy_settings', value: nextValue, updatedBy: req.user._id || req.user.id },
       { upsert: true, new: true }
     );
+    setCachedBookingPolicySettings(doc.value);
     return res.json({ success: true, data: doc.value, message: 'Booking policy settings saved' });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message || 'Failed to save booking policy settings' });
+  }
+});
+
+/**
+ * @route   GET /api/admin/settings/notifications
+ * @desc    Get admin-wise & customer-wise notification matrix (email & push toggles)
+ * @access  Private (Admin only)
+ */
+router.get('/settings/notifications', ...requireAdmin, async (req, res) => {
+  try {
+    const { getNotificationSettings } = require('../utils/notificationSettings.util');
+    const data = await getNotificationSettings({ forceRefresh: true });
+    return res.json({ success: true, data });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to load notification settings' });
+  }
+});
+
+/**
+ * @route   PUT /api/admin/settings/notifications
+ * @desc    Update admin-wise & customer-wise notification matrix
+ * @access  Private (Admin only)
+ */
+router.put('/settings/notifications', ...requireAdmin, async (req, res) => {
+  try {
+    const { saveNotificationSettings } = require('../utils/notificationSettings.util');
+    const data = await saveNotificationSettings(req.body || {}, req.user._id || req.user.id);
+    return res.json({ success: true, data, message: 'Notification preferences saved' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to save notification settings' });
   }
 });
 

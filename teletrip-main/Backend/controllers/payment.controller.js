@@ -988,15 +988,18 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
           updatedAt: new Date()
         }, { new: true });
         await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, 'metadata.hotelbedsError': errMsg, updatedAt: new Date() });
-        setImmediate(() => {
+        setImmediate(async () => {
           notificationService.sendAdminNewBookingAlert(booking).catch(err =>
             console.warn('⚠️ Failed to send urgent admin on_hold alert:', err.message)
           );
-          pushService.sendToAdmins({
-            title: 'Booking On Hold (Action Required)',
-            body: `Paid booking ${booking.bookingReference || ''} failed Hotelbeds confirmation: ${errMsg}`,
-            url: '/admin/dashboard?tab=bookings'
-          }).catch(() => {});
+          const { isNotificationEnabled } = require('../utils/notificationSettings.util');
+          if (await isNotificationEnabled('admin', 'onHoldUrgent', 'push')) {
+            pushService.sendToAdmins({
+              title: 'Booking On Hold (Action Required)',
+              body: `Paid booking ${booking.bookingReference || ''} failed Hotelbeds confirmation: ${errMsg}`,
+              url: `/admin/dashboard?tab=bookings&bookingId=${booking._id}`
+            }).catch(() => {});
+          }
         });
         return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
       } catch (hbError) {
@@ -1010,15 +1013,18 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
           updatedAt: new Date()
         }, { new: true });
         await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, 'metadata.hotelbedsError': errMsg, updatedAt: new Date() });
-        setImmediate(() => {
+        setImmediate(async () => {
           notificationService.sendAdminNewBookingAlert(booking).catch(err =>
             console.warn('⚠️ Failed to send urgent admin on_hold alert:', err.message)
           );
-          pushService.sendToAdmins({
-            title: 'Booking On Hold (Exception)',
-            body: `Paid booking ${booking.bookingReference || ''} threw an error during Hotelbeds confirmation.`,
-            url: '/admin/dashboard?tab=bookings'
-          }).catch(() => {});
+          const { isNotificationEnabled } = require('../utils/notificationSettings.util');
+          if (await isNotificationEnabled('admin', 'onHoldUrgent', 'push')) {
+            pushService.sendToAdmins({
+              title: 'Booking On Hold (Exception)',
+              body: `Paid booking ${booking.bookingReference || ''} threw an error during Hotelbeds confirmation.`,
+              url: `/admin/dashboard?tab=bookings&bookingId=${booking._id}`
+            }).catch(() => {});
+          }
         });
         return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: errMsg };
       }

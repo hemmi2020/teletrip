@@ -129,12 +129,15 @@ module.exports.registerUser = asyncErrorHandler(async (req, res) => {
 
   try {
     const pushService = require('../services/push.service');
-    pushService.sendToAdmins({
-      title: 'New Customer Registered',
-      body: `${fullname.firstname} ${fullname.lastname || ''} (${normalizedEmail}) joined Telitrip.`.trim(),
-      url: '/admin/dashboard?tab=users',
-      tag: 'admin-new-user',
-    }).catch(() => {});
+    const { isNotificationEnabled } = require('../utils/notificationSettings.util');
+    if (await isNotificationEnabled('admin', 'newUserSignup', 'push')) {
+      pushService.sendToAdmins({
+        title: 'New Customer Registered',
+        body: `${fullname.firstname} ${fullname.lastname || ''} (${normalizedEmail}) joined Telitrip.`.trim(),
+        url: `/admin/dashboard?tab=users&userId=${user._id}`,
+        tag: `admin-new-user-${user._id}`,
+      }).catch(() => {});
+    }
   } catch {
     // Non-fatal
   }

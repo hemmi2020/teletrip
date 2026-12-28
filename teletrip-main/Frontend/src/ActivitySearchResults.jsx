@@ -1216,16 +1216,47 @@ const ActivitySearchResults = () => {
                               </div>
                             )}
                           </div>
-                          {isSelected && mod.pricing && mod.pricing.length > 1 && (
-                            <div className="mt-2 pt-2 border-t border-blue-100 space-y-1">
-                              {mod.pricing.map((p, pi) => (
-                                <div key={pi} className="flex items-center justify-between text-[12px]">
-                                  <span className="text-gray-500">{p.paxType === 'ADULT' ? 'Adult' : p.paxType === 'CHILD' ? 'Child' : p.paxType || 'Per person'}</span>
-                                  <span className="font-medium text-gray-700">{parseFloat(p.amount || 0) === 0 ? 'Free (PKR 0)' : (formatPKR(p.amount, p.currency) || `PKR ${Math.round(parseFloat(p.amount || 0)).toLocaleString()}`)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
+                          {isSelected && mod.pricing && mod.pricing.length > 1 && (() => {
+                            const seen = new Set();
+                            const rows = [];
+                            mod.pricing.forEach((p) => {
+                              const amt = parseFloat(p.amount || 0);
+                              const hasAges = p.ageFrom !== undefined && p.ageTo !== undefined;
+                              let label = p.paxType || 'Per person';
+                              if (p.paxType === 'ADULT') {
+                                label = hasAges ? `Adult (${p.ageFrom}+ yrs)` : 'Adult';
+                              } else if (p.paxType === 'CHILD') {
+                                if (hasAges) {
+                                  label = Number(p.ageTo) <= 3
+                                    ? `Infant (${p.ageFrom}–${p.ageTo} yrs)`
+                                    : `Child (${p.ageFrom}–${p.ageTo} yrs)`;
+                                } else {
+                                  label = amt === 0 ? 'Infant / Child (Free)' : 'Child';
+                                }
+                              } else if (p.paxType === 'INFANT') {
+                                label = hasAges ? `Infant (${p.ageFrom}–${p.ageTo} yrs)` : 'Infant';
+                              }
+                              const key = `${label}::${amt}`;
+                              if (!seen.has(key)) {
+                                seen.add(key);
+                                rows.push({ label, amt, currency: p.currency });
+                              }
+                            });
+                            return (
+                              <div className="mt-2 pt-2 border-t border-blue-100 space-y-1">
+                                {rows.map((r, pi) => (
+                                  <div key={pi} className="flex items-center justify-between text-[12px]">
+                                    <span className="text-gray-500">{r.label}</span>
+                                    <span className="font-medium text-gray-700 tabular-nums">
+                                      {r.amt === 0
+                                        ? 'Free (PKR 0)'
+                                        : (formatPKR(r.amt, r.currency) || `PKR ${Math.round(r.amt).toLocaleString()}`)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })}
@@ -1426,7 +1457,9 @@ const ActivitySearchResults = () => {
                 <div className="flex-shrink-0 p-3 px-4 sm:p-4 sm:px-6 bg-white border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
                   <div className="flex items-center justify-between sm:block w-full sm:w-auto text-left">
                     <span className="text-[11px] sm:text-xs text-gray-500 block truncate max-w-[180px] sm:max-w-[260px]">
-                      {selectedModality ? `✓ ${selectedModality.name}` : 'Select a package'} · {new Date(selectedDate).toLocaleDateString('en', { month: 'short', day: 'numeric' })}
+                      {selectedModality
+                        ? `✓ ${selectedModality.name || selectedModality.modalityName || selectedModality.code || 'Selected Package'}`
+                        : 'Select a package'} · {new Date(selectedDate).toLocaleDateString('en', { month: 'short', day: 'numeric' })}
                     </span>
                     <div className="flex items-baseline gap-1.5 sm:gap-2 shrink-0">
                       {crossout && (
