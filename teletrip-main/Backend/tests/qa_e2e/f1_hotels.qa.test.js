@@ -496,5 +496,45 @@ describe('F1 — Hotel Search, Autocomplete & HBX APITUDE Error Handling', () =>
       const calledUrl = String(nodeFetchMock.mock.calls[nodeFetchMock.mock.calls.length - 1]?.[0] || '');
       expect(calledUrl).toContain('/hotel-api/1.0/bookings/reconfirmations');
     });
+
+    test('F1-T2-08: GET /api/hotels/bookings/reconfirmations validates date rules and forwards valid CHECKIN range', async () => {
+      const { token: adminToken } = createAdminJwt();
+      const fmtUtc = (offsetDays) => {
+        const dt = new Date();
+        dt.setUTCDate(dt.getUTCDate() + offsetDays);
+        return dt.toISOString().split('T')[0];
+      };
+
+      nodeFetchMock.mockClear();
+      nodeFetchMock.mockResolvedValue(makeFetchResponse(200, { bookings: [], from: 1, to: 100, total: 0 }));
+
+      // Past start date with CHECKIN -> 400 without calling Hotelbeds
+      const pastStartRes = await request(app)
+        .get(`/api/hotels/bookings/reconfirmations?from=1&to=100&start=${fmtUtc(-10)}&end=${fmtUtc(5)}&filterType=CHECKIN`)
+        .set(authedHeaders({ token: adminToken }));
+      expect(pastStartRes.status).toBe(400);
+      expect(pastStartRes.body.success).toBe(false);
+      expect(pastStartRes.body.error).toMatch(/future|Reconfirmation Date/i);
+      expect(nodeFetchMock).not.toHaveBeenCalled();
+
+      // Date range > 30 days -> 400 without calling Hotelbeds
+      const rangeTooWideRes = await request(app)
+        .get(`/api/hotels/bookings/reconfirmations?from=1&to=100&start=${fmtUtc(0)}&end=${fmtUtc(45)}&filterType=CHECKIN`)
+        .set(authedHeaders({ token: adminToken }));
+      expect(rangeTooWideRes.status).toBe(400);
+      expect(rangeTooWideRes.body.success).toBe(false);
+      expect(rangeTooWideRes.body.error).toMatch(/30 days/i);
+      expect(nodeFetchMock).not.toHaveBeenCalled();
+
+      // Valid CHECKIN future range (<= 30 days) -> 200 and forwards to Hotelbeds
+      const validRes = await request(app)
+        .get(`/api/hotels/bookings/reconfirmations?from=1&to=100&start=${fmtUtc(0)}&end=${fmtUtc(30)}&filterType=CHECKIN`)
+        .set(authedHeaders({ token: adminToken }));
+      expect(validRes.status).toBe(200);
+      expect(validRes.body.success).toBe(true);
+      expect(nodeFetchMock).toHaveBeenCalledTimes(1);
+      const calledUrl = String(nodeFetchMock.mock.calls[0]?.[0] || '');
+      expect(calledUrl).toContain('/hotel-api/1.0/bookings/reconfirmations');
+    });
   });
 });

@@ -1492,12 +1492,80 @@ router.get('/hotels/bookings/reconfirmations', ...requireAdmin, async (req, res)
         const signature = generateHotelbedsSignature(creds.apiKey, creds.secret, timestamp);
 
         const { from, to, start, end, filterType, clientReferences, references } = req.query;
+        const effectiveFilterType = String(filterType || 'CHECKIN').toUpperCase();
+        let effectiveEnd = end;
+
+        if (start || end) {
+            const parseUtcDateOnly = (dateStr) => {
+                if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+                const [y, m, d] = dateStr.split('-').map(Number);
+                const ms = Date.UTC(y, m - 1, d);
+                const dt = new Date(ms);
+                if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+                    return null;
+                }
+                return ms;
+            };
+
+            const todayUtcStr = new Date().toISOString().split('T')[0];
+            const todayUtcMs = Date.parse(`${todayUtcStr}T00:00:00Z`);
+
+            const startMs = start ? parseUtcDateOnly(start) : null;
+            let endMs = end ? parseUtcDateOnly(end) : null;
+
+            if ((start && startMs === null) || (end && endMs === null)) {
+                return res.status(400).json({
+                    success: false,
+                    error: 'Invalid date format. Use YYYY-MM-DD.'
+                });
+            }
+
+            if (
+                effectiveFilterType === 'RECONFIRMATION' &&
+                endMs !== null &&
+                Math.round((endMs - todayUtcMs) / 86400000) === 1 &&
+                (startMs === null || startMs <= todayUtcMs)
+            ) {
+                effectiveEnd = todayUtcStr;
+                endMs = todayUtcMs;
+            }
+
+            if (startMs !== null && endMs !== null) {
+                if (endMs < startMs) {
+                    return res.status(400).json({
+                        success: false,
+                        error: 'End date must be on or after start date.'
+                    });
+                }
+                const diffDays = Math.round((endMs - startMs) / 86400000);
+                if (diffDays > 30) {
+                    return res.status(400).json({
+                        success: false,
+                        error: 'Date range cannot exceed 30 days for Hotelbeds reconfirmations.'
+                    });
+                }
+            }
+
+            if (effectiveFilterType === 'CHECKIN' && startMs !== null && startMs < todayUtcMs) {
+                return res.status(400).json({
+                    success: false,
+                    error: 'For Check-in Date filter, start date must be today or in the future (UTC). Switch Filter Type to Reconfirmation Date to search past dates.'
+                });
+            }
+
+            if (effectiveFilterType === 'RECONFIRMATION' && endMs !== null && endMs > todayUtcMs) {
+                return res.status(400).json({
+                    success: false,
+                    error: 'For Reconfirmation Date filter, end date cannot be in the future (UTC).'
+                });
+            }
+        }
 
         const params = new URLSearchParams();
         params.append('from', from || 1);
         params.append('to', to || 100);
         if (start) params.append('start', start);
-        if (end) params.append('end', end);
+        if (effectiveEnd) params.append('end', effectiveEnd);
         if (filterType) params.append('filterType', filterType);
         if (clientReferences) params.append('clientReferences', clientReferences);
         if (references) params.append('references', references);

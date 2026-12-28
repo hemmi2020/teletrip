@@ -3,16 +3,97 @@ import { RefreshCw, CheckCircle, Clock, Calendar, Search } from 'lucide-react';
 import axios from 'axios';
 import { getApiUrl } from '../utils/apiConfig';
 
+const getTodayUtc = () => new Date().toISOString().split('T')[0];
+
+const addDaysUtc = (dateStr, days) => {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().split('T')[0];
+};
+
+const diffDaysUtc = (startStr, endStr) => {
+  const startMs = Date.parse(`${startStr}T00:00:00Z`);
+  const endMs = Date.parse(`${endStr}T00:00:00Z`);
+  return Math.round((endMs - startMs) / 86400000);
+};
+
+const getConfirmationCodes = (booking) => {
+  const codes = [];
+  const rooms = booking?.hotel?.rooms;
+  if (Array.isArray(rooms)) {
+    rooms.forEach((room) => {
+      const raw = room?.supplierConfirmationCode;
+      if (Array.isArray(raw)) {
+        raw.forEach((code) => {
+          if (code) codes.push(String(code));
+        });
+      } else if (raw) {
+        codes.push(String(raw));
+      }
+    });
+  }
+  if (booking?.hotel?.supplierReference) {
+    codes.push(String(booking.hotel.supplierReference));
+  }
+  return [...new Set(codes)];
+};
+
 const BookingReconfirmation = ({ showToast }) => {
+  const todayUtc = getTodayUtc();
   const [loading, setLoading] = useState(false);
   const [reconfirmations, setReconfirmations] = useState([]);
   const [filterType, setFilterType] = useState('CHECKIN');
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  const [startDate, setStartDate] = useState(() => getTodayUtc());
+  const [endDate, setEndDate] = useState(() => addDaysUtc(getTodayUtc(), 30));
+
+  const handleFilterTypeChange = (nextType) => {
+    const today = getTodayUtc();
+    setFilterType(nextType);
+    if (nextType === 'CHECKIN') {
+      setStartDate(today);
+      setEndDate(addDaysUtc(today, 30));
+    } else {
+      setStartDate(addDaysUtc(today, -30));
+      setEndDate(today);
+    }
+  };
+
+  const startMin = filterType === 'CHECKIN' ? todayUtc : undefined;
+  const startMax = filterType === 'RECONFIRMATION' ? todayUtc : undefined;
+  const endMin = startDate || (filterType === 'CHECKIN' ? todayUtc : undefined);
+  const endMax = (() => {
+    if (filterType === 'CHECKIN') {
+      return addDaysUtc(startDate || todayUtc, 30);
+    }
+    if (!startDate) return todayUtc;
+    const plus30 = addDaysUtc(startDate, 30);
+    return plus30 < todayUtc ? plus30 : todayUtc;
+  })();
 
   const fetchReconfirmations = async () => {
     if (!startDate || !endDate) {
       showToast('Please select start and end dates', 'error');
+      return;
+    }
+
+    const currentTodayUtc = getTodayUtc();
+    if (endDate < startDate) {
+      showToast('End date must be on or after start date', 'error');
+      return;
+    }
+
+    if (diffDaysUtc(startDate, endDate) > 30) {
+      showToast('Date range cannot exceed 30 days for Hotelbeds reconfirmations', 'error');
+      return;
+    }
+
+    if (filterType === 'CHECKIN' && startDate < currentTodayUtc) {
+      showToast('For Check-in Date filter, start date must be today or in the future (UTC). Switch to Reconfirmation Date to search past dates.', 'error');
+      return;
+    }
+
+    if (filterType === 'RECONFIRMATION' && endDate > currentTodayUtc) {
+      showToast('For Reconfirmation Date filter, end date cannot be in the future (UTC)', 'error');
       return;
     }
 
@@ -33,13 +114,14 @@ const BookingReconfirmation = ({ showToast }) => {
       );
 
       if (response.data.success) {
-        setReconfirmations(response.data.data.bookings || []);
-        showToast(`Found ${response.data.data.bookings?.length || 0} reconfirmations`, 'success');
+        const bookings = response.data.data?.bookings || [];
+        setReconfirmations(bookings);
+        showToast(`Found ${bookings.length} reconfirmations`, 'success');
       } else {
-        showToast('Failed to fetch reconfirmations', 'error');
+        showToast(response.data.error || 'Failed to fetch reconfirmations', 'error');
       }
     } catch (error) {
-      showToast(error.response?.data?.message || 'Failed to fetch reconfirmations', 'error');
+      showToast(error.response?.data?.error || error.response?.data?.message || 'Failed to fetch reconfirmations', 'error');
     } finally {
       setLoading(false);
     }
@@ -59,14 +141,14 @@ const BookingReconfirmation = ({ showToast }) => {
       </p>
 
       {/* Filters */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-2">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">
             Filter Type
           </label>
           <select
             value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
+            onChange={(e) => handleFilterTypeChange(e.target.value)}
             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
           >
             <option value="CHECKIN">Check-in Date</option>
@@ -81,6 +163,8 @@ const BookingReconfirmation = ({ showToast }) => {
           <input
             type="date"
             value={startDate}
+            min={startMin}
+            max={startMax}
             onChange={(e) => setStartDate(e.target.value)}
             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
           />
@@ -93,6 +177,8 @@ const BookingReconfirmation = ({ showToast }) => {
           <input
             type="date"
             value={endDate}
+            min={endMin}
+            max={endMax}
             onChange={(e) => setEndDate(e.target.value)}
             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
           />
@@ -119,6 +205,10 @@ const BookingReconfirmation = ({ showToast }) => {
         </div>
       </div>
 
+      <p className="text-xs text-gray-500 mb-6">
+        Maximum date range is 30 days. Check-in Date searches today or future dates (UTC); Reconfirmation Date searches past dates up to today (UTC).
+      </p>
+
       {/* Results */}
       {reconfirmations.length > 0 ? (
         <div className="overflow-x-auto">
@@ -129,13 +219,13 @@ const BookingReconfirmation = ({ showToast }) => {
                   Booking Reference
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  Hotel Confirmation
+                  Client Reference
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  Hotel Name
+                  Hotel Confirmation (HCN)
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                  Check-in
+                  Room Code(s)
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
                   Status
@@ -143,36 +233,54 @@ const BookingReconfirmation = ({ showToast }) => {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {reconfirmations.map((booking, index) => (
-                <tr key={index} className="hover:bg-gray-50">
-                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                    {booking.reference || 'N/A'}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {booking.hotel?.supplierReference || (
-                      <span className="text-yellow-600 flex items-center gap-1">
-                        <Clock className="w-4 h-4" />
-                        Pending
+              {reconfirmations.map((booking, index) => {
+                const confirmationCodes = getConfirmationCodes(booking);
+                const roomCodes = booking.hotel?.rooms?.map((r) => r.code).filter(Boolean).join(', ')
+                  || booking.hotel?.name
+                  || 'N/A';
+
+                return (
+                  <tr key={booking.reference || index} className="hover:bg-gray-50">
+                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                      {booking.reference || 'N/A'}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                      {booking.clientReference || 'N/A'}
+                    </td>
+                    <td className="px-6 py-4 text-sm text-gray-900">
+                      {confirmationCodes.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {confirmationCodes.map((code) => (
+                            <span
+                              key={code}
+                              className="inline-flex px-2 py-0.5 text-xs font-mono font-medium bg-blue-50 text-blue-800 rounded"
+                            >
+                              {code}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-yellow-600 flex items-center gap-1">
+                          <Clock className="w-4 h-4" />
+                          Pending
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                      {roomCodes}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                        confirmationCodes.length > 0
+                          ? 'bg-green-100 text-green-800'
+                          : 'bg-yellow-100 text-yellow-800'
+                      }`}>
+                        {confirmationCodes.length > 0 ? 'RECONFIRMED' : (booking.status || 'PENDING')}
                       </span>
-                    )}
-                  </td>
-                  <td className="px-6 py-4 text-sm text-gray-900">
-                    {booking.hotel?.name || 'N/A'}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {booking.hotel?.checkIn ? new Date(booking.hotel.checkIn).toLocaleDateString() : 'N/A'}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                      booking.status === 'CONFIRMED' 
-                        ? 'bg-green-100 text-green-800' 
-                        : 'bg-yellow-100 text-yellow-800'
-                    }`}>
-                      {booking.status || 'PENDING'}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
