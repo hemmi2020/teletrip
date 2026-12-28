@@ -431,7 +431,7 @@ const TransferSearch = () => {
                               <span className="text-[9px] font-semibold tracking-wide uppercase text-slate-400">{typeLabel}</span>
                             </div>
                             {t.images?.[0] && (
-                              <img src={t.images[0]} alt={t.vehicle} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
+                              <img src={t.images[0]} loading="lazy" decoding="async" alt={t.vehicle} className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" onError={(e) => { e.target.style.display = 'none'; }} />
                             )}
                             <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent pointer-events-none" />
                             <span className={`absolute top-2 left-2 z-10 text-[9px] sm:text-[10px] px-2 py-0.5 rounded-md font-bold ${t.transferType === 'PRIVATE' ? 'bg-blue-600/90 text-white' : 'bg-amber-500/90 text-white'}`}>{typeLabel}</span>

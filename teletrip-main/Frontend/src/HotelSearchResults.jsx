@@ -142,6 +142,8 @@ const HotelSearchResults = () => {
   const [selectedPackaging, setSelectedPackaging] = useState("");
   const [selectedSight, setSelectedSight] = useState("");
   const [addressSearch, setAddressSearch] = useState("");
+  const [selectedLandmark, setSelectedLandmark] = useState(null);
+  const [maxLandmarkKm, setMaxLandmarkKm] = useState(5);
   const [showAddressSuggestions, setShowAddressSuggestions] = useState(false);
   const [addressSuggestions, setAddressSuggestions] = useState([]);
   const [loadingAddress, setLoadingAddress] = useState(false);
@@ -742,6 +744,8 @@ const HotelSearchResults = () => {
     setSelectedPackaging("");
     setSelectedSight("");
     setAddressSearch("");
+    setSelectedLandmark(null);
+    setMaxLandmarkKm(5);
   };
 
   const handleAddToCart = (hotel, room, rate) => {
@@ -964,33 +968,54 @@ const HotelSearchResults = () => {
     fetchContent();
   }, [selectedHotel]);
 
-  // Debounced address search via backend proxy
+  // Debounced address/landmark search via backend proxy
   useEffect(() => {
-    if (addressSearch.trim().length < 3) {
+    const trimmed = addressSearch.trim();
+    if (selectedLandmark && trimmed === selectedLandmark.short) {
+      setShowAddressSuggestions(false);
+      return;
+    }
+    if (trimmed.length < 3) {
       setAddressSuggestions([]);
       setShowAddressSuggestions(false);
       return;
     }
     setLoadingAddress(true);
+    setShowAddressSuggestions(true);
     const city = searchParams.get("city") || '';
     const timer = setTimeout(async () => {
       try {
-        const q = `${addressSearch}, ${city}`;
-        const res = await fetch(`${API_BASE_URL.replace('/api', '')}/api/locations/address?q=${encodeURIComponent(q)}`);
+        const q = city && !trimmed.toLowerCase().includes(city.toLowerCase()) ? `${trimmed}, ${city}` : trimmed;
+        const res = await fetch(`${getApiUrl()}/locations/address?q=${encodeURIComponent(q)}`);
         if (res.ok) {
           const data = await res.json();
-          if (data.success && data.data.length > 0) {
+          if (data.success && Array.isArray(data.data) && data.data.length > 0) {
             setAddressSuggestions(data.data);
             setShowAddressSuggestions(true);
           } else {
-            setShowAddressSuggestions(false);
+            setAddressSuggestions([]);
+            setShowAddressSuggestions(true);
           }
         }
-      } catch { /* silent */ }
-      finally { setLoadingAddress(false); }
-    }, 400);
+      } catch {
+        setAddressSuggestions([]);
+      } finally {
+        setLoadingAddress(false);
+      }
+    }, 350);
     return () => clearTimeout(timer);
-  }, [addressSearch, searchParams]);
+  }, [addressSearch, searchParams, selectedLandmark]);
+
+  // Close landmark autocomplete dropdown when clicking outside
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (addressRef.current && !addressRef.current.contains(e.target)) {
+        setShowAddressSuggestions(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
 
   useEffect(() => {
@@ -1472,11 +1497,38 @@ const HotelSearchResults = () => {
     return { min: minPkr, max: maxPkr };
   }, [hotels, convert]);
 
+  // Compute distance (km) from selected landmark using Haversine formula
+  const hotelDistanceMap = useMemo(() => {
+    const map = {};
+    if (!selectedLandmark || !Number.isFinite(selectedLandmark.lat) || !Number.isFinite(selectedLandmark.lon)) {
+      return map;
+    }
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const R = 6371;
+    hotels.forEach((h) => {
+      const lat2 = Number(h.latitude);
+      const lon2 = Number(h.longitude);
+      if (!Number.isFinite(lat2) || !Number.isFinite(lon2)) return;
+      const dLat = toRad(lat2 - selectedLandmark.lat);
+      const dLon = toRad(lon2 - selectedLandmark.lon);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(selectedLandmark.lat)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const dist = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      map[h.id] = Math.round(dist * 10) / 10;
+    });
+    return map;
+  }, [hotels, selectedLandmark]);
+
   // Filter hotels (memoized)
   const filteredHotels = useMemo(() => hotels.filter(hotel => {
     if (hotelNameSearch && !hotel.name.toLowerCase().includes(hotelNameSearch.toLowerCase())) return false;
     if (selectedSight && hotel.zone !== selectedSight) return false;
-    if (addressSearch && addressSearch.trim().length >= 3) {
+    if (selectedLandmark && Number.isFinite(selectedLandmark.lat) && Number.isFinite(selectedLandmark.lon)) {
+      const dist = hotelDistanceMap[hotel.id];
+      if (dist === undefined || dist > maxLandmarkKm) return false;
+    } else if (addressSearch && addressSearch.trim().length >= 3) {
       const qTerms = addressSearch.toLowerCase().split(/[,\s]+/).filter(t => t.length > 2);
       const targetText = `${hotel.name || ''} ${hotel.address || ''} ${hotel.zone || ''} ${hotel.destinationName || ''}`.toLowerCase();
       const matches = qTerms.length > 0 ? qTerms.some(term => targetText.includes(term)) : targetText.includes(addressSearch.toLowerCase());
@@ -1513,9 +1565,14 @@ const HotelSearchResults = () => {
     }
     if (selectedAccommodationTypes.length > 0 && !selectedAccommodationTypes.includes(hotel.type)) return false;
     return true;
-  }), [hotels, hotelNameSearch, selectedSight, addressSearch, selectedBoards, selectedCategories, selectedZones, selectedReviewRatings, hotelReviews, selectedCancellation, priceMin, priceMax, selectedPromos, selectedDiscounts, selectedChains, selectedEstablishment, selectedPackaging, selectedAmenities, selectedAccommodationTypes, convert]);
+  }), [hotels, hotelNameSearch, selectedSight, selectedLandmark, maxLandmarkKm, hotelDistanceMap, addressSearch, selectedBoards, selectedCategories, selectedZones, selectedReviewRatings, hotelReviews, selectedCancellation, priceMin, priceMax, selectedPromos, selectedDiscounts, selectedChains, selectedEstablishment, selectedPackaging, selectedAmenities, selectedAccommodationTypes, convert]);
 
   const sortedHotels = useMemo(() => [...filteredHotels].sort((a, b) => {
+    if (selectedLandmark && sortOption === "default") {
+      const dA = hotelDistanceMap[a.id] ?? Infinity;
+      const dB = hotelDistanceMap[b.id] ?? Infinity;
+      if (dA !== dB) return dA - dB;
+    }
     const getSortablePrice = (h) => parseFloat(h.pricePkr || (h.price !== 'N/A' ? h.price : 0) || 0);
     if (sortOption === "priceLowHigh") {
       return getSortablePrice(a) - getSortablePrice(b);
@@ -1816,24 +1873,111 @@ const HotelSearchResults = () => {
                   </div>
                   <div className="relative" ref={addressRef}>
                     <label className="text-[11px] text-gray-500 mb-1 block">Specific address</label>
-                    <input type="text" value={addressSearch} onChange={(e) => setAddressSearch(e.target.value)} onFocus={() => addressSuggestions.length > 0 && setShowAddressSuggestions(true)} placeholder="Street, point of interest..." className="w-full px-2.5 py-1.5 text-[13px] border border-gray-200 rounded-md bg-gray-50/50 focus:bg-white focus:ring-1 focus:ring-blue-500 focus:border-blue-500 outline-none" />
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={addressSearch}
+                        onChange={(e) => {
+                          setAddressSearch(e.target.value);
+                          if (selectedLandmark) setSelectedLandmark(null);
+                        }}
+                        onFocus={() => addressSuggestions.length > 0 && !selectedLandmark && setShowAddressSuggestions(true)}
+                        placeholder="Street, point of interest..."
+                        className="w-full px-2.5 pr-7 py-1.5 text-[13px] border border-gray-200 rounded-md bg-gray-50/50 focus:bg-white focus:ring-1 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                      />
+                      {(addressSearch || selectedLandmark) && (
+                        <button
+                          type="button"
+                          aria-label="Clear landmark"
+                          onClick={() => {
+                            setAddressSearch('');
+                            setSelectedLandmark(null);
+                            setAddressSuggestions([]);
+                            setShowAddressSuggestions(false);
+                          }}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                     {showAddressSuggestions && (
-                      <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto" style={{ scrollbarWidth: 'thin' }}>
+                      <div className="absolute z-50 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-xl max-h-56 overflow-y-auto" style={{ scrollbarWidth: 'thin' }}>
                         {loadingAddress ? (
-                          <div className="px-2.5 py-2 text-[12px] text-gray-400 text-center">Searching...</div>
+                          <div className="px-2.5 py-2.5 text-[12px] text-gray-400 text-center">Searching landmarks...</div>
                         ) : addressSuggestions.length > 0 ? (
                           addressSuggestions.map((s, i) => (
-                            <div key={i} onClick={() => { setAddressSearch(s.short); setShowAddressSuggestions(false); }} className="px-2.5 py-1.5 hover:bg-blue-50 cursor-pointer transition-colors">
-                              <div className="text-[12px] text-gray-700 truncate">{s.short}</div>
+                            <button
+                              type="button"
+                              key={i}
+                              onClick={() => {
+                                const lat = parseFloat(s.lat);
+                                const lon = parseFloat(s.lon);
+                                setAddressSearch(s.short);
+                                if (Number.isFinite(lat) && Number.isFinite(lon)) {
+                                  setSelectedLandmark({ short: s.short, display: s.display, lat, lon });
+                                } else {
+                                  setSelectedLandmark(null);
+                                }
+                                setShowAddressSuggestions(false);
+                              }}
+                              className="w-full text-left px-2.5 py-2 hover:bg-blue-50 cursor-pointer transition-colors border-b border-gray-100 last:border-b-0"
+                            >
+                              <div className="text-[12px] font-semibold text-gray-800 truncate">{s.short}</div>
                               <div className="text-[10px] text-gray-400 truncate">{s.display}</div>
-                            </div>
+                            </button>
                           ))
                         ) : (
-                          <div className="px-2.5 py-2 text-[12px] text-gray-400 text-center">No results</div>
+                          <div className="px-2.5 py-2.5 text-[12px] text-gray-400 text-center">No matching landmarks found</div>
                         )}
                       </div>
                     )}
                   </div>
+
+                  {/* Max Distance Radius Slider (shown when a landmark is selected) */}
+                  {selectedLandmark && (
+                    <div className="pt-1 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex flex-col">
+                          <span className="text-gray-400 text-[10px]">Min.</span>
+                          <span className="px-2 py-1 rounded border border-gray-200 bg-gray-50 text-gray-500 font-semibold tabular-nums">
+                            0.1 km
+                          </span>
+                        </div>
+                        <span className="text-gray-300 mt-3">—</span>
+                        <div className="flex flex-col items-end">
+                          <span className="text-gray-500 text-[10px] font-medium">Max.</span>
+                          <div className="flex items-center border border-gray-300 bg-white rounded px-1.5 py-0.5 focus-within:border-blue-500">
+                            <input
+                              type="number"
+                              min="0.5"
+                              max="25"
+                              step="0.5"
+                              value={maxLandmarkKm}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value);
+                                if (Number.isFinite(val)) setMaxLandmarkKm(Math.min(25, Math.max(0.5, val)));
+                              }}
+                              className="w-10 text-[12px] font-bold text-gray-900 text-right outline-none tabular-nums"
+                            />
+                            <span className="text-[11px] text-gray-500 ml-1">km</span>
+                          </div>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min="0.5"
+                        max="25"
+                        step="0.5"
+                        value={maxLandmarkKm}
+                        onChange={(e) => setMaxLandmarkKm(parseFloat(e.target.value))}
+                        className="w-full accent-blue-600 cursor-pointer h-1.5"
+                      />
+                      <p className="text-[10px] text-blue-600 font-medium">
+                        Showing properties within {maxLandmarkKm} km of {selectedLandmark.short}
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2403,6 +2547,75 @@ const HotelSearchResults = () => {
               </div>
             </div>
 
+            {/* Mobile Quick-Filter Shortcuts (matches Desktop shortcuts) */}
+            <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-1 px-0.5 -mt-2" style={{ scrollbarWidth: 'none' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedEstablishment(prev => prev.includes('119') ? prev.filter(x => x !== '119') : [...prev, '119']);
+                }}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${selectedEstablishment.includes('119')
+                  ? 'bg-amber-500 text-white shadow-sm ring-1 ring-amber-500'
+                  : 'bg-white text-gray-700 border border-gray-200 shadow-2xs'
+                  }`}
+              >
+                <AnimatedIcon name="crown" animation="pulse" size={13} className={selectedEstablishment.includes('119') ? 'text-amber-100' : 'text-amber-500'} />
+                <span>Luxury Collection</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCancellation(prev => prev === 'free' ? '' : 'free');
+                }}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${selectedCancellation === 'free'
+                  ? 'bg-emerald-600 text-white shadow-sm ring-1 ring-emerald-600'
+                  : 'bg-white text-gray-700 border border-gray-200 shadow-2xs'
+                  }`}
+              >
+                <AnimatedIcon name="shield" animation="pulse" size={13} className={selectedCancellation === 'free' ? 'text-emerald-100' : 'text-emerald-500'} />
+                <span>Free Cancellation</span>
+              </button>
+
+              {dynamicBoards.some(b => b.toUpperCase().includes('BREAKFAST')) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const bf = dynamicBoards.find(b => b.toUpperCase().includes('BREAKFAST'));
+                    if (bf) {
+                      setSelectedBoards(prev => prev.includes(bf) ? prev.filter(x => x !== bf) : [...prev, bf]);
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${selectedBoards.some(b => b.toUpperCase().includes('BREAKFAST'))
+                    ? 'bg-blue-600 text-white shadow-sm ring-1 ring-blue-600'
+                    : 'bg-white text-gray-700 border border-gray-200 shadow-2xs'
+                    }`}
+                >
+                  <AnimatedIcon name="breakfast" animation="bounce" size={13} className={selectedBoards.some(b => b.toUpperCase().includes('BREAKFAST')) ? 'text-amber-200' : 'text-amber-600'} />
+                  <span>Breakfast Included</span>
+                </button>
+              )}
+
+              {dynamicCategories.some(c => c.startsWith('5')) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const five = dynamicCategories.find(c => c.startsWith('5'));
+                    if (five) {
+                      setSelectedCategories(prev => prev.includes(five) ? prev.filter(x => x !== five) : [...prev, five]);
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors flex items-center gap-1.5 cursor-pointer shrink-0 ${selectedCategories.some(c => c.startsWith('5'))
+                    ? 'bg-blue-600 text-white shadow-sm ring-1 ring-blue-600'
+                    : 'bg-white text-gray-700 border border-gray-200 shadow-2xs'
+                    }`}
+                >
+                  <AnimatedIcon name="star" animation="pulse" size={13} className={selectedCategories.some(c => c.startsWith('5')) ? 'text-amber-200' : 'text-amber-400'} />
+                  <span>5-Star Only</span>
+                </button>
+              )}
+            </div>
+
             {/* ── SELECTED HOTEL UNAVAILABILITY & SIMILAR AVAILABLE OPTIONS BANNER ── */}
             {selectedHotelUnavailable && hotels.length > 0 && (
               <div className="mb-4 sm:mb-6 p-4 sm:p-5 bg-gradient-to-r from-amber-50/90 via-orange-50/50 to-amber-50/90 border border-amber-200/90 rounded-2xl sm:rounded-3xl shadow-xs text-left animate-in fade-in duration-200">
@@ -2445,8 +2658,9 @@ const HotelSearchResults = () => {
                 const genuineOriginalPrice = (hotel.originalPricePkr && hotel.originalPricePkr > totalPrice) ? hotel.originalPricePkr : null;
                 const roomTypes = [...new Set((hotel.rooms || []).map(r => r.name))];
 
-                const rawHotelImage = hotel.thumbnail || (hotel.images && hotel.images[0]?.path ? `https://photos.hotelbeds.com/giata/medium/${hotel.images[0].path.replace(/^\/+/, '')}` : HOTEL_PLACEHOLDER_IMAGE);
+                const rawHotelImage = hotel.thumbnail || (hotel.images && hotel.images[0]?.path ? `https://photos.hotelbeds.com/giata/bigger/${hotel.images[0].path.replace(/^\/+/, '')}` : HOTEL_PLACEHOLDER_IMAGE);
                 const hotelImage = rawHotelImage === HOTEL_PLACEHOLDER_IMAGE ? rawHotelImage : optimizeHotelImage(rawHotelImage, 'card');
+                const landmarkDist = selectedLandmark ? hotelDistanceMap[hotel.id] : null;
 
                 {/* ── BENTO GRID CARD (3-COLUMNS ON DESKTOP, COMPLETE DETAILS) ── */ }
                 if (viewMode === 'thumbnail') {
@@ -2523,6 +2737,14 @@ const HotelSearchResults = () => {
                             <MapPin className="w-3.5 h-3.5 mr-1 shrink-0 text-gray-400" />
                             <span className="truncate">{hotel.address}</span>
                           </div>
+                          {selectedLandmark && landmarkDist != null && (
+                            <div className="flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-blue-700 truncate">
+                              <MapPin className="w-3 h-3 shrink-0 text-blue-600" />
+                              <span className="truncate tabular-nums">
+                                {landmarkDist.toFixed(1)} km from {selectedLandmark.short}
+                              </span>
+                            </div>
+                          )}
 
                           {/* Inclusions: Meal Plan + Cancellation + Promo */}
                           <div className="pt-0.5 sm:pt-1 flex items-center gap-1 sm:gap-1.5 flex-wrap text-xs">
@@ -2687,6 +2909,14 @@ const HotelSearchResults = () => {
                           <MapPin className="w-3 sm:w-3.5 h-3 sm:h-3.5 text-gray-400 shrink-0" />
                           <span className="truncate">{hotel.address || (hotel.zoneName ? `${hotel.zoneName}, ${hotel.destinationName || hotel.city || ''}`.replace(/,\s*$/, '') : '')}</span>
                         </div>
+                        {selectedLandmark && landmarkDist != null && (
+                          <div className="flex items-center gap-1 text-[10px] sm:text-xs font-semibold text-blue-700 truncate">
+                            <MapPin className="w-3 sm:w-3.5 h-3 sm:h-3.5 text-blue-600 shrink-0" />
+                            <span className="truncate tabular-nums">
+                              {landmarkDist.toFixed(1)} km from {selectedLandmark.display || selectedLandmark.short}
+                            </span>
+                          </div>
+                        )}
 
                         {/* Limited-time Deal Badge */}
                         {hasLimitedDeal && (

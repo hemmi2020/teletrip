@@ -7,17 +7,17 @@ const FALLBACK_SVG =
 const HOTELBEDS_GIATA_RE = /^(https?:\/\/photos\.hotelbeds\.com\/giata\/)(?:original|bigger|xl|medium|small)?\/?(.+)$/i;
 
 const VARIANT_PREFIX = {
-  thumb: '',
-  card: 'medium/',
+  thumb: 'medium/',
+  card: 'bigger/',
   modal: 'bigger/',
-  hero: 'bigger/',
+  hero: 'xl/',
 };
 
 const VARIANT_WIDTH = {
-  thumb: 320,
-  card: 520,
-  modal: 960,
-  hero: 1200,
+  thumb: 360,
+  card: 800,
+  modal: 1024,
+  hero: 1280,
 };
 
 const ALLOWED_CF_HOST_RE = /^https?:\/\/(?:photos\.hotelbeds\.com|(?:www\.)?telitrip\.com)\//i;
@@ -48,8 +48,8 @@ export function optimizeHotelImage(rawUrl, variant = 'card') {
   }
 
   if (shouldUseCloudflareTransform(url)) {
-    const width = VARIANT_WIDTH[variant] || 520;
-    return `/cdn-cgi/image/width=${width},quality=80,format=auto/${url}`;
+    const width = VARIANT_WIDTH[variant] || 800;
+    return `/cdn-cgi/image/width=${width},quality=82,format=auto/${url}`;
   }
 
   return url;
@@ -57,7 +57,7 @@ export function optimizeHotelImage(rawUrl, variant = 'card') {
 
 /**
  * Safe image fallback chain for search cards:
- * /giata/medium/ -> /giata/ -> /giata/bigger/ -> neutral inline SVG
+ * /giata/bigger/ -> /giata/ -> /giata/medium/ -> neutral inline SVG
  * (Never requests multi-MB /giata/original/ on search cards.)
  */
 export function handleHotelImageError(e) {
@@ -79,14 +79,14 @@ export function handleHotelImageError(e) {
 
   const match = src.match(HOTELBEDS_GIATA_RE);
   if (match) {
-    if (step < 2 && src.includes('/giata/medium/')) {
+    if (step < 2 && (src.includes('/giata/bigger/') || src.includes('/giata/xl/'))) {
       img.dataset.fbStep = '2';
       img.src = `${match[1]}${match[2]}`;
       return;
     }
-    if (step < 3 && !src.includes('/giata/bigger/')) {
+    if (step < 3 && !src.includes('/giata/medium/')) {
       img.dataset.fbStep = '3';
-      img.src = `${match[1]}bigger/${match[2]}`;
+      img.src = `${match[1]}medium/${match[2]}`;
       return;
     }
   }
