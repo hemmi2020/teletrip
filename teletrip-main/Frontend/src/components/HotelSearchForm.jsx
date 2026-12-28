@@ -95,6 +95,10 @@ export default function HotelSearchForm({
   const [groupedDropoff, setGroupedDropoff] = useState([]);
   const [isLoadingPickup, setIsLoadingPickup] = useState(false);
   const [isLoadingDropoff, setIsLoadingDropoff] = useState(false);
+  const [staysCorrectedTo, setStaysCorrectedTo] = useState(null);
+  const [pickupCorrectedTo, setPickupCorrectedTo] = useState(null);
+  const [dropoffCorrectedTo, setDropoffCorrectedTo] = useState(null);
+  const [experienceCorrectedTo, setExperienceCorrectedTo] = useState(null);
   const [transferDateRange, setTransferDateRange] = useState([
     {
       startDate: addDays(new Date(), 1),
@@ -326,12 +330,14 @@ export default function HotelSearchForm({
     if (!searchQuery || !searchQuery.trim()) {
       setFilteredLocations([]);
       setHotelSuggestions([]);
+      setStaysCorrectedTo(null);
       return;
     }
 
     const instant = getInstantSuggestions(searchQuery);
     setFilteredLocations(instant.locations);
     setHotelSuggestions(instant.hotels);
+    setStaysCorrectedTo(instant.correctedTo || null);
 
     if (searchQuery.trim().length >= 2) {
       setIsLoadingLocations(true);
@@ -344,13 +350,17 @@ export default function HotelSearchForm({
           ]);
 
           let apiLocs = [];
+          let apiLocCorrected = null;
           if (locRes.status === "fulfilled" && locRes.value?.data?.success) {
             apiLocs = locRes.value.data.data || [];
+            apiLocCorrected = locRes.value.data.correctedTo || null;
           }
 
           let apiHotels = [];
+          let apiHotelCorrected = null;
           if (hotelRes.status === "fulfilled" && hotelRes.value?.data?.success) {
             apiHotels = hotelRes.value.data.data || [];
+            apiHotelCorrected = hotelRes.value.data.correctedTo || null;
           }
 
           const locDests = apiLocs.filter(l => l.type !== 'hotel');
@@ -378,6 +388,7 @@ export default function HotelSearchForm({
 
           setFilteredLocations(mergedLocs);
           setHotelSuggestions(mergedHotels);
+          setStaysCorrectedTo(apiLocCorrected || instant.correctedTo || apiHotelCorrected || null);
         } catch (err) {
           console.error('Autocomplete API error:', err);
         } finally {
@@ -392,6 +403,7 @@ export default function HotelSearchForm({
   useEffect(() => {
     if (!pickupQuery || pickupQuery.trim().length < 2) {
       setFilteredPickupLocations([]);
+      setPickupCorrectedTo(null);
       return;
     }
     setIsLoadingPickup(true);
@@ -403,6 +415,7 @@ export default function HotelSearchForm({
         if (resp.data && resp.data.success) {
           setFilteredPickupLocations(resp.data.data || []);
           setGroupedPickup(resp.data.grouped || []);
+          setPickupCorrectedTo(resp.data.correctedTo || null);
         }
       } catch (err) {
         console.error('Transfers pickup search error:', err);
@@ -417,6 +430,7 @@ export default function HotelSearchForm({
   useEffect(() => {
     if (!dropoffQuery || dropoffQuery.trim().length < 2) {
       setFilteredDropoffLocations([]);
+      setDropoffCorrectedTo(null);
       return;
     }
     setIsLoadingDropoff(true);
@@ -428,6 +442,7 @@ export default function HotelSearchForm({
         if (resp.data && resp.data.success) {
           setFilteredDropoffLocations(resp.data.data || []);
           setGroupedDropoff(resp.data.grouped || []);
+          setDropoffCorrectedTo(resp.data.correctedTo || null);
         }
       } catch (err) {
         console.error('Transfers dropoff search error:', err);
@@ -442,10 +457,12 @@ export default function HotelSearchForm({
   useEffect(() => {
     if (!experienceQuery.trim()) {
       setFilteredExperiences(TOP_DESTINATIONS.slice(0, 6));
+      setExperienceCorrectedTo(null);
       return;
     }
     const instant = getInstantSuggestions(experienceQuery);
     setFilteredExperiences(instant.locations.slice(0, 8));
+    setExperienceCorrectedTo(instant.correctedTo || null);
   }, [experienceQuery]);
 
   useEffect(() => {
@@ -512,14 +529,22 @@ export default function HotelSearchForm({
               country: exactHotel.countryCode || ''
             };
           } else {
+            const firstApiCity = filteredLocations.find(l => l.type !== 'hotel' && l.type !== 'country');
             const exactLoc =
               instant.locations?.find(
                 l =>
                   (l.city || l.name).toLowerCase() === trimmedQuery.toLowerCase() ||
                   l.displayName?.toLowerCase() === trimmedQuery.toLowerCase()
-              ) || (instant.locations && instant.locations.length > 0 ? instant.locations[0] : null);
+              ) ||
+              (instant.locations && instant.locations.length > 0 ? instant.locations[0] : null) ||
+              firstApiCity ||
+              (hotelSuggestions && hotelSuggestions.length > 0 ? hotelSuggestions[0] : null);
             if (exactLoc) {
               loc = exactLoc;
+              if (exactLoc.type === 'hotel') {
+                hCode = exactLoc.code || hCode;
+                hName = exactLoc.name || hName;
+              }
             } else {
               const termLower = trimmedQuery.toLowerCase();
               const matchedTopDest = TOP_DESTINATIONS.find(d => 
@@ -580,8 +605,8 @@ export default function HotelSearchForm({
         navigate(`/hotel-search-results?${params.toString()}`);
       } else if (activeTab === 'transfers') {
         setTransferError(null);
-        const fromLoc = selectedPickup;
-        const toLoc = selectedDropoff;
+        const fromLoc = selectedPickup || (pickupQuery.trim() ? filteredPickupLocations[0] : null);
+        const toLoc = selectedDropoff || (dropoffQuery.trim() ? filteredDropoffLocations[0] : null);
 
         if (!fromLoc || !toLoc) {
           setTransferError('Please select both pickup and drop-off locations.');
@@ -642,7 +667,10 @@ export default function HotelSearchForm({
         if (onSearch) onSearch();
         navigate(`/transfers?${params.toString()}`, { state: { transfers: transferData, searchParams: savedSearchInfo } });
       } else if (activeTab === 'experiences') {
-        const dest = selectedExperienceLocation?.city || experienceQuery.trim() || 'Dubai';
+        const expFallback = experienceQuery.trim()
+          ? (filteredExperiences[0]?.city || getInstantSuggestions(experienceQuery).locations[0]?.city || experienceQuery.trim())
+          : 'Dubai';
+        const dest = selectedExperienceLocation?.city || expFallback;
         const params = new URLSearchParams({
           destination: dest,
           from: format(experienceDateRange[0].startDate, 'yyyy-MM-dd'),
@@ -886,6 +914,12 @@ export default function HotelSearchForm({
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                      {staysCorrectedTo && (
+                        <div className="px-3 py-1.5 bg-blue-50/90 text-[11px] text-blue-700 font-medium flex items-center gap-1.5">
+                          <Search className="w-3 h-3 shrink-0" />
+                          <span>Showing results for <strong className="font-bold">{staysCorrectedTo}</strong></span>
+                        </div>
+                      )}
 
                       <div className="max-h-64 overflow-y-auto">
                         {isLoadingLocations && filteredLocations.length === 0 && hotelSuggestions.length === 0 ? (
@@ -1102,6 +1136,12 @@ export default function HotelSearchForm({
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                      {pickupCorrectedTo && (
+                        <div className="px-3 py-1.5 bg-blue-50/90 text-[11px] text-blue-700 font-medium flex items-center gap-1.5">
+                          <Search className="w-3 h-3 shrink-0" />
+                          <span>Showing results for <strong className="font-bold">{pickupCorrectedTo}</strong></span>
+                        </div>
+                      )}
 
                       <div className="max-h-60 overflow-y-auto">
                         {isLoadingPickup ? (
@@ -1181,6 +1221,12 @@ export default function HotelSearchForm({
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                      {dropoffCorrectedTo && (
+                        <div className="px-3 py-1.5 bg-blue-50/90 text-[11px] text-blue-700 font-medium flex items-center gap-1.5">
+                          <Search className="w-3 h-3 shrink-0" />
+                          <span>Showing results for <strong className="font-bold">{dropoffCorrectedTo}</strong></span>
+                        </div>
+                      )}
 
                       <div className="max-h-60 overflow-y-auto">
                         {isLoadingDropoff ? (
@@ -1302,6 +1348,12 @@ export default function HotelSearchForm({
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </div>
+                      {experienceCorrectedTo && (
+                        <div className="px-3 py-1.5 bg-blue-50/90 text-[11px] text-blue-700 font-medium flex items-center gap-1.5">
+                          <Search className="w-3 h-3 shrink-0" />
+                          <span>Showing results for <strong className="font-bold">{experienceCorrectedTo}</strong></span>
+                        </div>
+                      )}
                       <div className="max-h-60 overflow-y-auto">
                         {filteredExperiences.map((dest, i) => (
                           <div

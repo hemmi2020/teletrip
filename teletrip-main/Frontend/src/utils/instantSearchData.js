@@ -1,5 +1,6 @@
 // Comprehensive instant suggestions dataset for world-class travel autocomplete
 // Provides instant (0ms latency) matching for top worldwide destinations and iconic hotels
+import { fuzzyScore } from './fuzzyMatch';
 
 export const TOP_DESTINATIONS = [
   { name: 'Dubai', city: 'Dubai', country: 'United Arab Emirates', countryCode: 'AE', destinationCode: 'DXB', displayName: 'Dubai, United Arab Emirates', type: 'city', tags: ['uae', 'emirates', 'downtown', 'marina', 'palm'] },
@@ -37,6 +38,9 @@ export const TOP_DESTINATIONS = [
   { name: 'Florence', city: 'Florence', country: 'Italy', countryCode: 'IT', destinationCode: 'FLR', displayName: 'Florence, Italy', type: 'city', tags: ['italy', 'tuscany', 'ponte vecchio'] },
   { name: 'Barcelona', city: 'Barcelona', country: 'Spain', countryCode: 'ES', destinationCode: 'BCN', displayName: 'Barcelona, Spain', type: 'city', tags: ['spain', 'catalonia', 'sagrada familia', 'ramblas'] },
   { name: 'Madrid', city: 'Madrid', country: 'Spain', countryCode: 'ES', destinationCode: 'MAD', displayName: 'Madrid, Spain', type: 'city', tags: ['spain', 'gran via', 'bernabeu'] },
+  { name: 'Palma de Mallorca', city: 'Palma de Mallorca', country: 'Spain', countryCode: 'ES', destinationCode: 'PMI', displayName: 'Palma de Mallorca, Spain', type: 'city', tags: ['spain', 'mallorca', 'majorca', 'balearic', 'island'] },
+  { name: 'Seville', city: 'Seville', country: 'Spain', countryCode: 'ES', destinationCode: 'SVQ', displayName: 'Seville, Spain', type: 'city', tags: ['spain', 'andalusia', 'sevilla'] },
+  { name: 'Malaga', city: 'Malaga', country: 'Spain', countryCode: 'ES', destinationCode: 'AGP', displayName: 'Malaga, Spain', type: 'city', tags: ['spain', 'costa del sol', 'marbella'] },
   { name: 'Amsterdam', city: 'Amsterdam', country: 'Netherlands', countryCode: 'NL', destinationCode: 'AMS', displayName: 'Amsterdam, Netherlands', type: 'city', tags: ['netherlands', 'holland', 'canals'] },
   { name: 'Vienna', city: 'Vienna', country: 'Austria', countryCode: 'AT', destinationCode: 'VIE', displayName: 'Vienna, Austria', type: 'city', tags: ['austria', 'wien', 'opera'] },
   { name: 'Prague', city: 'Prague', country: 'Czech Republic', countryCode: 'CZ', destinationCode: 'PRG', displayName: 'Prague, Czech Republic', type: 'city', tags: ['czech', 'charles bridge', 'old town'] },
@@ -88,44 +92,91 @@ export const TOP_HOTELS = [
 
 export function getInstantSuggestions(rawInput) {
   if (!rawInput || typeof rawInput !== 'string') {
-    return { locations: [], hotels: [] };
+    return { locations: [], hotels: [], correctedTo: null };
   }
   const term = rawInput.toLowerCase().trim();
   if (term.length < 1) {
-    return { locations: [], hotels: [] };
+    return { locations: [], hotels: [], correctedTo: null };
   }
 
   const primaryTerm = term.split(',')[0].trim();
   const tokens = term.split(/[\s,]+/).filter(t => t.length > 0);
+  let correctedTo = null;
 
-  // 1. Filter Destinations
-  const matchedLocations = TOP_DESTINATIONS.filter(loc => {
-    const nameLower = (loc.name || '').toLowerCase();
+  // 1. Filter Destinations (exact / prefix / substring first)
+  let matchedLocations = TOP_DESTINATIONS.filter(loc => {
     const cityLower = (loc.city || '').toLowerCase();
     const countryLower = (loc.country || '').toLowerCase();
     const codeLower = (loc.destinationCode || '').toLowerCase();
     const fullLower = `${cityLower}, ${countryLower}`;
     const tags = loc.tags || [];
 
-    // Exact or prefix match on city / code
     if (cityLower.startsWith(term) || codeLower === term || codeLower === primaryTerm) return true;
     if (cityLower.startsWith(primaryTerm)) return true;
-    // Substring match on city or full display
     if (cityLower.includes(term) || fullLower.includes(term) || countryLower.includes(term)) return true;
-    // All tokens present in either city, country, or tags
-    if (tokens.length > 1 && tokens.every(tok => 
+    if (tokens.length > 1 && tokens.every(tok =>
       cityLower.includes(tok) || countryLower.includes(tok) || codeLower.includes(tok) || tags.some(tag => tag.includes(tok))
     )) {
       return true;
     }
-    // Tag matching
     if (tags.some(tag => tag.startsWith(term) || tag.includes(term))) return true;
 
     return false;
   }).slice(0, 10);
 
-  // 2. Filter Hotels
-  const matchedHotels = TOP_HOTELS.filter(hotel => {
+  // 1b. Fuzzy fallback for Destinations & Countries (e.g. "spin" -> "Spain", "dubia" -> "Dubai")
+  if (matchedLocations.length < 2 && primaryTerm.length >= 3) {
+    // Check country names first
+    const countryScores = [];
+    const seenCountries = new Set();
+    for (const loc of TOP_DESTINATIONS) {
+      if (!loc.country || seenCountries.has(loc.country)) continue;
+      seenCountries.add(loc.country);
+      const s = fuzzyScore(primaryTerm, loc.country);
+      if (s.matched && s.score >= 3) {
+        countryScores.push({ country: loc.country, score: s.score });
+      }
+    }
+    countryScores.sort((a, b) => a.score - b.score);
+
+    const fuzzyCityMatches = [];
+    for (const loc of TOP_DESTINATIONS) {
+      const s = fuzzyScore(primaryTerm, loc.city || loc.name);
+      if (s.matched && s.score >= 3) {
+        fuzzyCityMatches.push({ loc, score: s.score });
+      }
+    }
+    fuzzyCityMatches.sort((a, b) => a.score - b.score);
+
+    const bestCountry = countryScores[0];
+    const bestCity = fuzzyCityMatches[0];
+
+    const merged = [...matchedLocations];
+    const seenCodes = new Set(merged.map(m => m.destinationCode || m.name));
+
+    if (bestCountry && (!bestCity || bestCountry.score <= bestCity.score)) {
+      if (!correctedTo) correctedTo = bestCountry.country;
+      for (const loc of TOP_DESTINATIONS) {
+        if (loc.country === bestCountry.country && !seenCodes.has(loc.destinationCode || loc.name)) {
+          seenCodes.add(loc.destinationCode || loc.name);
+          merged.push(loc);
+        }
+      }
+    } else if (bestCity) {
+      if (!correctedTo) correctedTo = bestCity.loc.city || bestCity.loc.name;
+      for (const entry of fuzzyCityMatches) {
+        if (!seenCodes.has(entry.loc.destinationCode || entry.loc.name)) {
+          seenCodes.add(entry.loc.destinationCode || entry.loc.name);
+          merged.push(entry.loc);
+        }
+      }
+    }
+
+    matchedLocations = merged.slice(0, 10);
+  }
+
+  // 2. Filter Hotels (exact / prefix / substring first)
+  let matchedHotels = TOP_HOTELS.filter(hotel => {
     const hotelNameLower = (hotel.name || '').toLowerCase();
     const zoneLower = (hotel.zoneName || '').toLowerCase();
     const destLower = (hotel.destinationName || '').toLowerCase();
@@ -133,7 +184,7 @@ export function getInstantSuggestions(rawInput) {
 
     if (hotelNameLower.startsWith(term) || hotelNameLower.startsWith(primaryTerm)) return true;
     if (hotelNameLower.includes(term) || hotelNameLower.includes(primaryTerm)) return true;
-    if (tokens.length > 1 && tokens.every(tok => 
+    if (tokens.length > 1 && tokens.every(tok =>
       hotelNameLower.includes(tok) || zoneLower.includes(tok) || destLower.includes(tok) || tags.some(tag => tag.includes(tok))
     )) {
       return true;
@@ -143,5 +194,23 @@ export function getInstantSuggestions(rawInput) {
     return false;
   }).slice(0, 10);
 
-  return { locations: matchedLocations, hotels: matchedHotels };
+  // 2b. Fuzzy fallback for Hotels (e.g. "atlatis" -> "Atlantis, The Palm")
+  if (matchedHotels.length === 0 && primaryTerm.length >= 3) {
+    const fuzzyHotels = [];
+    for (const hotel of TOP_HOTELS) {
+      const s = fuzzyScore(primaryTerm, hotel.name);
+      if (s.matched) {
+        fuzzyHotels.push({ hotel, score: s.score });
+      }
+    }
+    fuzzyHotels.sort((a, b) => a.score - b.score);
+    if (fuzzyHotels.length > 0) {
+      matchedHotels = fuzzyHotels.slice(0, 10).map(e => e.hotel);
+      if (!correctedTo) {
+        correctedTo = fuzzyHotels[0].hotel.name;
+      }
+    }
+  }
+
+  return { locations: matchedLocations, hotels: matchedHotels, correctedTo };
 }

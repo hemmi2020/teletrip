@@ -237,18 +237,29 @@ test.describe('Admin booking workflows', () => {
     await expect(page.getByText('TT-HTL-1001')).toBeVisible();
     await expect(page.getByText('H-NRF-9999')).toBeVisible();
 
+    // 0. Verify Booking Type Filter pills exist and work
+    await expect(page.getByRole('button', { name: /All Types/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Hotels/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Activities/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Transfers/i })).toBeVisible();
+
     // 1. Verify unpaid NRF booking cancelled on payment shows full badge & details in Admin CMS
     await expect(page.getByText('Hidden (Unpaid NRF)')).toBeVisible();
     await page.getByText('H-NRF-9999').click();
     const nrfDialog = page.getByRole('dialog');
     await expect(nrfDialog.getByText(/Unpaid NRF · Cancelled on Payment/i)).toBeVisible();
     await expect(nrfDialog.getByRole('heading', { name: 'Burj Al Arab Jumeirah' })).toBeVisible();
+    await expect(nrfDialog.getByText(/Room Breakdown/i)).toBeVisible();
     await expect(nrfDialog.getByText(/PKR 142,500/).first()).toBeVisible();
+    // Verify Supplier & Policy tab opens cleanly
+    await nrfDialog.getByRole('button', { name: /Supplier & Policy/i }).click();
+    await expect(nrfDialog.getByText(/Supplier Raw Policy/i)).toBeVisible();
     await page.keyboard.press('Escape');
 
-    // 2. Reassign/transfer booking with note and verify Transferred badge + Transfer History
+    // 2. Reassign/transfer booking with note on Ownership & Audit tab and verify Transferred badge + Transfer History
     await page.getByText('TT-HTL-1001').click();
     const txDialog = page.getByRole('dialog');
+    await txDialog.getByRole('button', { name: /Ownership & Audit/i }).click();
     await expect(txDialog.getByText('Assign / Reassign Customer Account')).toBeVisible();
     await txDialog.getByPlaceholder('Search user email or name...').fill('bob');
     await expect(txDialog.locator('select option', { hasText: 'bob@example.com' })).toBeAttached();
@@ -265,7 +276,7 @@ test.describe('Admin booking workflows', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByText('Transferred').first()).toBeVisible();
 
-    // 3. Create manual Activity & Transfer bookings on behalf of Customer A
+    // 3. Create manual Activity & Transfer bookings on behalf of Customer A using visual type selector buttons
     await page.getByRole('button', { name: /New Booking/i }).click();
     await expect(page.getByText('Create Booking on Behalf of Customer')).toBeVisible();
     await page.getByRole('button', { name: /Alice Khan/i }).first().click();
@@ -273,10 +284,11 @@ test.describe('Admin booking workflows', () => {
     // Switch to Manual Entry and create Activity
     await page.getByRole('button', { name: 'Manual / Concierge Entry' }).click();
     const modal = page.getByRole('dialog');
-    await modal.locator('select').first().selectOption('activity');
+    await modal.getByRole('button', { name: /^Activity$/i }).click();
     await modal.getByPlaceholder('e.g. Desert Safari Dubai').fill('Evening Desert Safari');
     await modal.getByPlaceholder('e.g. Evening Tour with BBQ Dinner').fill('VIP Camp + Dune Bashing');
     await modal.getByPlaceholder('e.g. 85000').fill('25000');
+    await expect(modal.getByText(/Summary:/i)).toBeVisible();
     await modal.getByRole('button', { name: 'Create & Assign Booking' }).click();
     await expect.poll(() => captured.manualPayloads.length).toBe(1);
     expect(captured.manualPayloads[0].bookingType).toBe('activity');
@@ -287,7 +299,7 @@ test.describe('Admin booking workflows', () => {
     const modal2 = page.getByRole('dialog');
     await expect(modal2.getByText('Alice Khan')).toBeVisible();
     await modal2.getByRole('button', { name: 'Manual / Concierge Entry' }).click();
-    await modal2.locator('select').first().selectOption('transfer');
+    await modal2.getByRole('button', { name: /^Transfer$/i }).click();
     await modal2.getByPlaceholder('e.g. Private Sedan / Executive Van').fill('Mercedes Vito Van');
     await modal2.getByPlaceholder('e.g. DXB Airport Terminal 3').fill('DXB Airport');
     await modal2.getByPlaceholder('e.g. Atlantis, The Palm').fill('Atlantis The Palm');
@@ -297,6 +309,18 @@ test.describe('Admin booking workflows', () => {
     expect(captured.manualPayloads[1].bookingType).toBe('transfer');
     expect(captured.manualPayloads[1].pickupLocation).toBe('DXB Airport');
     expect(captured.manualPayloads[1].dropoffLocation).toBe('Atlantis The Palm');
+
+    // Filter table to Transfers only and verify Mercedes Vito Van is visible with route card in modal
+    await page.getByRole('button', { name: /^Transfers/i }).click();
+    await expect(page.getByText('Mercedes Vito Van')).toBeVisible();
+    await expect(page.getByText('Evening Desert Safari')).toHaveCount(0);
+    await page.getByText('Mercedes Vito Van').click();
+    const trDialog = page.getByRole('dialog');
+    await expect(trDialog.getByText(/Transfer Route & Vehicle/i)).toBeVisible();
+    await expect(trDialog.getByText('DXB Airport', { exact: true })).toBeVisible();
+    await expect(trDialog.getByText('Atlantis The Palm', { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /All Types/i }).click();
 
     // 4. Launch Live Storefront Search on behalf of Customer A
     await page.getByRole('button', { name: /New Booking/i }).click();

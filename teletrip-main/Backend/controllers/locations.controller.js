@@ -1,6 +1,7 @@
 const transferLocations = require('../data/transferLocations.json');
 const path = require('path');
 const fs = require('fs');
+const { fuzzyScore } = require('../utils/fuzzyMatch.util');
 
 // In-memory cache for master destinations & countries
 let indexedDestinations = null;
@@ -45,9 +46,10 @@ exports.getTransferLocations = async (req, res) => {
     const { search, type } = req.query;
     
     let filteredLocations = transferLocations;
+    let correctedTo = null;
     
     if (search) {
-      const searchLower = search.toLowerCase();
+      const searchLower = search.toLowerCase().trim();
       filteredLocations = transferLocations.filter(loc => 
         loc.name.toLowerCase().includes(searchLower) ||
         loc.city.toLowerCase().includes(searchLower) ||
@@ -55,8 +57,35 @@ exports.getTransferLocations = async (req, res) => {
         loc.country.toLowerCase().includes(searchLower)
       );
 
+      // Fuzzy fallback when exact substring returns 0 transfer locations (e.g. "spin" -> "Spain")
+      if (filteredLocations.length === 0 && searchLower.length >= 3) {
+        const fuzzyMatches = [];
+        for (const loc of transferLocations) {
+          const sName = fuzzyScore(searchLower, loc.name);
+          const sCity = fuzzyScore(searchLower, loc.city);
+          const sCountry = fuzzyScore(searchLower, loc.country);
+          const sCode = fuzzyScore(searchLower, loc.code);
+          const best = [
+            { ...sName, label: loc.name },
+            { ...sCity, label: loc.city },
+            { ...sCountry, label: loc.country },
+            { ...sCode, label: loc.code }
+          ].sort((a, b) => a.score - b.score)[0];
+          if (best.matched) {
+            fuzzyMatches.push({ loc, score: best.score, label: best.label });
+          }
+        }
+        fuzzyMatches.sort((a, b) => a.score - b.score);
+        if (fuzzyMatches.length > 0) {
+          filteredLocations = fuzzyMatches.slice(0, 40).map(m => m.loc);
+          correctedTo = fuzzyMatches[0].label || null;
+        }
+      }
+
+      const apiSearchTerm = correctedTo || search;
+
       // Also search hotels from Hotelbeds Transfers Cache API if query is at least 3 chars
-      if (searchLower.length >= 3) {
+      if (apiSearchTerm.length >= 3) {
         try {
           const crypto = require('crypto');
           const apiKey = process.env.HOTELBEDS_API_KEY;
@@ -97,7 +126,7 @@ exports.getTransferLocations = async (req, res) => {
                     from: 1,
                     to: 25,
                     filter: {
-                      name: search
+                      name: apiSearchTerm
                     }
                   }),
                   signal: controller.signal
@@ -145,7 +174,8 @@ exports.getTransferLocations = async (req, res) => {
       success: true,
       data: filteredLocations,
       grouped: Object.values(grouped),
-      total: filteredLocations.length
+      total: filteredLocations.length,
+      correctedTo: correctedTo || null
     });
   } catch (error) {
     console.error('Error fetching transfer locations:', error);
@@ -369,6 +399,7 @@ exports.searchLocations = async (req, res) => {
     }
 
     // 2. Check Countries for direct country matches
+    let correctedTo = null;
     if (countries) {
       for (const [code, countryName] of Object.entries(countries)) {
         const cLower = countryName.toLowerCase();
@@ -383,6 +414,98 @@ exports.searchLocations = async (req, res) => {
               country: countryName,
               countryCode: code,
               displayName: countryName
+            });
+          }
+        }
+      }
+    }
+
+    // 2b. Fuzzy fallback for misspelled countries & destinations (e.g. "spin" -> "Spain", "barclona" -> "Barcelona")
+    const cityCountryCount = results.filter(r => r.type !== 'hotel').length;
+    if (cityCountryCount < 3 && (primaryTerm || query).length >= 3) {
+      const termForFuzzy = primaryTerm || query;
+      const countryFuzzyMatches = [];
+      if (countries) {
+        for (const [code, countryName] of Object.entries(countries)) {
+          const s = fuzzyScore(termForFuzzy, countryName);
+          if (s.matched && s.score >= 3) {
+            countryFuzzyMatches.push({ code, name: countryName, score: s.score });
+          }
+        }
+        countryFuzzyMatches.sort((a, b) => a.score - b.score);
+      }
+
+      const cityFuzzyMatches = [];
+      if (destinations && destinations.length > 0) {
+        for (const dest of destinations) {
+          const s = fuzzyScore(termForFuzzy, dest.name);
+          if (s.matched && s.score >= 3) {
+            cityFuzzyMatches.push({ dest, score: s.score });
+          }
+        }
+        cityFuzzyMatches.sort((a, b) => a.score - b.score);
+      }
+
+      const bestCountry = countryFuzzyMatches[0];
+      const bestCity = cityFuzzyMatches[0];
+
+      if (bestCountry && (!bestCity || bestCountry.score <= bestCity.score)) {
+        correctedTo = bestCountry.name;
+        const countryKey = 'country-' + bestCountry.code;
+        if (!seen.has(countryKey)) {
+          seen.add(countryKey);
+          results.push({
+            type: 'country',
+            name: bestCountry.name,
+            city: '',
+            country: bestCountry.name,
+            countryCode: bestCountry.code,
+            displayName: bestCountry.name
+          });
+        }
+        // Include top destinations in the corrected country (preferring major hubs first)
+        if (destinations && destinations.length > 0) {
+          const hubs = ['BCN', 'MAD', 'PMI', 'AGP', 'SVQ', 'IBZ', 'VLC', 'DXB', 'AUH', 'LON', 'PAR', 'ROM', 'MIL', 'IST', 'AYT', 'BKK', 'HKT', 'JED', 'MAK', 'MED', 'RUH', 'SIN', 'NYC', 'LAX', 'MIA'];
+          const inCountry = destinations.filter(d => d.countryCode === bestCountry.code);
+          inCountry.sort((a, b) => {
+            const ai = hubs.indexOf(a.code);
+            const bi = hubs.indexOf(b.code);
+            if (ai !== -1 && bi !== -1) return ai - bi;
+            if (ai !== -1) return -1;
+            if (bi !== -1) return 1;
+            return (a.name || '').localeCompare(b.name || '');
+          });
+          for (const dest of inCountry.slice(0, 15)) {
+            const key = 'city-' + dest.code;
+            if (!seen.has(key)) {
+              seen.add(key);
+              results.push({
+                type: 'city',
+                name: dest.name,
+                city: dest.name,
+                country: dest.country,
+                countryCode: dest.countryCode,
+                destinationCode: dest.code,
+                displayName: dest.name + ', ' + dest.country
+              });
+            }
+          }
+        }
+      } else if (bestCity) {
+        correctedTo = bestCity.dest.name;
+        for (const entry of cityFuzzyMatches.slice(0, 20)) {
+          const dest = entry.dest;
+          const key = 'city-' + dest.code;
+          if (!seen.has(key)) {
+            seen.add(key);
+            results.push({
+              type: 'city',
+              name: dest.name,
+              city: dest.name,
+              country: dest.country,
+              countryCode: dest.countryCode,
+              destinationCode: dest.code,
+              displayName: dest.name + ', ' + dest.country
             });
           }
         }
@@ -438,7 +561,8 @@ exports.searchLocations = async (req, res) => {
       success: true,
       data: results.slice(0, 60),
       locations: locationsOnly,
-      hotels: hotelsOnly
+      hotels: hotelsOnly,
+      correctedTo: correctedTo || null
     });
   } catch (error) {
     console.error('Location search error:', error);

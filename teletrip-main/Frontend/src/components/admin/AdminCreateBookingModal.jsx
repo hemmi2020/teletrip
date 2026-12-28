@@ -6,7 +6,8 @@ import {
 import { AdminDashboardAPI } from '../../services/adminApi';
 import { setOnBehalfUser, getOnBehalfDisplayName } from '../../utils/onBehalfSession';
 import {
-  Search, UserPlus, Globe, FilePlus2, CheckCircle2, Loader2, ArrowRight, User, X
+  Search, UserPlus, Globe, FilePlus2, CheckCircle2, Loader2, ArrowRight, User, X,
+  Building2, Compass, Car, Package
 } from 'lucide-react';
 
 export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToast }) => {
@@ -136,6 +137,19 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
       });
       if (res?.success) {
         showToast?.(`Booking ${res.data?.bookingReference || ''} created for ${selectedUser.email}`, 'success');
+        setForm((p) => ({
+          ...p,
+          hotelName: '',
+          vehicleName: '',
+          destination: '',
+          modalityName: '',
+          pickupLocation: '',
+          dropoffLocation: '',
+          totalAmountPKR: '',
+          supplierReference: '',
+          hotelConfirmationNumber: '',
+          specialRequests: '',
+        }));
         onCreated?.(res.data);
         onOpenChange?.(false);
       } else {
@@ -337,21 +351,40 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
               </button>
             </div>
           ) : (
-            <form onSubmit={handleCreateManual} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Booking Type</label>
-                  <select
-                    value={form.bookingType}
-                    onChange={(e) => setForm((p) => ({ ...p, bookingType: e.target.value }))}
-                    className="w-full px-3 py-2 text-xs rounded-xl"
-                  >
-                    <option value="hotel">Hotel</option>
-                    <option value="activity">Activity</option>
-                    <option value="transfer">Transfer</option>
-                    <option value="package">Package</option>
-                  </select>
+            <form onSubmit={handleCreateManual} className="space-y-4">
+              {/* Visual Booking Type Selector */}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  2. Service Type
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { id: 'hotel', label: 'Hotel', icon: Building2, active: 'bg-blue-50 border-blue-400 text-blue-700' },
+                    { id: 'activity', label: 'Activity', icon: Compass, active: 'bg-purple-50 border-purple-400 text-purple-700' },
+                    { id: 'transfer', label: 'Transfer', icon: Car, active: 'bg-cyan-50 border-cyan-400 text-cyan-700' },
+                    { id: 'package', label: 'Package', icon: Package, active: 'bg-emerald-50 border-emerald-400 text-emerald-700' },
+                  ].map((opt) => {
+                    const Icon = opt.icon;
+                    const selected = form.bookingType === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, bookingType: opt.id }))}
+                        className={`flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold transition-colors active:scale-[0.96] cursor-pointer ${
+                          selected ? opt.active : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span>{opt.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/40 p-4 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
 
                 {form.bookingType === 'transfer' ? (
                   <div>
@@ -678,14 +711,25 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
-                <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.sendEmail}
-                    onChange={(e) => setForm((p) => ({ ...p, sendEmail: e.target.checked }))}
-                  />
-                  <span>Email booking / payment link to customer</span>
-                </label>
+                <div className="space-y-1">
+                  <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.sendEmail}
+                      onChange={(e) => setForm((p) => ({ ...p, sendEmail: e.target.checked }))}
+                    />
+                    <span>Email booking / payment link to customer</span>
+                  </label>
+                  {selectedUser && Number(form.totalAmountPKR) > 0 && (
+                    <p className="text-[11px] text-slate-500 tabular-nums">
+                      Summary: <strong className="text-slate-800">PKR {Number(form.totalAmountPKR).toLocaleString()}</strong> &middot;{' '}
+                      <span className={form.paymentStatus === 'paid' ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                        {form.paymentStatus === 'paid' ? 'Paid' : 'Unpaid'}
+                      </span>{' '}
+                      &middot; {selectedUser.email}
+                    </p>
+                  )}
+                </div>
                 <button
                   type="submit"
                   disabled={submitting || !selectedUser}
@@ -694,6 +738,7 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
                   {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>Create & Assign Booking</span>
                 </button>
+              </div>
               </div>
             </form>
           )}

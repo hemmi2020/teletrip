@@ -274,10 +274,30 @@ router.get('/hotels/search-by-name', async (req, res) => {
             ];
         }
 
-        const hotels = await HotelIndex.find(query)
+        let hotels = await HotelIndex.find(query)
             .select('code name destinationCode destinationName countryCode categoryCode zoneName')
             .limit(parseInt(limit) || 25)
             .lean();
+
+        let correctedTo = null;
+        const rawPrimary = q.split(',')[0].trim();
+        if ((!hotels || hotels.length === 0) && rawPrimary.length >= 3) {
+            const { fuzzyScore } = require('../utils/fuzzyMatch.util');
+            const prefix = rawPrimary.slice(0, 2).replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
+            const fuzzyQuery = { ...query, name: { $regex: prefix, $options: 'i' } };
+            const candidates = await HotelIndex.find(fuzzyQuery)
+                .select('code name destinationCode destinationName countryCode categoryCode zoneName')
+                .limit(120)
+                .lean();
+            const scored = (candidates || [])
+                .map(h => ({ hotel: h, match: fuzzyScore(rawPrimary, h.name) }))
+                .filter(entry => entry.match.matched)
+                .sort((a, b) => a.match.score - b.match.score);
+            if (scored.length > 0) {
+                hotels = scored.slice(0, parseInt(limit) || 25).map(entry => entry.hotel);
+                correctedTo = hotels[0].name;
+            }
+        }
 
         const formatted = (hotels || []).map(h => ({
             type: 'hotel',
@@ -292,7 +312,7 @@ router.get('/hotels/search-by-name', async (req, res) => {
             displayName: `${h.name} (${h.zoneName || h.destinationName || h.destinationCode || ''}, ${h.countryCode || ''})`
         }));
 
-        res.json({ success: true, data: formatted });
+        res.json({ success: true, data: formatted, correctedTo });
     } catch (error) {
         // If collection doesn't exist yet, return empty
         if (error.message?.includes('ns not found') || error.code === 26) {

@@ -26,7 +26,7 @@ import { AdminDashboardAPI } from '../../services/adminApi';
 import {
   User, Calendar, DollarSign, ShieldCheck, Clock, Copy, Check,
   AlertTriangle, FileText, CheckCircle2, Printer, Send, CreditCard,
-  Loader2, Code2, ChevronDown, ChevronRight
+  Loader2, Code2, ChevronDown, ChevronRight, Building2, Compass, Car, MapPin, ArrowRight, History
 } from 'lucide-react';
 
 const DEFAULT_HCN_MESSAGE =
@@ -44,6 +44,7 @@ export const BookingDetailSheet = ({
   showToast
 }) => {
   const hcnInputRef = useRef(null);
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'policy' | 'audit'
   const [showRawJson, setShowRawJson] = useState(false);
   const [showHcnMessage, setShowHcnMessage] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
@@ -131,6 +132,7 @@ export const BookingDetailSheet = ({
     setPayOnSiteNote('');
     setCopiedRef(false);
     setCopiedJson(false);
+    setActiveTab(initialTab === 'raw' ? 'audit' : 'overview');
     setShowRawJson(initialTab === 'raw');
     setShowHcnMessage(false);
     if (initialTab === 'hcn') {
@@ -526,323 +528,503 @@ export const BookingDetailSheet = ({
               </DialogDescription>
             </div>
 
-            {/* Guest + Stay Side-by-Side */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="rounded-xl border border-slate-200 p-4 space-y-1.5 bg-white">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between gap-2 mb-2">
-                  <span className="flex items-center gap-1.5">
-                    <User className="w-3.5 h-3.5 text-blue-600" />
-                    Lead Guest
-                  </span>
-                  {booking.user && (
-                    <span className="flex items-center gap-1 flex-wrap">
-                      {userEmailVerified && (
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          Verified
-                        </span>
-                      )}
-                      {userPayLaterBlocked && (
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
-                          Pay-Later Blocked
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </div>
-                <p className="text-sm font-bold text-slate-900">{guest.name}</p>
-                <p className="text-xs text-slate-600 truncate">{guest.email || 'No email'}</p>
-                <p className="text-xs text-slate-600 tabular-nums">{guest.phone || 'No phone'}</p>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 p-4 space-y-1.5 bg-white">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-2">
-                  <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                  {summary.scheduleTitle}
-                </div>
-                <p className="text-sm font-bold text-slate-900 tabular-nums">
-                  {summary.startDate
-                    ? new Date(summary.startDate).toLocaleDateString(undefined, {
-                        month: 'short',
-                        day: 'numeric',
-                        ...(summary.endDate ? {} : { year: 'numeric' })
-                      })
-                    : 'N/A'}
-                  {summary.endDate
-                    ? ` – ${new Date(summary.endDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
-                    : ''}
-                </p>
-                <p className="text-xs text-slate-600 tabular-nums">
-                  {isHotel && nights ? `${nights} night${nights > 1 ? 's' : ''} · ` : ''}
-                  {summary.unitLabel}
-                  {isHotel && guestAdults != null && ` · ${guestAdults} adult${guestAdults === 1 ? '' : 's'}`}
-                  {isHotel && guestChildren > 0 && `, ${guestChildren} child${guestChildren === 1 ? '' : 'ren'}`}
-                </p>
-                {cancellationDeadline ? (
-                  <p className="text-[11px] text-amber-700 font-semibold tabular-nums">
-                    Supplier deadline: {formatFullDateTime(cancellationDeadline)}
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-slate-400">Supplier deadline: Not specified / NRF</p>
-                )}
-              </div>
-            </div>
-
-            {/* Financial Reconciliation */}
-            <div className="rounded-xl border border-slate-200 p-4 bg-slate-50/50 space-y-3">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                  <DollarSign className="w-3.5 h-3.5 text-blue-600" />
-                  Financial Reconciliation
-                </span>
-                {pricing.exchangeRate && (
-                  <span className="text-[10px] font-mono bg-white border border-slate-200 px-2 py-0.5 rounded text-slate-600 tabular-nums">
-                    1 {pricing.supplierCurrency} = {pricing.exchangeRate.toFixed(2)} PKR
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="bg-white rounded-lg border border-slate-200 p-3 min-w-0">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                    Customer Total
-                  </span>
-                  <span className="text-base sm:text-lg font-extrabold text-blue-700 tabular-nums break-words">
-                    PKR {pricing.totalPKR.toLocaleString()}
-                  </span>
-                </div>
-                <div className="bg-white rounded-lg border border-slate-200 p-3 min-w-0">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                    Supplier Net
-                  </span>
-                  <span className="text-base sm:text-lg font-bold text-slate-800 tabular-nums break-words">
-                    {pricing.supplierNet > 0
-                      ? `${pricing.supplierCurrency} ${pricing.supplierNet}`
-                      : '—'}
-                  </span>
-                </div>
-                <div
-                  className={`bg-white rounded-lg border p-3 min-w-0 ${
-                    pricing.marginPKR == null
-                      ? 'border-slate-200'
-                      : pricing.marginPKR >= 0
-                        ? 'border-emerald-200'
-                        : 'border-rose-200'
-                  }`}
-                  title={pricing.marginPKR == null ? 'FX rate was not saved on this booking' : undefined}
-                >
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold block">
-                    Est. Margin
-                  </span>
-                  <span
-                    className={`text-base sm:text-lg font-extrabold tabular-nums break-words ${
-                      pricing.marginPKR == null
-                        ? 'text-slate-400'
-                        : pricing.marginPKR >= 0
-                          ? 'text-emerald-700'
-                          : 'text-rose-600'
+            {/* Clean 3-Tab Navigation */}
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 border border-slate-200/70 overflow-x-auto">
+              {[
+                { id: 'overview', label: 'Overview', icon: isHotel ? Building2 : summary.type === 'activity' ? Compass : Car },
+                { id: 'policy', label: 'Supplier & Policy', icon: ShieldCheck },
+                {
+                  id: 'audit',
+                  label: 'Ownership & Audit',
+                  icon: History,
+                  badge: Array.isArray(booking.transferHistory) && booking.transferHistory.length > 0
+                    ? booking.transferHistory.length
+                    : null
+                }
+              ].map((t) => {
+                const Icon = t.icon;
+                const isActive = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setActiveTab(t.id)}
+                    className={`flex-1 min-w-fit inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      isActive
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {pricing.marginPKR != null
-                      ? `${pricing.marginPKR >= 0 ? '+' : ''}PKR ${pricing.marginPKR.toLocaleString()}`
-                      : 'FX N/A'}
-                  </span>
-                </div>
-              </div>
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.label}</span>
+                    {t.badge && (
+                      <span className="text-[10px] px-1.5 py-0 rounded-full bg-purple-100 text-purple-700 font-bold tabular-nums">
+                        {t.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Deadlines & Hotelbeds Snapshot */}
-            <div className="rounded-xl border border-slate-200 p-4 space-y-3 bg-white">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                Hotelbeds Supplier Snapshot &amp; Deadlines
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase">HB Status</span>
-                  <strong className="text-emerald-700">{hbBooking?.status || 'N/A'}</strong>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase">Rate Class</span>
-                  <strong className="text-slate-900">
-                    {hbBooking?.hotel?.rooms?.[0]?.rates?.[0]?.rateClass ||
-                      booking.hotelBooking?.rooms?.[0]?.rateClass ||
-                      'N/A'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase">Hotel Code</span>
-                  <strong className="font-mono tabular-nums text-slate-900">
-                    {hbBooking?.hotel?.code || booking.hotelBooking?.hotelCode || 'N/A'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-slate-400 block text-[10px] uppercase">Auto-Cancel</span>
-                  <strong className="text-rose-700 tabular-nums">
-                    {booking.autoCancelAt
-                      ? new Date(booking.autoCancelAt).toLocaleString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit'
-                        })
-                      : 'N/A'}
-                  </strong>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
-                <span className="text-slate-500">
-                  24h Warning:{' '}
-                  <strong className={booking.autoCancelWarningSentAt ? 'text-emerald-700' : 'text-slate-700'}>
-                    {booking.autoCancelWarningSentAt
-                      ? new Date(booking.autoCancelWarningSentAt).toLocaleString()
-                      : 'Not sent'}
-                  </strong>
-                </span>
-                <span className="text-slate-500">
-                  2h Final Reminder:{' '}
-                  <strong className={booking.autoCancelUrgentWarningSentAt ? 'text-amber-700' : 'text-slate-700'}>
-                    {booking.autoCancelUrgentWarningSentAt
-                      ? new Date(booking.autoCancelUrgentWarningSentAt).toLocaleString()
-                      : 'Not sent'}
-                  </strong>
-                </span>
-                {hbBooking?.holder && (
-                  <span className="text-slate-500">
-                    Holder: <strong className="text-slate-800">{hbBooking.holder.name} {hbBooking.holder.surname}</strong>
-                  </span>
-                )}
-                {booking.hotelBooking?.hotelConfirmationNumber && (
-                  <span className="text-slate-500">
-                    HCN: <strong className="font-mono text-emerald-700">{booking.hotelBooking.hotelConfirmationNumber}</strong>
-                    {booking.hotelBooking?.hcnSentAt && (
-                      <span className="text-slate-400"> (sent {new Date(booking.hotelBooking.hcnSentAt).toLocaleDateString()})</span>
-                    )}
-                  </span>
-                )}
-              </div>
-
-              {(specialRequests || rateComments) && (
-                <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
-                  {specialRequests && (
-                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-0.5">
-                        Guest Remarks / Special Requests
+            {/* ── TAB 1: OVERVIEW ── */}
+            {activeTab === 'overview' && (
+              <div className="space-y-4">
+                {/* Guest + Stay Side-by-Side */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="rounded-xl border border-slate-200 p-4 space-y-1.5 bg-white">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between gap-2 mb-2">
+                      <span className="flex items-center gap-1.5">
+                        <User className="w-3.5 h-3.5 text-blue-600" />
+                        Lead Guest
                       </span>
-                      <p className="text-slate-700 whitespace-pre-line">{specialRequests}</p>
-                    </div>
-                  )}
-                  {rateComments && (
-                    <div className="p-2.5 rounded-lg bg-amber-50/50 border border-amber-200/80">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block mb-0.5">
-                        Hotelbeds Rate Comments &amp; Taxes
-                      </span>
-                      <p className="text-amber-900 whitespace-pre-line">{rateComments}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="pt-3 border-t border-slate-100 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  {/* Left: Raw Supplier Deadline & Tiers */}
-                  <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-1.5">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 block">
-                      Supplier Raw Policy (Admin Only)
-                    </span>
-                    <div className="text-[11px] text-slate-700">
-                      <span className="text-slate-500">PKT:</span>{' '}
-                      <strong className="tabular-nums">{cancellationDeadline ? formatFullDateTime(cancellationDeadline) : 'NRF / None'}</strong>
-                    </div>
-                    {cancellationDeadline && (
-                      <div className="text-[10px] font-mono text-slate-500 break-all">
-                        ISO: {String(cancellationDeadline)}
-                      </div>
-                    )}
-                    {(rawSupplierPolicies.length > 0 ? rawSupplierPolicies : cancellationPolicies).length > 0 ? (
-                      <div className="space-y-1 pt-1 border-t border-amber-200/60">
-                        {(rawSupplierPolicies.length > 0 ? rawSupplierPolicies : cancellationPolicies).map((p, idx) => (
-                          <div key={idx} className="flex justify-between gap-2 text-[11px] tabular-nums">
-                            <span className="text-slate-600">From: {formatFullDateTime(p.from)}</span>
-                            <span className="font-bold text-amber-900 shrink-0">
-                              {(p.currency || pricing.supplierCurrency)} {p.amount}
+                      {booking.user && (
+                        <span className="flex items-center gap-1 flex-wrap">
+                          {userEmailVerified && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Verified
                             </span>
-                          </div>
-                        ))}
-                      </div>
+                          )}
+                          {userPayLaterBlocked && (
+                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                              Pay-Later Blocked
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-bold text-slate-900">{guest.name}</p>
+                    <p className="text-xs text-slate-600 truncate">{guest.email || 'No email'}</p>
+                    <p className="text-xs text-slate-600 tabular-nums">{guest.phone || 'No phone'}</p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 p-4 space-y-1.5 bg-white">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-2">
+                      <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                      {summary.scheduleTitle}
+                    </div>
+                    <p className="text-sm font-bold text-slate-900 tabular-nums">
+                      {summary.startDate
+                        ? new Date(summary.startDate).toLocaleDateString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            ...(summary.endDate ? {} : { year: 'numeric' })
+                          })
+                        : 'N/A'}
+                      {summary.endDate
+                        ? ` – ${new Date(summary.endDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+                        : ''}
+                    </p>
+                    <p className="text-xs text-slate-600 tabular-nums">
+                      {isHotel && nights ? `${nights} night${nights > 1 ? 's' : ''} · ` : ''}
+                      {summary.unitLabel}
+                      {isHotel && guestAdults != null && ` · ${guestAdults} adult${guestAdults === 1 ? '' : 's'}`}
+                      {isHotel && guestChildren > 0 && `, ${guestChildren} child${guestChildren === 1 ? '' : 'ren'}`}
+                    </p>
+                    {cancellationDeadline ? (
+                      <p className="text-[11px] text-amber-700 font-semibold tabular-nums">
+                        Supplier deadline: {formatFullDateTime(cancellationDeadline)}
+                      </p>
                     ) : (
-                      <p className="text-[11px] text-slate-500">No supplier penalty schedule stored.</p>
+                      <p className="text-[11px] text-slate-400">Supplier deadline: Not specified / NRF</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Type-Specific Service Details Card */}
+                {summary.type === 'transfer' && (
+                  <div className="rounded-xl border border-cyan-200/80 bg-cyan-50/40 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-cyan-900 flex items-center gap-1.5">
+                        <Car className="w-3.5 h-3.5 text-cyan-600" />
+                        Transfer Route &amp; Vehicle
+                      </span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-cyan-200 text-cyan-700">
+                        {booking.transferBooking?.transfers?.[0]?.transferType || 'PRIVATE'}
+                      </span>
+                    </div>
+                    {(() => {
+                      const tr = booking.transferBooking?.transfers?.[0] || {};
+                      const fromDesc = tr.pickupLocation?.description || summary.location || 'Pickup location';
+                      const toDesc = tr.dropoffLocation?.description || 'Drop-off location';
+                      return (
+                        <div className="space-y-2.5">
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-2 bg-white rounded-lg border border-cyan-200/70 p-3">
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <MapPin className="w-3.5 h-3.5 text-cyan-600 shrink-0" />
+                              <div className="min-w-0">
+                                <span className="text-[10px] uppercase font-semibold text-slate-400 block">Pickup</span>
+                                <span className="text-xs font-bold text-slate-900 block truncate">{fromDesc}</span>
+                              </div>
+                            </div>
+                            <ArrowRight className="w-4 h-4 text-cyan-400 hidden sm:block shrink-0" />
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <div className="min-w-0">
+                                <span className="text-[10px] uppercase font-semibold text-slate-400 block">Drop-off</span>
+                                <span className="text-xs font-bold text-slate-900 block truncate">{toDesc}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                            <div className="bg-white rounded-lg border border-slate-200/80 p-2.5">
+                              <span className="text-[10px] text-slate-400 uppercase block">Vehicle</span>
+                              <strong className="text-slate-800">{tr.vehicle || summary.title}</strong>
+                            </div>
+                            <div className="bg-white rounded-lg border border-slate-200/80 p-2.5">
+                              <span className="text-[10px] text-slate-400 uppercase block">Pickup Time</span>
+                              <strong className="text-slate-800 tabular-nums">{tr.pickupTime || '10:00'}</strong>
+                            </div>
+                            <div className="bg-white rounded-lg border border-slate-200/80 p-2.5">
+                              <span className="text-[10px] text-slate-400 uppercase block">Passengers</span>
+                              <strong className="text-slate-800 tabular-nums">
+                                {booking.guestInfo?.totalGuests?.adults ?? 1} AD
+                                {(booking.guestInfo?.totalGuests?.children || 0) > 0 ? `, ${booking.guestInfo.totalGuests.children} CH` : ''}
+                                {(booking.guestInfo?.totalGuests?.infants || 0) > 0 ? `, ${booking.guestInfo.totalGuests.infants} INF` : ''}
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {summary.type === 'activity' && (
+                  <div className="rounded-xl border border-purple-200/80 bg-purple-50/40 p-4 space-y-3">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-purple-900 flex items-center gap-1.5">
+                      <Compass className="w-3.5 h-3.5 text-purple-600" />
+                      Activity &amp; Experience Details
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                      <div className="bg-white rounded-lg border border-purple-200/70 p-2.5">
+                        <span className="text-[10px] text-slate-400 uppercase block">Option / Modality</span>
+                        <strong className="text-slate-800">{booking.activityBooking?.modalityName || summary.subtitle || 'Standard Ticket'}</strong>
+                      </div>
+                      <div className="bg-white rounded-lg border border-purple-200/70 p-2.5">
+                        <span className="text-[10px] text-slate-400 uppercase block">Destination</span>
+                        <strong className="text-slate-800">{booking.activityBooking?.destination || summary.location || 'N/A'}</strong>
+                      </div>
+                      <div className="bg-white rounded-lg border border-purple-200/70 p-2.5">
+                        <span className="text-[10px] text-slate-400 uppercase block">Participants</span>
+                        <strong className="text-slate-800 tabular-nums">
+                          {booking.guestInfo?.totalGuests?.adults ?? 1} Adult{(booking.guestInfo?.totalGuests?.adults ?? 1) === 1 ? '' : 's'}
+                          {(booking.guestInfo?.totalGuests?.children || 0) > 0 ? `, ${booking.guestInfo.totalGuests.children} Child` : ''}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {isHotel && Array.isArray(booking.hotelBooking?.rooms) && booking.hotelBooking.rooms.length > 0 && (
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-blue-600" />
+                      Room Breakdown ({booking.hotelBooking.rooms.length})
+                    </span>
+                    <div className="divide-y divide-slate-100">
+                      {booking.hotelBooking.rooms.map((rm, idx) => (
+                        <div key={idx} className="py-2 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-900">{rm.roomName || `Room ${idx + 1}`}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {rm.boardName || 'Room Only'} &middot; {rm.adults || 1} AD
+                              {(rm.children || 0) > 0 ? `, ${rm.children} CH` : ''}
+                            </p>
+                          </div>
+                          {rm.rateClass && (
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              String(rm.rateClass).toUpperCase() === 'NRF'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            }`}>
+                              {String(rm.rateClass).toUpperCase()}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(specialRequests || rateComments) && (
+                  <div className="space-y-1.5 text-[11px]">
+                    {specialRequests && (
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block mb-0.5">
+                          Guest Remarks / Special Requests
+                        </span>
+                        <p className="text-slate-700 whitespace-pre-line">{specialRequests}</p>
+                      </div>
+                    )}
+                    {rateComments && (
+                      <div className="p-3 rounded-xl bg-amber-50/50 border border-amber-200/80">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block mb-0.5">
+                          Hotelbeds Rate Comments &amp; Taxes
+                        </span>
+                        <p className="text-amber-900 whitespace-pre-line">{rateComments}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Financial Reconciliation */}
+                <div className="rounded-xl border border-slate-200 p-4 bg-slate-50/50 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                      <DollarSign className="w-3.5 h-3.5 text-blue-600" />
+                      Financial Reconciliation
+                    </span>
+                    {pricing.exchangeRate && (
+                      <span className="text-[10px] font-mono bg-white border border-slate-200 px-2 py-0.5 rounded text-slate-600 tabular-nums">
+                        1 {pricing.supplierCurrency} = {pricing.exchangeRate.toFixed(2)} PKR
+                      </span>
                     )}
                   </div>
 
-                  {/* Right: Customer-Shown Deadline & Manual Override */}
-                  <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-blue-900">
-                        Customer Shown Deadline
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="bg-white rounded-lg border border-slate-200 p-3 min-w-0">
+                      <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                        Customer Total
                       </span>
-                      <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[9px] font-bold text-blue-700">
-                        {booking.manualCancellationOverride?.isOverridden
-                          ? 'MANUAL OVERRIDE'
-                          : (booking.cancellationBracket || 'AUTO BRACKET').replace(/_/g, ' ').toUpperCase()}
+                      <span className="text-base sm:text-lg font-extrabold text-blue-700 tabular-nums break-words">
+                        PKR {pricing.totalPKR.toLocaleString()}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-700">
-                      <strong className={customerDeadline && booking.isFreeCancellation !== false ? 'text-emerald-700 tabular-nums' : 'text-rose-700'}>
-                        {customerDeadline && booking.isFreeCancellation !== false
-                          ? `Free cancel until ${formatFullDateTime(customerDeadline)}`
-                          : 'Shown as Non-Refundable'}
-                      </strong>
+                    <div className="bg-white rounded-lg border border-slate-200 p-3 min-w-0">
+                      <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                        Supplier Net
+                      </span>
+                      <span className="text-base sm:text-lg font-bold text-slate-800 tabular-nums break-words">
+                        {pricing.supplierNet > 0
+                          ? `${pricing.supplierCurrency} ${pricing.supplierNet}`
+                          : '—'}
+                      </span>
                     </div>
-                    {booking.autoCancelAt && (
-                      <div className="text-[11px] text-rose-700 tabular-nums">
-                        Unpaid Auto-Cancel: <strong>{formatFullDateTime(booking.autoCancelAt)}</strong>
-                      </div>
-                    )}
+                    <div
+                      className={`bg-white rounded-lg border p-3 min-w-0 ${
+                        pricing.marginPKR == null
+                          ? 'border-slate-200'
+                          : pricing.marginPKR >= 0
+                            ? 'border-emerald-200'
+                            : 'border-rose-200'
+                      }`}
+                      title={pricing.marginPKR == null ? 'FX rate was not saved on this booking' : undefined}
+                    >
+                      <span className="text-[10px] text-slate-400 uppercase font-semibold block">
+                        Est. Margin
+                      </span>
+                      <span
+                        className={`text-base sm:text-lg font-extrabold tabular-nums break-words ${
+                          pricing.marginPKR == null
+                            ? 'text-slate-400'
+                            : pricing.marginPKR >= 0
+                              ? 'text-emerald-700'
+                              : 'text-rose-600'
+                        }`}
+                      >
+                        {pricing.marginPKR != null
+                          ? `${pricing.marginPKR >= 0 ? '+' : ''}PKR ${pricing.marginPKR.toLocaleString()}`
+                          : 'FX N/A'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
-                    {/* Manual Override Controls */}
-                    <div className="pt-2 border-t border-blue-200/60 space-y-2">
-                      <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+            {/* ── TAB 2: SUPPLIER & POLICY ── */}
+            {activeTab === 'policy' && (
+              <div className="rounded-xl border border-slate-200 p-4 space-y-3 bg-white">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                  {isHotel ? 'Hotelbeds Supplier Snapshot & Deadlines' : 'Supplier Reference & Cancellation Deadlines'}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  {isHotel ? (
+                    <>
+                      <div>
+                        <span className="text-slate-400 block text-[10px] uppercase">HB Status</span>
+                        <strong className="text-emerald-700">{hbBooking?.status || 'N/A'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px] uppercase">Rate Class</span>
+                        <strong className="text-slate-900">
+                          {hbBooking?.hotel?.rooms?.[0]?.rates?.[0]?.rateClass ||
+                            booking.hotelBooking?.rooms?.[0]?.rateClass ||
+                            'N/A'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px] uppercase">Hotel Code</span>
+                        <strong className="font-mono tabular-nums text-slate-900">
+                          {hbBooking?.hotel?.code || booking.hotelBooking?.hotelCode || 'N/A'}
+                        </strong>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        <span className="text-slate-400 block text-[10px] uppercase">Booking Type</span>
+                        <strong className="text-slate-900">{summary.typeLabel}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px] uppercase">Supplier Ref</span>
+                        <strong className="font-mono tabular-nums text-slate-900">{supplierRef || 'Not issued'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px] uppercase">Status</span>
+                        <strong className="text-emerald-700">{statusConfig.label}</strong>
+                      </div>
+                    </>
+                  )}
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase">Auto-Cancel</span>
+                    <strong className="text-rose-700 tabular-nums">
+                      {booking.autoCancelAt
+                        ? new Date(booking.autoCancelAt).toLocaleString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })
+                        : 'N/A'}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                  <span className="text-slate-500">
+                    24h Warning:{' '}
+                    <strong className={booking.autoCancelWarningSentAt ? 'text-emerald-700' : 'text-slate-700'}>
+                      {booking.autoCancelWarningSentAt
+                        ? new Date(booking.autoCancelWarningSentAt).toLocaleString()
+                        : 'Not sent'}
+                    </strong>
+                  </span>
+                  <span className="text-slate-500">
+                    2h Final Reminder:{' '}
+                    <strong className={booking.autoCancelUrgentWarningSentAt ? 'text-amber-700' : 'text-slate-700'}>
+                      {booking.autoCancelUrgentWarningSentAt
+                        ? new Date(booking.autoCancelUrgentWarningSentAt).toLocaleString()
+                        : 'Not sent'}
+                    </strong>
+                  </span>
+                  {hbBooking?.holder && (
+                    <span className="text-slate-500">
+                      Holder: <strong className="text-slate-800">{hbBooking.holder.name} {hbBooking.holder.surname}</strong>
+                    </span>
+                  )}
+                  {isHotel && booking.hotelBooking?.hotelConfirmationNumber && (
+                    <span className="text-slate-500">
+                      HCN: <strong className="font-mono text-emerald-700">{booking.hotelBooking.hotelConfirmationNumber}</strong>
+                      {booking.hotelBooking?.hcnSentAt && (
+                        <span className="text-slate-400"> (sent {new Date(booking.hotelBooking.hcnSentAt).toLocaleDateString()})</span>
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    {/* Left: Raw Supplier Deadline & Tiers */}
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-900 block">
+                        Supplier Raw Policy (Admin Only)
+                      </span>
+                      <div className="text-[11px] text-slate-700">
+                        <span className="text-slate-500">PKT:</span>{' '}
+                        <strong className="tabular-nums">{cancellationDeadline ? formatFullDateTime(cancellationDeadline) : 'NRF / None'}</strong>
+                      </div>
+                      {cancellationDeadline && (
+                        <div className="text-[10px] font-mono text-slate-500 break-all">
+                          ISO: {String(cancellationDeadline)}
+                        </div>
+                      )}
+                      {(rawSupplierPolicies.length > 0 ? rawSupplierPolicies : cancellationPolicies).length > 0 ? (
+                        <div className="space-y-1 pt-1 border-t border-amber-200/60">
+                          {(rawSupplierPolicies.length > 0 ? rawSupplierPolicies : cancellationPolicies).map((p, idx) => (
+                            <div key={idx} className="flex justify-between gap-2 text-[11px] tabular-nums">
+                              <span className="text-slate-600">From: {formatFullDateTime(p.from)}</span>
+                              <span className="font-bold text-amber-900 shrink-0">
+                                {(p.currency || pricing.supplierCurrency)} {p.amount}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-slate-500">No supplier penalty schedule stored.</p>
+                      )}
+                    </div>
+
+                    {/* Right: Customer-Shown Deadline & Manual Override */}
+                    <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-900">
+                          Customer Shown Deadline
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-white border border-blue-200 text-[9px] font-bold text-blue-700">
+                          {booking.manualCancellationOverride?.isOverridden
+                            ? 'MANUAL OVERRIDE'
+                            : (booking.cancellationBracket || 'AUTO BRACKET').replace(/_/g, ' ').toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-700">
+                        <strong className={customerDeadline && booking.isFreeCancellation !== false ? 'text-emerald-700 tabular-nums' : 'text-rose-700'}>
+                          {customerDeadline && booking.isFreeCancellation !== false
+                            ? `Free cancel until ${formatFullDateTime(customerDeadline)}`
+                            : 'Shown as Non-Refundable'}
+                        </strong>
+                      </div>
+                      {booking.autoCancelAt && (
+                        <div className="text-[11px] text-rose-700 tabular-nums">
+                          Unpaid Auto-Cancel: <strong>{formatFullDateTime(booking.autoCancelAt)}</strong>
+                        </div>
+                      )}
+
+                      {/* Manual Override Controls */}
+                      <div className="pt-2 border-t border-blue-200/60 space-y-2">
+                        <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={overrideIsFree}
+                            onChange={(e) => setOverrideIsFree(e.target.checked)}
+                            className="rounded border-slate-300"
+                          />
+                          Free Cancellation Available to Customer
+                        </label>
+                        {overrideIsFree && (
+                          <input
+                            type="datetime-local"
+                            value={overrideDeadlineLocal}
+                            onChange={(e) => setOverrideDeadlineLocal(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-[11px] bg-white border border-slate-300 rounded-md"
+                          />
+                        )}
                         <input
-                          type="checkbox"
-                          checked={overrideIsFree}
-                          onChange={(e) => setOverrideIsFree(e.target.checked)}
-                          className="rounded border-slate-300"
-                        />
-                        Free Cancellation Available to Customer
-                      </label>
-                      {overrideIsFree && (
-                        <input
-                          type="datetime-local"
-                          value={overrideDeadlineLocal}
-                          onChange={(e) => setOverrideDeadlineLocal(e.target.value)}
+                          type="text"
+                          placeholder="Override reason / note (optional)"
+                          value={overrideNote}
+                          onChange={(e) => setOverrideNote(e.target.value)}
                           className="w-full px-2.5 py-1.5 text-[11px] bg-white border border-slate-300 rounded-md"
                         />
-                      )}
-                      <input
-                        type="text"
-                        placeholder="Override reason / note (optional)"
-                        value={overrideNote}
-                        onChange={(e) => setOverrideNote(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-[11px] bg-white border border-slate-300 rounded-md"
-                      />
-                      <label className="flex items-center gap-2 text-[10px] text-slate-600 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={overrideSyncAutoCancel}
-                          onChange={(e) => setOverrideSyncAutoCancel(e.target.checked)}
-                          className="rounded border-slate-300"
-                        />
-                        Sync unpaid Auto-Cancel time to this deadline
-                      </label>
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          disabled={savingOverride}
-                          onClick={() => handleSaveCancellationOverride(false)}
-                          className="px-2.5 py-1 text-[11px] font-bold rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 cursor-pointer"
-                        >
-                          {savingOverride ? 'Saving...' : 'Save Override'}
+                        <label className="flex items-center gap-2 text-[10px] text-slate-600 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={overrideSyncAutoCancel}
+                            onChange={(e) => setOverrideSyncAutoCancel(e.target.checked)}
+                            className="rounded border-slate-300"
+                          />
+                          Sync unpaid Auto-Cancel time to this deadline
+                        </label>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={savingOverride}
+                            onClick={() => handleSaveCancellationOverride(false)}
+                            className="px-2.5 py-1 text-[11px] font-bold rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 cursor-pointer"
+                          >
+                            {savingOverride ? 'Saving...' : 'Save Override'}
                         </button>
                         {booking.manualCancellationOverride?.isOverridden && (
                           <button
@@ -859,10 +1041,14 @@ export const BookingDetailSheet = ({
                   </div>
                 </div>
               </div>
-            </div>
+              </div>
+            )}
 
-            {/* Reassign Booking to Another Customer */}
-            <div className="rounded-xl border border-slate-200 p-4 bg-slate-50/70 space-y-3">
+            {/* ── TAB 3: OWNERSHIP & AUDIT ── */}
+            {activeTab === 'audit' && (
+              <div className="space-y-4">
+                {/* Reassign Booking to Another Customer */}
+                <div className="rounded-xl border border-slate-200 p-4 bg-slate-50/70 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
                   <User className="w-3.5 h-3.5 text-blue-600" />
@@ -1003,6 +1189,35 @@ export const BookingDetailSheet = ({
                 </div>
               )}
             </div>
+
+                {/* Booking Timeline */}
+                {Array.isArray(booking.timeline) && booking.timeline.length > 0 && (
+                  <div className="rounded-xl border border-slate-200 p-4 bg-white space-y-2.5">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                      <History className="w-3.5 h-3.5 text-slate-500" />
+                      Activity Timeline
+                    </h4>
+                    <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                      {[...booking.timeline].reverse().map((ev, idx) => (
+                        <div key={ev.id || idx} className="flex items-start gap-2.5 text-xs border-l-2 border-slate-200 pl-3 py-0.5">
+                          <div className="min-w-0 flex-1">
+                            <p className="font-semibold text-slate-800">{ev.event || 'Event'}</p>
+                            {ev.description && (
+                              <p className="text-[11px] text-slate-500 leading-snug">{ev.description}</p>
+                            )}
+                            {ev.timestamp && (
+                              <p className="text-[10px] text-slate-400 tabular-nums mt-0.5">
+                                {new Date(ev.timestamp).toLocaleString()}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Right Column (4/12): Permanent Ops Sidebar */}
@@ -1158,7 +1373,7 @@ export const BookingDetailSheet = ({
                 Actions &amp; Danger Zone
               </div>
 
-              {Boolean(supplierRef) && !inactive && (
+              {isHotel && Boolean(supplierRef) && !inactive && (
                 <Button
                   type="button"
                   size="sm"

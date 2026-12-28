@@ -5,7 +5,8 @@ import {
 import { Button } from '../ui/button';
 import {
   Eye, FileText, Search, RefreshCw, Copy, Check, Send,
-  Package, Clock, AlertTriangle, XCircle, ChevronLeft, ChevronRight, CreditCard, Plus, ArrowRightLeft
+  Package, Clock, AlertTriangle, XCircle, ChevronLeft, ChevronRight, CreditCard, Plus, ArrowRightLeft,
+  Building2, Compass, Car, Layers
 } from 'lucide-react';
 import { getBookingStatusConfig, getPaymentStatusConfig } from '../../lib/stateMachines';
 import {
@@ -57,6 +58,7 @@ export const FullWidthBookingsTable = ({
 }) => {
   const [copiedId, setCopiedId] = useState(null);
   const [searchTerm, setSearchTerm] = useState(searchQuery || '');
+  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'hotel' | 'activity' | 'transfer'
 
   const isServerPaginated = typeof onPageChange === 'function';
 
@@ -84,7 +86,14 @@ export const FullWidthBookingsTable = ({
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  const filteredBookings = isServerPaginated
+  const typeCounts = {
+    all: bookings.length,
+    hotel: bookings.filter((b) => getBookingSummary(b).type === 'hotel').length,
+    activity: bookings.filter((b) => getBookingSummary(b).type === 'activity').length,
+    transfer: bookings.filter((b) => getBookingSummary(b).type === 'transfer').length,
+  };
+
+  const baseBookings = isServerPaginated
     ? bookings
     : bookings.filter((b) => {
         if (activeSubFilter === 'pay_later' && !isPayLaterPending(b)) return false;
@@ -98,6 +107,7 @@ export const FullWidthBookingsTable = ({
           const q = searchTerm.toLowerCase();
           const pnr = getBookingReference(b).toLowerCase();
           const guest = getBookingGuest(b);
+          const s = getBookingSummary(b);
           const hotel = (b.hotelBooking?.hotel?.name || b.hotelName || '').toLowerCase();
           const hcn = (b.hotelBooking?.hotelConfirmationNumber || '').toLowerCase();
           return (
@@ -105,11 +115,19 @@ export const FullWidthBookingsTable = ({
             guest.name.toLowerCase().includes(q) ||
             guest.email.toLowerCase().includes(q) ||
             hotel.includes(q) ||
-            hcn.includes(q)
+            hcn.includes(q) ||
+            (s.title || '').toLowerCase().includes(q) ||
+            (s.subtitle || '').toLowerCase().includes(q) ||
+            (s.location || '').toLowerCase().includes(q)
           );
         }
         return true;
       });
+
+  const filteredBookings =
+    typeFilter === 'all'
+      ? baseBookings
+      : baseBookings.filter((b) => getBookingSummary(b).type === typeFilter);
 
   const getTabCount = (tabId) => {
     if (counts && counts[tabId] !== undefined) return counts[tabId];
@@ -204,66 +222,99 @@ export const FullWidthBookingsTable = ({
         })}
       </div>
 
-      {/* Subtabs Bar & Search */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 bg-white p-3 rounded-xl border border-slate-200/90 shadow-2xs">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 xl:pb-0 scrollbar-none">
-          {SUB_TABS.map((tab) => {
-            const isActive = activeSubFilter === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onSubFilterChange && onSubFilterChange(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors active:scale-[0.96] flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-2xs'
-                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  className={`text-[10px] px-1.5 py-0.5 rounded-full tabular-nums ${
-                    isActive ? 'bg-blue-700 text-white' : 'bg-slate-200/80 text-slate-700'
+      {/* Subtabs Bar, Type Filter & Search */}
+      <div className="bg-white p-3 rounded-xl border border-slate-200/90 shadow-2xs space-y-2.5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 xl:pb-0 scrollbar-none">
+            {SUB_TABS.map((tab) => {
+              const isActive = activeSubFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => onSubFilterChange && onSubFilterChange(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors active:scale-[0.96] flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
                 >
-                  {getTabCount(tab.id)}
+                  <span>{tab.label}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded-full tabular-nums ${
+                      isActive ? 'bg-blue-700 text-white' : 'bg-slate-200/80 text-slate-700'
+                    }`}
+                  >
+                    {getTabCount(tab.id)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 xl:w-72">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search PNR, HCN, guest, hotel, activity, transfer..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-colors"
+              />
+            </div>
+            {onCreateBooking && (
+              <Button
+                size="sm"
+                onClick={onCreateBooking}
+                className="shrink-0 text-xs font-semibold h-8 bg-[#0f172a] hover:bg-slate-800 text-white rounded-full px-3.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" />
+                New Booking
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onRefresh}
+              disabled={loading}
+              className="shrink-0 text-xs font-semibold h-8 cursor-pointer active:scale-[0.96] transition-transform"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </Button>
+          </div>
+        </div>
+
+        {/* Service Type Quick Filter Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-slate-100">
+          {[
+            { id: 'all', label: 'All Types', icon: Layers, activeClass: 'bg-slate-900 text-white border-slate-900' },
+            { id: 'hotel', label: 'Hotels', icon: Building2, activeClass: 'bg-blue-50 text-blue-700 border-blue-200' },
+            { id: 'activity', label: 'Activities', icon: Compass, activeClass: 'bg-purple-50 text-purple-700 border-purple-200' },
+            { id: 'transfer', label: 'Transfers', icon: Car, activeClass: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
+          ].map((t) => {
+            const Icon = t.icon;
+            const isActive = typeFilter === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTypeFilter(t.id)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors active:scale-[0.96] cursor-pointer whitespace-nowrap ${
+                  isActive
+                    ? t.activeClass
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-3 h-3 shrink-0" />
+                <span>{t.label}</span>
+                <span className={`text-[10px] px-1.5 rounded-full tabular-nums ${isActive ? 'bg-black/10' : 'bg-slate-100 text-slate-600'}`}>
+                  {typeCounts[t.id]}
                 </span>
               </button>
             );
           })}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 xl:w-72">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Search PNR, HCN, guest, hotel..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-colors"
-            />
-          </div>
-          {onCreateBooking && (
-            <Button
-              size="sm"
-              onClick={onCreateBooking}
-              className="shrink-0 text-xs font-semibold h-8 bg-[#0f172a] hover:bg-slate-800 text-white rounded-full px-3.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 mr-1" />
-              New Booking
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onRefresh}
-            disabled={loading}
-            className="shrink-0 text-xs font-semibold h-8 cursor-pointer active:scale-[0.96] transition-transform"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </Button>
         </div>
       </div>
 
@@ -344,8 +395,21 @@ export const FullWidthBookingsTable = ({
                       </div>
                       <p className="text-sm font-semibold text-slate-700">No bookings match your filters</p>
                       <p className="text-xs text-slate-400">
-                        Try clearing your search term or switching status tabs.
+                        Try clearing your search term or switching status/type filters.
                       </p>
+                      {(typeFilter !== 'all' || searchTerm.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTypeFilter('all');
+                            setSearchTerm('');
+                            if (typeof onSearchChange === 'function') onSearchChange('');
+                          }}
+                          className="mt-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                        >
+                          Clear Filters
+                        </button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
@@ -457,13 +521,34 @@ export const FullWidthBookingsTable = ({
                         </span>
                       </TableCell>
 
-                      <TableCell className="px-4 py-3 max-w-[220px]">
-                        <span className="text-xs font-bold text-slate-800 block truncate">
-                          {summary.title}
-                        </span>
-                        <span className="text-[11px] text-slate-500 block truncate">
-                          {summary.subtitle}
-                        </span>
+                      <TableCell className="px-4 py-3 max-w-[230px]">
+                        <div className="flex items-start gap-2 min-w-0">
+                          <span
+                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 mt-0.5 ${
+                              summary.type === 'activity'
+                                ? 'bg-purple-50 text-purple-600'
+                                : summary.type === 'transfer'
+                                  ? 'bg-cyan-50 text-cyan-600'
+                                  : 'bg-blue-50 text-blue-600'
+                            }`}
+                          >
+                            {summary.type === 'activity' ? (
+                              <Compass className="w-3.5 h-3.5" />
+                            ) : summary.type === 'transfer' ? (
+                              <Car className="w-3.5 h-3.5" />
+                            ) : (
+                              <Building2 className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <span className="text-xs font-bold text-slate-800 block truncate">
+                              {summary.title}
+                            </span>
+                            <span className="text-[11px] text-slate-500 block truncate">
+                              {summary.subtitle}
+                            </span>
+                          </div>
+                        </div>
                       </TableCell>
 
                       <TableCell className="px-4 py-3 text-xs whitespace-nowrap tabular-nums">
