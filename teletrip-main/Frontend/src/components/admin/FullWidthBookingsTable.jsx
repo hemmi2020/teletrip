@@ -5,7 +5,7 @@ import {
 import { Button } from '../ui/button';
 import {
   Eye, FileText, Search, RefreshCw, Copy, Check, Send,
-  Package, Clock, AlertTriangle, XCircle, ChevronLeft, ChevronRight, CreditCard, Plus
+  Package, Clock, AlertTriangle, XCircle, ChevronLeft, ChevronRight, CreditCard, Plus, ArrowRightLeft
 } from 'lucide-react';
 import { getBookingStatusConfig, getPaymentStatusConfig } from '../../lib/stateMachines';
 import {
@@ -406,25 +406,46 @@ export const FullWidthBookingsTable = ({
                           </button>
                         </div>
 
-                        {isHotel ? (
-                          b.hotelBooking?.hotelConfirmationNumber ? (
-                            <span className="inline-flex items-center gap-1 mt-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold font-mono tabular-nums">
-                              HCN: {b.hotelBooking.hotelConfirmationNumber}
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          {isHotel ? (
+                            b.hotelBooking?.hotelConfirmationNumber ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold font-mono tabular-nums">
+                                HCN: {b.hotelBooking.hotelConfirmationNumber}
+                              </span>
+                            ) : !inactive && isPaid ? (
+                              <span className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
+                                HCN Pending
+                              </span>
+                            ) : null
+                          ) : (
+                            <span className={`inline-block text-[10px] px-1.5 py-0.5 rounded font-bold border ${
+                              summary.type === 'activity'
+                                ? 'bg-purple-50 text-purple-700 border-purple-200'
+                                : 'bg-cyan-50 text-cyan-700 border-cyan-200'
+                            }`}>
+                              {summary.typeLabel}
                             </span>
-                          ) : !inactive && isPaid ? (
-                            <span className="inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
-                              HCN Pending
+                          )}
+
+                          {Array.isArray(b.transferHistory) && b.transferHistory.length > 0 && (
+                            <span
+                              title={`Transferred: ${b.transferHistory[b.transferHistory.length - 1].fromUserEmail || 'Previous owner'} → ${b.transferHistory[b.transferHistory.length - 1].toUserEmail || 'New owner'}`}
+                              className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 font-semibold"
+                            >
+                              <ArrowRightLeft className="w-2.5 h-2.5" />
+                              Transferred{b.transferHistory.length > 1 ? ` (${b.transferHistory.length})` : ''}
                             </span>
-                          ) : null
-                        ) : (
-                          <span className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded font-bold border ${
-                            summary.type === 'activity'
-                              ? 'bg-purple-50 text-purple-700 border-purple-200'
-                              : 'bg-cyan-50 text-cyan-700 border-cyan-200'
-                          }`}>
-                            {summary.typeLabel}
-                          </span>
-                        )}
+                          )}
+
+                          {b.hideFromCustomerDashboard && (
+                            <span
+                              title="Unpaid non-refundable booking cancelled on payment gateway — hidden from customer, not sent to supplier"
+                              className="inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 font-semibold"
+                            >
+                              Hidden (Unpaid NRF)
+                            </span>
+                          )}
+                        </div>
                       </TableCell>
 
                       <TableCell className="px-4 py-3">

@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import HotelSearchForm from './components/HotelSearchForm';
 import { useCart } from './components/CartSystem';
 import { useCurrency } from './context/CurrencyContext';
+import { searchTransfers } from './services/transfersApi';
 import {
   MapPin, Calendar, Users, ArrowRight, AlertTriangle, SearchX, Car, Clock,
   Filter, SlidersHorizontal, ChevronDown, ChevronRight, X, ShoppingCart, CheckCircle, Plane,
@@ -15,6 +16,7 @@ import logo from './images/Telitrip-Logo.png';
 
 const TransferSearch = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const { addToCart } = useCart();
   const { formatPKR, convert, dummyDiscountPercentage = 0, getCrossoutPrice } = useCurrency();
@@ -62,31 +64,101 @@ const TransferSearch = () => {
   const [galleryImages, setGalleryImages] = useState([]);
 
   useEffect(() => {
-    const sr = sessionStorage.getItem('transferResults');
-    const ss = sessionStorage.getItem('transferSearch');
+    let active = true;
     const se = sessionStorage.getItem('transferError');
-    if (se) { setError(JSON.parse(se)); sessionStorage.removeItem('transferError'); }
-    if (sr) { try { setResults(JSON.parse(sr)); } catch { setError({ message: 'Failed to load results.' }); } }
-    // Prefer URL params over sessionStorage for searchInfo
-    if (searchParams.get('from')) {
-      setSearchInfo({
-        pickupName: searchParams.get('from'),
-        dropoffName: searchParams.get('to'),
-        fromCode: searchParams.get('fromCode'),
-        toCode: searchParams.get('toCode'),
-        fromType: searchParams.get('fromType') || 'ATLAS',
-        toType: searchParams.get('toType') || 'IATA',
-        outbound: searchParams.get('date') ? `${searchParams.get('date')}T10:00:00` : null,
-        inbound: searchParams.get('returnDate') ? `${searchParams.get('returnDate')}T10:00:00` : null,
-        tripType: searchParams.get('tripType') || 'one_way',
-        adults: parseInt(searchParams.get('adults') || '1'),
-        children: parseInt(searchParams.get('children') || '0'),
-        infants: parseInt(searchParams.get('infants') || '0'),
-      });
-    } else if (ss) {
-      try { setSearchInfo(JSON.parse(ss)); } catch { /* ignore invalid json */ }
+    if (se) {
+      try { setError(JSON.parse(se)); } catch { setError({ message: se }); }
+      sessionStorage.removeItem('transferError');
     }
-  }, [searchParams]);
+
+    const fromCode = searchParams.get('fromCode');
+    const toCode = searchParams.get('toCode');
+    const dateParam = searchParams.get('date');
+    const returnDateParam = searchParams.get('returnDate');
+    const urlTripType = searchParams.get('tripType') || 'one_way';
+    const urlInfo = searchParams.get('from')
+      ? {
+          pickupName: searchParams.get('from'),
+          dropoffName: searchParams.get('to'),
+          fromCode,
+          toCode,
+          fromType: (searchParams.get('fromType') || 'ATLAS').toUpperCase(),
+          toType: (searchParams.get('toType') || 'IATA').toUpperCase(),
+          outbound: dateParam ? `${dateParam}T10:00:00` : null,
+          inbound: urlTripType === 'round_trip' && returnDateParam ? `${returnDateParam}T10:00:00` : null,
+          tripType: urlTripType,
+          adults: parseInt(searchParams.get('adults') || '1', 10),
+          children: parseInt(searchParams.get('children') || '0', 10),
+          infants: parseInt(searchParams.get('infants') || '0', 10),
+        }
+      : null;
+
+    if (urlInfo) {
+      setSearchInfo(urlInfo);
+    } else {
+      const ss = sessionStorage.getItem('transferSearch');
+      if (ss) {
+        try { setSearchInfo(JSON.parse(ss)); } catch { /* ignore invalid json */ }
+      }
+    }
+
+    // 1. Prefer router state transfers (unwrap .data if API wrapper was passed)
+    const stateTransfers = location.state?.transfers;
+    if (stateTransfers) {
+      const unwrapped = stateTransfers?.data || stateTransfers;
+      setError(null);
+      setResults(unwrapped);
+      try { sessionStorage.setItem('transferResults', JSON.stringify(unwrapped)); } catch { /* ignore */ }
+      return () => { active = false; };
+    }
+
+    // 2. Otherwise read from sessionStorage (unwrap .data if needed)
+    const sr = sessionStorage.getItem('transferResults');
+    if (sr) {
+      try {
+        const parsed = JSON.parse(sr);
+        setResults(parsed?.data || parsed);
+        return () => { active = false; };
+      } catch {
+        setError({ message: 'Failed to load results.' });
+      }
+    }
+
+    // 3. Fallback: auto-fetch from URL params on refresh or direct link
+    if (fromCode && toCode && dateParam) {
+      const fetchParams = {
+        fromType: (searchParams.get('fromType') || 'ATLAS').toUpperCase(),
+        fromCode,
+        toType: (searchParams.get('toType') || 'IATA').toUpperCase(),
+        toCode,
+        outbound: `${dateParam}T10:00:00`,
+        ...(urlTripType === 'round_trip' && returnDateParam ? { inbound: `${returnDateParam}T10:00:00` } : {}),
+        adults: parseInt(searchParams.get('adults') || '1', 10),
+        children: parseInt(searchParams.get('children') || '0', 10),
+        infants: parseInt(searchParams.get('infants') || '0', 10),
+      };
+      searchTransfers(fetchParams)
+        .then((res) => {
+          if (!active) return;
+          const unwrapped = res?.data || res;
+          setError(null);
+          setResults(unwrapped);
+          try { sessionStorage.setItem('transferResults', JSON.stringify(unwrapped)); } catch { /* ignore */ }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setError({
+            message:
+              err?.response?.data?.message ||
+              err?.response?.data?.error ||
+              err?.message ||
+              'Failed to load transfer results.',
+          });
+        });
+    }
+
+    return () => { active = false; };
+  }, [searchParams, location.state]);
 
   // Reset modal fields when transfer changes
   useEffect(() => { setFlightCode(''); setFlightTime(''); setReturnFlightCode(''); setReturnFlightTime(''); }, [selectedTransfer]);

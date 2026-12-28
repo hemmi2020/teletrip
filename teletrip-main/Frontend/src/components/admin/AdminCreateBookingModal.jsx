@@ -37,6 +37,7 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
     checkOut: '',
     adults: 2,
     children: 0,
+    infants: 0,
     roomsCount: 1,
     totalAmountPKR: '',
     paymentStatus: 'unpaid',
@@ -47,6 +48,16 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
     cancellationDeadline: '',
     specialRequests: '',
     sendEmail: true,
+    // Activity fields
+    activityDate: '',
+    modalityName: '',
+    // Transfer fields
+    vehicleName: '',
+    transferType: 'PRIVATE',
+    pickupLocation: '',
+    dropoffLocation: '',
+    pickupDate: '',
+    pickupTime: '10:00',
   });
 
   useEffect(() => {
@@ -108,7 +119,10 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
       showToast?.('Please select or create a customer first', 'error');
       return;
     }
-    if (!form.hotelName.trim() || !form.totalAmountPKR || Number(form.totalAmountPKR) <= 0) {
+    const serviceTitle = form.bookingType === 'transfer'
+      ? (form.vehicleName.trim() || form.hotelName.trim())
+      : form.hotelName.trim();
+    if (!serviceTitle || !form.totalAmountPKR || Number(form.totalAmountPKR) <= 0) {
       showToast?.('Enter a property/service name and valid PKR amount', 'error');
       return;
     }
@@ -117,6 +131,7 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
       const res = await AdminDashboardAPI.createManualBooking({
         userId: selectedUser._id,
         ...form,
+        hotelName: serviceTitle,
         totalAmountPKR: Number(form.totalAmountPKR),
       });
       if (res?.success) {
@@ -332,32 +347,278 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
                     className="w-full px-3 py-2 text-xs rounded-xl"
                   >
                     <option value="hotel">Hotel</option>
-                    <option value="transfer">Transfer</option>
                     <option value="activity">Activity</option>
+                    <option value="transfer">Transfer</option>
                     <option value="package">Package</option>
                   </select>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Property / Service Name *</label>
-                  <input
-                    type="text"
-                    value={form.hotelName}
-                    onChange={(e) => setForm((p) => ({ ...p, hotelName: e.target.value }))}
-                    placeholder="e.g. Landmark Grand Hotel"
-                    className="w-full px-3 py-2 text-xs rounded-xl"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Destination / City</label>
-                  <input
-                    type="text"
-                    value={form.destination}
-                    onChange={(e) => setForm((p) => ({ ...p, destination: e.target.value }))}
-                    placeholder="e.g. Dubai"
-                    className="w-full px-3 py-2 text-xs rounded-xl"
-                  />
-                </div>
+
+                {form.bookingType === 'transfer' ? (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Vehicle / Service Name *</label>
+                    <input
+                      type="text"
+                      value={form.vehicleName}
+                      onChange={(e) => setForm((p) => ({ ...p, vehicleName: e.target.value, hotelName: e.target.value }))}
+                      placeholder="e.g. Private Sedan / Executive Van"
+                      className="w-full px-3 py-2 text-xs rounded-xl"
+                      required
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      {form.bookingType === 'activity' ? 'Activity / Experience Name *' : 'Property / Service Name *'}
+                    </label>
+                    <input
+                      type="text"
+                      value={form.hotelName}
+                      onChange={(e) => setForm((p) => ({ ...p, hotelName: e.target.value }))}
+                      placeholder={form.bookingType === 'activity' ? 'e.g. Desert Safari Dubai' : 'e.g. Landmark Grand Hotel'}
+                      className="w-full px-3 py-2 text-xs rounded-xl"
+                      required
+                    />
+                  </div>
+                )}
+
+                {form.bookingType === 'activity' && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Destination / City</label>
+                      <input
+                        type="text"
+                        value={form.destination}
+                        onChange={(e) => setForm((p) => ({ ...p, destination: e.target.value }))}
+                        placeholder="e.g. Dubai"
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Modality / Option Name</label>
+                      <input
+                        type="text"
+                        value={form.modalityName}
+                        onChange={(e) => setForm((p) => ({ ...p, modalityName: e.target.value }))}
+                        placeholder="e.g. Evening Tour with BBQ Dinner"
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Activity Date</label>
+                      <input
+                        type="date"
+                        value={form.activityDate}
+                        onChange={(e) => setForm((p) => ({ ...p, activityDate: e.target.value }))}
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Adults</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={form.adults}
+                          onChange={(e) => setForm((p) => ({ ...p, adults: Math.max(1, Number(e.target.value) || 1) }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Children</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={form.children}
+                          onChange={(e) => setForm((p) => ({ ...p, children: Math.max(0, Number(e.target.value) || 0) }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {form.bookingType === 'transfer' && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Transfer Type</label>
+                      <select
+                        value={form.transferType}
+                        onChange={(e) => setForm((p) => ({ ...p, transferType: e.target.value }))}
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      >
+                        <option value="PRIVATE">Private</option>
+                        <option value="SHARED">Shared</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Pickup Location</label>
+                      <input
+                        type="text"
+                        value={form.pickupLocation}
+                        onChange={(e) => setForm((p) => ({ ...p, pickupLocation: e.target.value }))}
+                        placeholder="e.g. DXB Airport Terminal 3"
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Drop-off Location</label>
+                      <input
+                        type="text"
+                        value={form.dropoffLocation}
+                        onChange={(e) => setForm((p) => ({ ...p, dropoffLocation: e.target.value }))}
+                        placeholder="e.g. Atlantis, The Palm"
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Pickup Date</label>
+                        <input
+                          type="date"
+                          value={form.pickupDate}
+                          onChange={(e) => setForm((p) => ({ ...p, pickupDate: e.target.value }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Pickup Time</label>
+                        <input
+                          type="time"
+                          value={form.pickupTime}
+                          onChange={(e) => setForm((p) => ({ ...p, pickupTime: e.target.value }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Adults</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={form.adults}
+                          onChange={(e) => setForm((p) => ({ ...p, adults: Math.max(1, Number(e.target.value) || 1) }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Children</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={form.children}
+                          onChange={(e) => setForm((p) => ({ ...p, children: Math.max(0, Number(e.target.value) || 0) }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Infants</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={form.infants}
+                          onChange={(e) => setForm((p) => ({ ...p, infants: Math.max(0, Number(e.target.value) || 0) }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {(form.bookingType === 'hotel' || form.bookingType === 'package') && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Destination / City</label>
+                      <input
+                        type="text"
+                        value={form.destination}
+                        onChange={(e) => setForm((p) => ({ ...p, destination: e.target.value }))}
+                        placeholder="e.g. Dubai"
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Check-In Date</label>
+                      <input
+                        type="date"
+                        value={form.checkIn}
+                        onChange={(e) => setForm((p) => ({ ...p, checkIn: e.target.value }))}
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Check-Out Date</label>
+                      <input
+                        type="date"
+                        value={form.checkOut}
+                        onChange={(e) => setForm((p) => ({ ...p, checkOut: e.target.value }))}
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Room / Service Detail</label>
+                      <input
+                        type="text"
+                        value={form.roomName}
+                        onChange={(e) => setForm((p) => ({ ...p, roomName: e.target.value }))}
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">Board Basis</label>
+                      <input
+                        type="text"
+                        value={form.boardName}
+                        onChange={(e) => setForm((p) => ({ ...p, boardName: e.target.value }))}
+                        placeholder="Room Only / Bed & Breakfast"
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Adults</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={form.adults}
+                          onChange={(e) => setForm((p) => ({ ...p, adults: Math.max(1, Number(e.target.value) || 1) }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Children</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={form.children}
+                          onChange={(e) => setForm((p) => ({ ...p, children: Math.max(0, Number(e.target.value) || 0) }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Rooms</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={form.roomsCount}
+                          onChange={(e) => setForm((p) => ({ ...p, roomsCount: Math.max(1, Number(e.target.value) || 1) }))}
+                          className="w-full px-3 py-2 text-xs rounded-xl tabular-nums"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">HCN (Admin Only)</label>
+                      <input
+                        type="text"
+                        value={form.hotelConfirmationNumber}
+                        onChange={(e) => setForm((p) => ({ ...p, hotelConfirmationNumber: e.target.value }))}
+                        placeholder="Optional Hotel Confirmation No."
+                        className="w-full px-3 py-2 text-xs rounded-xl"
+                      />
+                    </div>
+                  </>
+                )}
+
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">Total Retail Price (PKR) *</label>
                   <input
@@ -371,59 +632,12 @@ export const AdminCreateBookingModal = ({ open, onOpenChange, onCreated, showToa
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Check-In Date</label>
-                  <input
-                    type="date"
-                    value={form.checkIn}
-                    onChange={(e) => setForm((p) => ({ ...p, checkIn: e.target.value }))}
-                    className="w-full px-3 py-2 text-xs rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Check-Out Date</label>
-                  <input
-                    type="date"
-                    value={form.checkOut}
-                    onChange={(e) => setForm((p) => ({ ...p, checkOut: e.target.value }))}
-                    className="w-full px-3 py-2 text-xs rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Room / Service Detail</label>
-                  <input
-                    type="text"
-                    value={form.roomName}
-                    onChange={(e) => setForm((p) => ({ ...p, roomName: e.target.value }))}
-                    className="w-full px-3 py-2 text-xs rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Board Basis</label>
-                  <input
-                    type="text"
-                    value={form.boardName}
-                    onChange={(e) => setForm((p) => ({ ...p, boardName: e.target.value }))}
-                    placeholder="Room Only / Bed & Breakfast"
-                    className="w-full px-3 py-2 text-xs rounded-xl"
-                  />
-                </div>
-                <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">Supplier Reference</label>
                   <input
                     type="text"
                     value={form.supplierReference}
                     onChange={(e) => setForm((p) => ({ ...p, supplierReference: e.target.value }))}
                     placeholder="Optional (auto-generated if blank)"
-                    className="w-full px-3 py-2 text-xs rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">HCN (Admin Only)</label>
-                  <input
-                    type="text"
-                    value={form.hotelConfirmationNumber}
-                    onChange={(e) => setForm((p) => ({ ...p, hotelConfirmationNumber: e.target.value }))}
-                    placeholder="Optional Hotel Confirmation No."
                     className="w-full px-3 py-2 text-xs rounded-xl"
                   />
                 </div>

@@ -579,6 +579,7 @@ export default function HotelSearchForm({
         if (onSearch) onSearch();
         navigate(`/hotel-search-results?${params.toString()}`);
       } else if (activeTab === 'transfers') {
+        setTransferError(null);
         const fromLoc = selectedPickup;
         const toLoc = selectedDropoff;
 
@@ -587,28 +588,51 @@ export default function HotelSearchForm({
           return;
         }
 
+        const fromType = String(fromLoc.type || 'ATLAS').trim().toUpperCase();
+        const toType = String(toLoc.type || 'IATA').trim().toUpperCase();
+        const fromCode = String(fromLoc.code || fromLoc.id || '').trim();
+        const toCode = String(toLoc.code || toLoc.id || '').trim();
+
         const searchParams = {
-          fromType: fromLoc.type || 'ATLAS',
-          fromCode: fromLoc.code || fromLoc.id,
-          toType: toLoc.type || 'IATA',
-          toCode: toLoc.code || toLoc.id,
+          fromType,
+          fromCode,
+          toType,
+          toCode,
           outbound: `${format(transferDateRange[0].startDate, 'yyyy-MM-dd')}T${transferTime}:00`,
-          inbound: tripType === 'round_trip' ? `${format(transferDateRange[0].endDate, 'yyyy-MM-dd')}T${returnTime}:00` : null,
+          ...(tripType === 'round_trip' && transferDateRange[0].endDate
+            ? { inbound: `${format(transferDateRange[0].endDate, 'yyyy-MM-dd')}T${returnTime}:00` }
+            : {}),
           adults: transferAdults,
           children: transferChildren,
           infants: transferInfants,
         };
 
         const results = await searchTransfers(searchParams);
+        const transferData = results?.data || results;
+        const savedSearchInfo = {
+          ...searchParams,
+          pickupName: fromLoc.name,
+          dropoffName: toLoc.name,
+          tripType,
+        };
+
+        try {
+          sessionStorage.removeItem('transferError');
+          sessionStorage.setItem('transferResults', JSON.stringify(transferData));
+          sessionStorage.setItem('transferSearch', JSON.stringify(savedSearchInfo));
+        } catch {
+          // ignore storage quota errors
+        }
+
         const params = new URLSearchParams({
           from: fromLoc.name,
           to: toLoc.name,
-          fromCode: fromLoc.code || fromLoc.id,
-          toCode: toLoc.code || toLoc.id,
-          fromType: fromLoc.type || 'ATLAS',
-          toType: toLoc.type || 'IATA',
+          fromCode,
+          toCode,
+          fromType,
+          toType,
           date: format(transferDateRange[0].startDate, 'yyyy-MM-dd'),
-          returnDate: tripType === 'round_trip' ? format(transferDateRange[0].endDate, 'yyyy-MM-dd') : '',
+          returnDate: tripType === 'round_trip' && transferDateRange[0].endDate ? format(transferDateRange[0].endDate, 'yyyy-MM-dd') : '',
           tripType,
           adults: String(transferAdults),
           children: String(transferChildren),
@@ -616,7 +640,7 @@ export default function HotelSearchForm({
         });
 
         if (onSearch) onSearch();
-        navigate(`/transfers?${params.toString()}`, { state: { transfers: results, searchParams } });
+        navigate(`/transfers?${params.toString()}`, { state: { transfers: transferData, searchParams: savedSearchInfo } });
       } else if (activeTab === 'experiences') {
         const dest = selectedExperienceLocation?.city || experienceQuery.trim() || 'Dubai';
         const params = new URLSearchParams({
@@ -632,6 +656,14 @@ export default function HotelSearchForm({
       }
     } catch (err) {
       console.error('Search submission error:', err);
+      if (activeTab === 'transfers') {
+        const msg =
+          err?.response?.data?.message ||
+          err?.response?.data?.error ||
+          err?.message ||
+          'Transfer search failed. Please try again.';
+        setTransferError(msg);
+      }
     } finally {
       setIsSubmitting(false);
     }

@@ -2858,6 +2858,7 @@ const createManualBooking = asyncErrorHandler(async (req, res) => {
     checkOut,
     adults = 2,
     children = 0,
+    infants = 0,
     roomsCount = 1,
     totalAmountPKR,
     paymentStatus = 'unpaid',
@@ -2868,7 +2869,17 @@ const createManualBooking = asyncErrorHandler(async (req, res) => {
     isFreeCancellation = false,
     specialRequests = '',
     guestInfo = {},
-    sendEmail = true
+    sendEmail = true,
+    // Activity-specific fields
+    activityDate,
+    modalityName = '',
+    // Transfer-specific fields
+    pickupLocation = '',
+    dropoffLocation = '',
+    pickupDate,
+    pickupTime = '10:00',
+    vehicleName = '',
+    transferType = 'PRIVATE'
   } = req.body || {};
 
   if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
@@ -2878,29 +2889,109 @@ const createManualBooking = asyncErrorHandler(async (req, res) => {
   if (!targetUser) {
     return ApiResponse.error(res, 'Target customer account not found', 404);
   }
-  const cleanHotel = String(hotelName || '').trim();
+  const normalizedType = ['hotel', 'transfer', 'activity', 'flight', 'package'].includes(bookingType)
+    ? bookingType
+    : 'hotel';
+  const cleanTitle = String(hotelName || vehicleName || '').trim();
   const parsedAmount = Math.round(parseFloat(totalAmountPKR || 0));
-  if (!cleanHotel || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+  if (!cleanTitle || !Number.isFinite(parsedAmount) || parsedAmount <= 0) {
     return ApiResponse.error(res, 'Service/Hotel name and positive PKR amount are required', 400);
   }
 
-  const checkInDate = checkIn ? new Date(checkIn) : new Date();
-  const checkOutDate = checkOut ? new Date(checkOut) : new Date(checkInDate.getTime() + 86400000);
-  const nights = Math.max(1, Math.ceil((checkOutDate - checkInDate) / (1000 * 60 * 60 * 24)));
-  const isPaid = paymentStatus === 'paid';
-  const ref = String(supplierReference || '').trim() || `TT-MNL-${Date.now().toString().slice(-6)}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+  const refPrefix = normalizedType === 'activity' ? 'TT-ACT' : normalizedType === 'transfer' ? 'TT-TRF' : 'TT-MNL';
+  const ref = String(supplierReference || '').trim() || `${refPrefix}-${Date.now().toString().slice(-6)}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
 
   const primaryFirst = guestInfo.firstName || targetUser.fullname?.firstname || 'Guest';
   const primaryLast = guestInfo.lastName || targetUser.fullname?.lastname || '';
   const primaryEmail = guestInfo.email || targetUser.email;
   const primaryPhone = guestInfo.phone || targetUser.phone || '';
+  const adultsNum = Math.max(1, parseInt(adults, 10) || 1);
+  const childrenNum = Math.max(0, parseInt(children, 10) || 0);
+  const infantsNum = Math.max(0, parseInt(infants, 10) || 0);
+  const isPaid = paymentStatus === 'paid';
+
+  let departureDate = checkIn ? new Date(checkIn) : new Date();
+  let returnDate = checkOut ? new Date(checkOut) : new Date(departureDate.getTime() + 86400000);
+  let duration = Math.max(1, Math.ceil((returnDate - departureDate) / (1000 * 60 * 60 * 24)));
+
+  const typePayload = {};
+  if (normalizedType === 'activity') {
+    const actDate = activityDate ? new Date(activityDate) : departureDate;
+    departureDate = actDate;
+    returnDate = actDate;
+    duration = 1;
+    const paxes = [];
+    for (let i = 0; i < adultsNum; i++) {
+      paxes.push({ type: 'ADULT', name: i === 0 ? primaryFirst : `Adult ${i + 1}`, surname: i === 0 ? primaryLast : 'Guest', age: 30 });
+    }
+    for (let i = 0; i < childrenNum; i++) {
+      paxes.push({ type: 'CHILD', name: `Child ${i + 1}`, surname: primaryLast || 'Guest', age: 8 });
+    }
+    typePayload.activityBooking = {
+      activityName: cleanTitle,
+      modalityName: String(modalityName || roomName || 'Standard Ticket').trim(),
+      destination,
+      fromDate: actDate,
+      toDate: actDate,
+      paxes,
+      confirmationNumber: String(supplierReference || '').trim() || null,
+      currency: 'PKR',
+      totalAmount: parsedAmount
+    };
+  } else if (normalizedType === 'transfer') {
+    const pDate = pickupDate ? new Date(pickupDate) : departureDate;
+    departureDate = pDate;
+    returnDate = pDate;
+    duration = 1;
+    typePayload.transferBooking = {
+      holder: {
+        name: primaryFirst,
+        surname: primaryLast,
+        email: primaryEmail,
+        phone: primaryPhone
+      },
+      transfers: [{
+        transferType: String(transferType || 'PRIVATE').toUpperCase(),
+        vehicle: String(vehicleName || cleanTitle).trim(),
+        pickupDate: pDate,
+        pickupTime: String(pickupTime || '10:00').trim(),
+        pickupLocation: { description: String(pickupLocation || destination || '').trim() },
+        dropoffLocation: { description: String(dropoffLocation || '').trim() }
+      }],
+      clientReference: ref,
+      confirmationNumber: String(supplierReference || '').trim() || null
+    };
+  } else {
+    typePayload.hotelBooking = {
+      hotelName: cleanTitle,
+      destinationName: destination,
+      checkIn: departureDate,
+      checkOut: returnDate,
+      nights: duration,
+      confirmationNumber: String(supplierReference || '').trim() || null,
+      hotelConfirmationNumber: String(hotelConfirmationNumber || '').trim() || null,
+      currency: 'PKR',
+      remark: specialRequests || null,
+      hotelAddress: { city: destination, fullAddress: destination },
+      rooms: Array.from({ length: Math.max(1, parseInt(roomsCount, 10) || 1) }).map((_, idx) => ({
+        roomName: roomName || `Room ${idx + 1}`,
+        boardName: boardName || 'Room Only',
+        adults: adultsNum,
+        children: childrenNum,
+        sellingPrice: Math.round(parsedAmount / Math.max(1, parseInt(roomsCount, 10) || 1)),
+        netPrice: Math.round(parsedAmount / Math.max(1, parseInt(roomsCount, 10) || 1)),
+        paymentType: isPaid ? 'AT_WEB' : 'AT_HOTEL',
+        rateClass: isFreeCancellation ? 'NOR' : 'NRF'
+      }))
+    };
+  }
 
   const booking = await bookingModel.create({
     user: targetUser._id,
     createdByAdmin: req.user._id || req.user.id,
     assignedByAdmin: req.user._id || req.user.id,
     bookingSource: 'admin_manual',
-    bookingType: ['hotel', 'transfer', 'activity', 'flight', 'package'].includes(bookingType) ? bookingType : 'hotel',
+    bookingType: normalizedType,
     bookingReference: ref,
     status: isPaid ? 'confirmed' : 'pending',
     confirmedAt: isPaid ? new Date() : undefined,
@@ -2921,28 +3012,7 @@ const createManualBooking = asyncErrorHandler(async (req, res) => {
       totalPKR: parsedAmount,
       conversionDate: new Date()
     },
-    hotelBooking: {
-      hotelName: cleanHotel,
-      destinationName: destination,
-      checkIn: checkInDate,
-      checkOut: checkOutDate,
-      nights,
-      confirmationNumber: String(supplierReference || '').trim() || null,
-      hotelConfirmationNumber: String(hotelConfirmationNumber || '').trim() || null,
-      currency: 'PKR',
-      remark: specialRequests || null,
-      hotelAddress: { city: destination, fullAddress: destination },
-      rooms: Array.from({ length: Math.max(1, parseInt(roomsCount, 10) || 1) }).map((_, idx) => ({
-        roomName: roomName || `Room ${idx + 1}`,
-        boardName: boardName || 'Room Only',
-        adults: Math.max(1, parseInt(adults, 10) || 2),
-        children: Math.max(0, parseInt(children, 10) || 0),
-        sellingPrice: Math.round(parsedAmount / Math.max(1, parseInt(roomsCount, 10) || 1)),
-        netPrice: Math.round(parsedAmount / Math.max(1, parseInt(roomsCount, 10) || 1)),
-        paymentType: isPaid ? 'AT_WEB' : 'AT_HOTEL',
-        rateClass: isFreeCancellation ? 'NOR' : 'NRF'
-      }))
-    },
+    ...typePayload,
     guestInfo: {
       primaryGuest: {
         firstName: primaryFirst,
@@ -2951,10 +3021,11 @@ const createManualBooking = asyncErrorHandler(async (req, res) => {
         phone: primaryPhone
       },
       totalGuests: {
-        adults: Math.max(1, parseInt(adults, 10) || 2),
-        children: Math.max(0, parseInt(children, 10) || 0),
-        infants: 0
-      }
+        adults: adultsNum,
+        children: childrenNum,
+        infants: infantsNum
+      },
+      specialRequests: specialRequests || undefined
     },
     payment: {
       method: paymentMethod || 'pay_on_site',
@@ -2963,9 +3034,9 @@ const createManualBooking = asyncErrorHandler(async (req, res) => {
       ...(isPaid ? { paidAt: new Date() } : {})
     },
     travelDates: {
-      departureDate: checkInDate,
-      returnDate: checkOutDate,
-      duration: nights
+      departureDate,
+      returnDate,
+      duration
     },
     source: { platform: 'admin' }
   });
@@ -2976,7 +3047,7 @@ const createManualBooking = asyncErrorHandler(async (req, res) => {
       action: 'booking_created_manual',
       targetType: 'booking',
       targetId: booking._id,
-      details: `Created manual booking ${booking.bookingReference} (${cleanHotel}) for ${targetUser.email} — PKR ${parsedAmount.toLocaleString()} (${isPaid ? 'paid' : 'unpaid'})`
+      details: `Created manual ${normalizedType} booking ${booking.bookingReference} (${cleanTitle}) for ${targetUser.email} — PKR ${parsedAmount.toLocaleString()} (${isPaid ? 'paid' : 'unpaid'})`
     });
   } catch { /* non-blocking */ }
 
@@ -2987,13 +3058,13 @@ const createManualBooking = asyncErrorHandler(async (req, res) => {
     emailService.sendEmail({
       to: targetUser.email,
       subject: isPaid
-        ? `Booking Confirmed: ${booking.bookingReference} — ${cleanHotel}`
+        ? `Booking Confirmed: ${booking.bookingReference} — ${cleanTitle}`
         : `Booking Reserved: ${booking.bookingReference} — Payment Pending`,
       html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a">
         <h2 style="margin-bottom:8px">${isPaid ? 'Your Booking Is Confirmed' : 'Your Booking Has Been Reserved'}</h2>
-        <p>Hi ${primaryFirst}, our Telitrip team has added a booking to your account:</p>
+        <p>Hi ${primaryFirst}, our Telitrip team has added a ${normalizedType} booking to your account:</p>
         <p><strong>Reference:</strong> ${booking.bookingReference}<br/>
-        <strong>Property / Service:</strong> ${cleanHotel}<br/>
+        <strong>Property / Service:</strong> ${cleanTitle}<br/>
         <strong>Total Amount:</strong> PKR ${parsedAmount.toLocaleString()}<br/>
         <strong>Status:</strong> ${isPaid ? 'Confirmed & Paid' : 'Pending Payment'}</p>
         <p><a href="${actionUrl}" style="display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:999px;font-weight:bold">${actionLabel}</a></p>
@@ -3012,48 +3083,103 @@ const assignBookingToUser = asyncErrorHandler(async (req, res) => {
     return ApiResponse.error(res, 'Valid bookingId and userId are required', 400);
   }
 
-  const [booking, targetUser] = await Promise.all([
-    bookingModel.findById(bookingId),
-    userModel.findById(userId)
+  const adminId = req.user._id || req.user.id;
+  const booking = await bookingModel.findById(bookingId);
+  if (!booking) return ApiResponse.error(res, 'Booking not found', 404);
+
+  const [prevUser, targetUser, adminUser] = await Promise.all([
+    booking.user ? userModel.findById(booking.user).select('fullname email').lean() : Promise.resolve(null),
+    userModel.findById(userId),
+    adminId && mongoose.Types.ObjectId.isValid(adminId)
+      ? userModel.findById(adminId).select('fullname email').lean()
+      : Promise.resolve(null)
   ]);
 
-  if (!booking) return ApiResponse.error(res, 'Booking not found', 404);
   if (!targetUser) return ApiResponse.error(res, 'Target user not found', 404);
 
-  const prevUserId = booking.user;
+  const formatUserName = (u, fallback = 'Customer') => {
+    const full = `${u?.fullname?.firstname || ''} ${u?.fullname?.lastname || ''}`.trim();
+    return full || u?.email || fallback;
+  };
+
+  const fromName = formatUserName(prevUser, 'Previous Owner');
+  const fromEmail = prevUser?.email || '';
+  const toName = formatUserName(targetUser, 'Customer');
+  const toEmail = targetUser.email || '';
+  const adminName = formatUserName(adminUser, req.user?.email || 'Admin');
+  const adminEmail = adminUser?.email || req.user?.email || '';
+  const cleanNote = String(note || '').trim();
+  const transferredAt = new Date();
+
+  const transferEntry = {
+    fromUser: booking.user || null,
+    fromUserEmail: fromEmail,
+    fromUserName: fromName,
+    toUser: targetUser._id,
+    toUserEmail: toEmail,
+    toUserName: toName,
+    transferredBy: adminId || null,
+    transferredByEmail: adminEmail,
+    transferredByName: adminName,
+    note: cleanNote,
+    notifiedCustomer: Boolean(sendEmail),
+    transferredAt
+  };
+
   booking.user = targetUser._id;
-  booking.assignedByAdmin = req.user._id || req.user.id;
+  booking.assignedByAdmin = adminId;
+  booking.transferHistory = Array.isArray(booking.transferHistory) ? booking.transferHistory : [];
+  booking.transferHistory.push(transferEntry);
+  booking.timeline = Array.isArray(booking.timeline) ? booking.timeline : [];
+  booking.timeline.push({
+    id: Date.now(),
+    event: 'Booking Transferred',
+    description: `Transferred from ${fromEmail || fromName} to ${toEmail || toName} by ${adminName}${cleanNote ? ` — Note: ${cleanNote}` : ''}`,
+    timestamp: transferredAt,
+    type: 'admin',
+    icon: 'repeat'
+  });
   await booking.save();
 
   // Keep linked payments aligned with reassigned user
   await Payment.updateMany({ bookingId: booking._id }, { $set: { userId: targetUser._id } }).catch(() => {});
 
+  const serviceLabel =
+    booking.bookingType === 'activity'
+      ? (booking.activityBooking?.activityName || 'Activity Booking')
+      : booking.bookingType === 'transfer'
+        ? (booking.transferBooking?.transfers?.[0]?.vehicle || 'Transfer Booking')
+        : (booking.hotelBooking?.hotelName || 'Your Telitrip Booking');
+
   try {
     await AdminActivity.create({
-      adminId: req.user._id || req.user.id,
+      adminId,
       action: 'booking_reassigned',
       targetType: 'booking',
       targetId: booking._id,
-      details: `Reassigned booking ${booking.bookingReference} from ${prevUserId} to ${targetUser.email}${note ? ` — ${note}` : ''}`
+      details: `Reassigned ${booking.bookingType || 'hotel'} booking ${booking.bookingReference} (${serviceLabel}) from ${fromEmail || booking.user} to ${toEmail}${cleanNote ? ` — ${cleanNote}` : ''}`
     });
   } catch { /* non-blocking */ }
 
   if (sendEmail) {
     const baseFrontend = (process.env.FRONTEND_URL || 'https://www.telitrip.com').replace(/\/+$/, '');
-    const hotelLabel = booking.hotelBooking?.hotelName || 'Your Telitrip Booking';
     emailService.sendEmail({
       to: targetUser.email,
       subject: `Booking Linked to Your Account: ${booking.bookingReference}`,
       html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a">
         <h2 style="margin-bottom:8px">Booking Assigned to Your Dashboard</h2>
-        <p>Hi ${targetUser.fullname?.firstname || 'Customer'}, booking <strong>${booking.bookingReference}</strong> (${hotelLabel}) has been linked to your Telitrip account.</p>
-        ${note ? `<p><strong>Note:</strong> ${note}</p>` : ''}
+        <p>Hi ${targetUser.fullname?.firstname || 'Customer'}, booking <strong>${booking.bookingReference}</strong> (${serviceLabel}) has been linked to your Telitrip account.</p>
+        ${cleanNote ? `<p><strong>Note:</strong> ${cleanNote}</p>` : ''}
         <p><a href="${baseFrontend}/account" style="display:inline-block;padding:10px 20px;background:#0f172a;color:#fff;text-decoration:none;border-radius:999px;font-weight:bold">Open My Bookings</a></p>
       </div>`
     }).catch((err) => console.warn('[AssignBooking] Customer email warning:', err.message));
   }
 
-  return ApiResponse.success(res, booking, `Booking assigned to ${targetUser.email}`);
+  const populatedBooking = await bookingModel
+    .findById(booking._id)
+    .populate('user', 'fullname email phone isEmailVerified bookingRestrictions');
+
+  return ApiResponse.success(res, populatedBooking || booking, `Booking assigned to ${targetUser.email}`);
 });
 
 module.exports = {

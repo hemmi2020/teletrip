@@ -64,6 +64,32 @@ const bookingSchema = new mongoose.Schema({
     enum: ['customer_web', 'admin_on_behalf', 'admin_manual'],
     default: 'customer_web'
   },
+
+  transferHistory: [{
+    fromUser: { type: mongoose.Schema.Types.ObjectId, ref: 'user' },
+    fromUserEmail: String,
+    fromUserName: String,
+    toUser: { type: mongoose.Schema.Types.ObjectId, ref: 'user' },
+    toUserEmail: String,
+    toUserName: String,
+    transferredBy: { type: mongoose.Schema.Types.ObjectId, ref: 'user' },
+    transferredByEmail: String,
+    transferredByName: String,
+    note: String,
+    notifiedCustomer: { type: Boolean, default: true },
+    transferredAt: { type: Date, default: Date.now }
+  }],
+
+  hideFromCustomerDashboard: {
+    type: Boolean,
+    default: false,
+    index: true
+  },
+
+  paymentCancelledAt: {
+    type: Date,
+    default: null
+  },
   
   bookingType: {
     type: String,

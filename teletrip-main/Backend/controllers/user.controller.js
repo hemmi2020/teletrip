@@ -386,7 +386,18 @@ module.exports.getUserBookings = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id || req.user.id;
   const { status, page = 1, limit = 10 } = req.query;
 
-  const query = { user: userId };
+  const query = {
+    user: userId,
+    hideFromCustomerDashboard: { $ne: true },
+    $nor: [
+      {
+        isFreeCancellation: false,
+        status: 'cancelled',
+        'payment.status': { $in: ['cancelled', 'failed', 'pending'] },
+        'payment.method': { $ne: 'pay_on_site' }
+      }
+    ]
+  };
   if (status) {
     if (!VALID_BOOKING_STATUSES.includes(status)) {
       return ApiResponse.badRequest(res, 'Invalid booking status filter');
@@ -427,7 +438,16 @@ module.exports.getBookingDetails = asyncErrorHandler(async (req, res) => {
 
   const booking = await bookingModel.findOne({
     $or: orConditions,
-    user: userId
+    user: userId,
+    hideFromCustomerDashboard: { $ne: true },
+    $nor: [
+      {
+        isFreeCancellation: false,
+        status: 'cancelled',
+        'payment.status': { $in: ['cancelled', 'failed', 'pending'] },
+        'payment.method': { $ne: 'pay_on_site' }
+      }
+    ]
   });
 
   if (!booking) {
@@ -526,7 +546,16 @@ module.exports.cancelBooking = asyncErrorHandler(async (req, res) => {
 
   const booking = await bookingModel.findOne({
     $or: orConditions,
-    user: userId
+    user: userId,
+    hideFromCustomerDashboard: { $ne: true },
+    $nor: [
+      {
+        isFreeCancellation: false,
+        status: 'cancelled',
+        'payment.status': { $in: ['cancelled', 'failed', 'pending'] },
+        'payment.method': { $ne: 'pay_on_site' }
+      }
+    ]
   });
 
   if (!booking) {

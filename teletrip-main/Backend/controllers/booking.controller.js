@@ -692,7 +692,18 @@ module.exports.getUserBookings = asyncErrorHandler(async (req, res) => {
   const userId = req.user._id;
   const { status, page = 1, limit = 10 } = req.query;
 
-  const query = { user: userId }; // ✅ Changed from 'userId' to 'user'
+  const query = {
+    user: userId, // ✅ Changed from 'userId' to 'user'
+    hideFromCustomerDashboard: { $ne: true },
+    $nor: [
+      {
+        isFreeCancellation: false,
+        status: 'cancelled',
+        'payment.status': { $in: ['cancelled', 'failed', 'pending'] },
+        'payment.method': { $ne: 'pay_on_site' }
+      }
+    ]
+  };
   if (status) query.status = status;
 
   const bookings = await bookingModel
@@ -735,7 +746,16 @@ module.exports.getBookingDetails = asyncErrorHandler(async (req, res) => {
 
   const booking = await bookingModel.findOne({
     ...idOrRefFilter(bookingId),
-    user: userId // ✅ Changed from userId to user
+    user: userId, // ✅ Changed from userId to user
+    hideFromCustomerDashboard: { $ne: true },
+    $nor: [
+      {
+        isFreeCancellation: false,
+        status: 'cancelled',
+        'payment.status': { $in: ['cancelled', 'failed', 'pending'] },
+        'payment.method': { $ne: 'pay_on_site' }
+      }
+    ]
   }).lean();
 
   if (!booking) {

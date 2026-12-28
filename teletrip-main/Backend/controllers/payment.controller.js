@@ -1340,6 +1340,52 @@ module.exports.handlePaymentCancel = asyncErrorHandler(async (req, res) => {
             gatewayResponse: decryptedResponse,
             updatedAt: new Date()
           });
+
+          // If this was an unpaid booking NOT confirmed with Hotelbeds (e.g. NRF online checkout cancelled on payment page),
+          // mark it cancelled, keep full details for Admin CMS, hide from Customer Dashboard, and NEVER send to Hotelbeds.
+          if (payment.bookingId) {
+            const linkedBooking = await bookingModel.findById(payment.bookingId);
+            const alreadyPaid = linkedBooking && ['completed', 'paid'].includes(linkedBooking.payment?.status);
+            const sentToSupplier = linkedBooking && Boolean(
+              linkedBooking.hotelBooking?.confirmationNumber ||
+              linkedBooking.activityBooking?.confirmationNumber ||
+              linkedBooking.transferBooking?.confirmationNumber
+            );
+            if (linkedBooking && !alreadyPaid && !sentToSupplier) {
+              const isNrf =
+                linkedBooking.isFreeCancellation === false ||
+                (Array.isArray(linkedBooking.hotelBooking?.rooms) &&
+                  linkedBooking.hotelBooking.rooms.some(r => String(r.rateClass || '').toUpperCase() === 'NRF')) ||
+                (!linkedBooking.customerCancellationDeadline && !linkedBooking.supplierCancellationDeadline);
+              const isOnlineHblAttempt = linkedBooking.payment?.method !== 'pay_on_site';
+
+              if (isNrf || isOnlineHblAttempt) {
+                const now = new Date();
+                linkedBooking.status = 'cancelled';
+                linkedBooking.payment = linkedBooking.payment || {};
+                linkedBooking.payment.status = 'cancelled';
+                linkedBooking.hideFromCustomerDashboard = true;
+                linkedBooking.paymentCancelledAt = now;
+                linkedBooking.cancellation = {
+                  ...(linkedBooking.cancellation || {}),
+                  cancelledAt: now,
+                  reason: isNrf
+                    ? 'Non-refundable booking cancelled on payment gateway (unpaid — not sent to supplier)'
+                    : 'Payment cancelled on gateway before confirmation (unpaid — not sent to supplier)'
+                };
+                linkedBooking.timeline = Array.isArray(linkedBooking.timeline) ? linkedBooking.timeline : [];
+                linkedBooking.timeline.push({
+                  id: Date.now(),
+                  event: isNrf ? 'Payment Cancelled (Unpaid NRF)' : 'Payment Cancelled (Unpaid)',
+                  description: 'Customer cancelled on payment page. Booking kept for admin review, hidden from customer dashboard, and not sent to Hotelbeds.',
+                  timestamp: now,
+                  type: 'payment',
+                  icon: 'x-circle'
+                });
+                await linkedBooking.save();
+              }
+            }
+          }
         }
       } catch (dbError) {
         console.error('❌ [CANCEL] Database error:', dbError.message);
@@ -1674,7 +1720,20 @@ const buildRedirectUrl = (sessionId) => {
 // Create HBLPay payment session
 module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
   const { bookingData, userData, orderId, bookingId, quoteId } = req.body;
-  const userId = req.user._id;
+  const onBehalfUserId = req.headers['x-admin-on-behalf-user'];
+  const isAdminCaller = ['admin', 'super_admin'].includes(req.user?.role);
+  let userId = req.user._id;
+
+  if (onBehalfUserId && isAdminCaller) {
+    if (!mongoose.Types.ObjectId.isValid(onBehalfUserId)) {
+      return ApiResponse.error(res, 'Invalid on-behalf user ID', 400);
+    }
+    const targetUser = await userModel.findById(onBehalfUserId);
+    if (!targetUser) {
+      return ApiResponse.error(res, 'Target customer account not found', 404);
+    }
+    userId = targetUser._id;
+  }
 
   console.log('🚀 Initiating HBLPay payment:', {
     userId: userId.toString(),
@@ -2654,6 +2713,12 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
     (typeof bookingId === 'string' && bookingId.startsWith('TRANSFER_')) ||
     bookingRecord?.bookingType === 'transfer';
 
+  const isActivity = !isTransfer && (
+    (bookingData.bookingType || req.body.bookingType) === 'activity' ||
+    (typeof bookingId === 'string' && bookingId.startsWith('ACTIVITY_')) ||
+    bookingRecord?.bookingType === 'activity'
+  );
+
   let paymentAmount = 0;
   let currency = 'PKR';
   let resolvedConversion = currencyConversion || null;
@@ -2755,9 +2820,13 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
 
         newBooking = await Booking.create({
           user: userId,
+          createdByAdmin: isAdminOnBehalf ? (req.user._id || req.user.id) : null,
+          assignedByAdmin: isAdminOnBehalf ? (req.user._id || req.user.id) : null,
+          bookingSource: isAdminOnBehalf ? 'admin_on_behalf' : 'customer_web',
           bookingType: 'transfer',
           bookingReference,
-          status: 'pending',
+          status: settleAsPaid ? 'confirmed' : 'pending',
+          ...(settleAsPaid ? { confirmedAt: new Date() } : {}),
           currencyConversion: resolvedConversion ? {
             ...resolvedConversion,
             originalCurrency: (resolvedConversion.fromCurrency || resolvedConversion.originalCurrency || 'EUR').toUpperCase()
@@ -2808,8 +2877,9 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
           },
           payment: {
             method: 'pay_on_site',
-            status: 'pending',
-            paidAmount: 0
+            status: settleAsPaid ? 'completed' : 'pending',
+            paidAmount: settleAsPaid ? paymentAmount : 0,
+            ...(settleAsPaid ? { paidAt: new Date() } : {})
           },
           travelDates: {
             departureDate: parsedPickupDate,
@@ -2817,7 +2887,81 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
             duration: 1
           },
           source: {
-            platform: 'web'
+            platform: isAdminOnBehalf ? 'admin' : 'web'
+          }
+        });
+      } else if (isActivity) {
+        const bookingTimestamp = Date.now().toString().slice(-8);
+        const bookingRandom = Math.random().toString(36).substr(2, 4).toUpperCase();
+        const bookingReference = `A${bookingTimestamp}${bookingRandom}`;
+        const firstItem = bookingData.items?.[0] || {};
+        const fromDateVal = firstItem.fromDate || bookingData.checkIn || bookingData.from;
+        const toDateVal = firstItem.toDate || bookingData.checkOut || bookingData.to || fromDateVal;
+        const parsedFromDate = fromDateVal ? new Date(fromDateVal) : new Date();
+        const parsedToDate = toDateVal ? new Date(toDateVal) : parsedFromDate;
+
+        newBooking = await Booking.create({
+          user: userId,
+          createdByAdmin: isAdminOnBehalf ? (req.user._id || req.user.id) : null,
+          assignedByAdmin: isAdminOnBehalf ? (req.user._id || req.user.id) : null,
+          bookingSource: isAdminOnBehalf ? 'admin_on_behalf' : 'customer_web',
+          bookingType: 'activity',
+          bookingReference,
+          status: settleAsPaid ? 'confirmed' : 'pending',
+          ...(settleAsPaid ? { confirmedAt: new Date() } : {}),
+          currencyConversion: resolvedConversion ? {
+            ...resolvedConversion,
+            originalCurrency: (resolvedConversion.fromCurrency || resolvedConversion.originalCurrency || 'EUR').toUpperCase()
+          } : {
+            originalAmount: paymentAmount,
+            originalCurrency: 'PKR',
+            conversionDate: new Date()
+          },
+          pricing: {
+            basePrice: paymentAmount,
+            totalAmount: paymentAmount,
+            currency: 'PKR',
+            taxes: 0,
+            fees: 0,
+            discounts: 0
+          },
+          activityBooking: {
+            activityName: firstItem.name || firstItem.activityName || 'Activity Experience',
+            modalityName: firstItem.modalityName || firstItem.modality || '',
+            destination: firstItem.destination || bookingData.destination || '',
+            fromDate: parsedFromDate,
+            toDate: parsedToDate,
+            paxes: Array.isArray(firstItem.paxes) ? firstItem.paxes : [],
+            confirmationNumber: null,
+            currency: 'PKR',
+            totalAmount: paymentAmount
+          },
+          guestInfo: {
+            primaryGuest: {
+              firstName: userData.firstName,
+              lastName: userData.lastName,
+              email: userData.email,
+              phone: userData.phone || ''
+            },
+            totalGuests: {
+              adults: bookingData.adults || bookingData.guests || 1,
+              children: bookingData.children || 0,
+              infants: bookingData.infants || 0
+            }
+          },
+          payment: {
+            method: 'pay_on_site',
+            status: settleAsPaid ? 'completed' : 'pending',
+            paidAmount: settleAsPaid ? paymentAmount : 0,
+            ...(settleAsPaid ? { paidAt: new Date() } : {})
+          },
+          travelDates: {
+            departureDate: parsedFromDate,
+            returnDate: parsedToDate,
+            duration: Math.max(1, Math.ceil((parsedToDate - parsedFromDate) / (1000 * 60 * 60 * 24)))
+          },
+          source: {
+            platform: isAdminOnBehalf ? 'admin' : 'web'
           }
         });
       } else {
