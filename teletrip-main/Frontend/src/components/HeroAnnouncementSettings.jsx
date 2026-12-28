@@ -64,7 +64,9 @@ const HeroAnnouncementSettings = ({ showToast }) => {
             experiences: { ...DEFAULT_TABS.experiences, ...(d.experiences || {}) },
           });
         }
-      } catch (_) {}
+      } catch {
+        /* ignore load errors */
+      }
     };
     loadAll();
   }, []);
@@ -140,68 +142,117 @@ const HeroAnnouncementSettings = ({ showToast }) => {
   const baseApi = getApiBaseUrl();
   const previewSrc = (u) => (!u ? '' : /^https?:\/\//i.test(u) ? u : `${baseApi}${u.startsWith('/') ? '' : '/'}${u}`);
 
+  const previewStyles = {
+    gradient: 'bg-gradient-to-r from-[#2563eb] to-[#042770] text-white',
+    dark: 'bg-slate-900 text-white',
+    amber: 'bg-amber-400 text-slate-950',
+    emerald: 'bg-emerald-600 text-white',
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* 1. Sitewide Announcement Bar */}
-      <form onSubmit={saveAnnouncement} className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
+      <form onSubmit={saveAnnouncement} className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
               <Megaphone className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-gray-900">Sitewide Announcement Bar</h3>
-              <p className="text-xs text-gray-500">Top banner displayed above the header across all customer pages</p>
+              <h3 className="text-base font-bold text-slate-900 tracking-tight text-balance">Sitewide Announcement Bar</h3>
+              <p className="text-xs text-slate-500 mt-0.5 text-pretty">Top banner displayed above the header across all customer pages.</p>
             </div>
           </div>
-          <label className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={ann.enabled}
-              onChange={(e) => setAnn({ ...ann, enabled: e.target.checked })}
-              className="w-4 h-4 text-blue-600 rounded"
-            />
-            Enabled
-          </label>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2">
+              <span className={`text-[11px] font-bold uppercase tracking-wide ${ann.enabled ? 'text-emerald-700' : 'text-slate-400'}`}>
+                {ann.enabled ? 'Enabled' : 'Disabled'}
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(ann.enabled)}
+                aria-label="Enable Announcement Bar"
+                onClick={() => setAnn({ ...ann, enabled: !ann.enabled })}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer ${
+                  ann.enabled ? 'bg-blue-600' : 'bg-slate-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                    ann.enabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            <button
+              type="submit"
+              disabled={savingAnn}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 transition-colors transition-transform active:scale-[0.96]"
+            >
+              {savingAnn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              {savingAnn ? 'Saving...' : 'Save Bar'}
+            </button>
+          </div>
+        </div>
+
+        {/* Live Announcement Bar Preview */}
+        <div className="space-y-1.5">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Live Preview</span>
+          <div
+            className={`w-full rounded-xl px-4 py-2.5 text-center text-xs font-semibold flex items-center justify-center gap-2 flex-wrap ${
+              previewStyles[ann.style] || previewStyles.gradient
+            } ${ann.enabled ? 'opacity-100' : 'opacity-50'}`}
+          >
+            <Megaphone className="w-3.5 h-3.5 shrink-0" />
+            <span>{ann.text || 'Summer Sale: Get up to 15% off Dubai hotels!'}</span>
+            {ann.linkText && (
+              <span className="underline underline-offset-2 font-bold">{ann.linkText}</span>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="md:col-span-2">
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Announcement Message</label>
+            <label htmlFor="ann-text" className="block text-xs font-bold text-slate-700 mb-1.5">Announcement Message</label>
             <input
+              id="ann-text"
               type="text"
               value={ann.text}
               onChange={(e) => setAnn({ ...ann, text: e.target.value })}
               placeholder="e.g. Summer Sale: Get up to 15% off Dubai hotels!"
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Optional Link Text</label>
+            <label htmlFor="ann-link-text" className="block text-xs font-bold text-slate-700 mb-1.5">Optional Link Text</label>
             <input
+              id="ann-link-text"
               type="text"
               value={ann.linkText}
               onChange={(e) => setAnn({ ...ann, linkText: e.target.value })}
               placeholder="e.g. Explore Deals"
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Optional Link URL</label>
+            <label htmlFor="ann-link-url" className="block text-xs font-bold text-slate-700 mb-1.5">Optional Link URL</label>
             <input
+              id="ann-link-url"
               type="text"
               value={ann.linkUrl}
               onChange={(e) => setAnn({ ...ann, linkUrl: e.target.value })}
               placeholder="e.g. /hotel-search-results?city=Dubai"
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none"
+              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Bar Style</label>
+            <label htmlFor="ann-style" className="block text-xs font-bold text-slate-700 mb-1.5">Bar Style</label>
             <select
+              id="ann-style"
               value={ann.style}
               onChange={(e) => setAnn({ ...ann, style: e.target.value })}
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white outline-none"
+              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 transition-colors"
             >
               <option value="gradient">Brand Blue Gradient</option>
               <option value="dark">Dark Slate</option>
@@ -210,40 +261,43 @@ const HeroAnnouncementSettings = ({ showToast }) => {
             </select>
           </div>
         </div>
-
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={savingAnn}
-            className="px-4 py-2 bg-gradient-to-r from-[#2563eb] to-[#042770] text-white text-xs font-bold rounded-lg inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-          >
-            <Save className="w-4 h-4" />
-            {savingAnn ? 'Saving...' : 'Save Announcement Bar'}
-          </button>
-        </div>
       </form>
 
       {/* 2. Hero Content & Tab-wise Media */}
-      <form onSubmit={saveHero} className="bg-white rounded-xl border border-gray-200 p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-base font-bold text-gray-900">Hero Section Content & Media (Tab-wise)</h3>
-            <p className="text-xs text-gray-500">Customize headline, subtitle, and background images or video per search tab</p>
+      <form onSubmit={saveHero} className="bg-white rounded-2xl border border-slate-200/90 shadow-[0_1px_3px_rgba(15,23,42,0.04)] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <ImageIcon className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-slate-900 tracking-tight text-balance">Hero Section Content &amp; Media</h3>
+              <p className="text-xs text-slate-500 mt-0.5 text-pretty">Customize headline, subtitle, and background images or video per search tab.</p>
+            </div>
           </div>
-          <div className="flex items-center gap-1 bg-gray-100 p-1 rounded-lg">
-            {['stays', 'transfers', 'experiences'].map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setActiveHeroTab(t)}
-                className={`px-3 py-1.5 text-xs font-bold rounded-md capitalize cursor-pointer ${
-                  activeHeroTab === t ? 'bg-blue-600 text-white' : 'text-gray-600 hover:text-gray-900'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
+          <button
+            type="submit"
+            disabled={savingHero}
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 self-start sm:self-auto shrink-0 transition-colors transition-transform active:scale-[0.96]"
+          >
+            {savingHero ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+            {savingHero ? 'Saving...' : 'Save Hero'}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl w-fit">
+          {['stays', 'transfers', 'experiences'].map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => setActiveHeroTab(t)}
+              className={`px-3.5 py-1.5 text-xs font-bold rounded-lg capitalize cursor-pointer transition-colors ${
+                activeHeroTab === t ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {t}
+            </button>
+          ))}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -442,16 +496,6 @@ const HeroAnnouncementSettings = ({ showToast }) => {
           )}
         </div>
 
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={savingHero}
-            className="px-4 py-2 bg-gradient-to-r from-[#2563eb] to-[#042770] text-white text-xs font-bold rounded-lg inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
-          >
-            <Save className="w-4 h-4" />
-            {savingHero ? 'Saving...' : 'Save Hero Settings'}
-          </button>
-        </div>
       </form>
     </div>
   );

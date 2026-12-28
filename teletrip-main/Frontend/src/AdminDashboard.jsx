@@ -49,12 +49,7 @@ import RefundManagement from './components/RefundManagement';
 import CommissionTracker from './components/CommissionTracker';
 import PaymentReconciliation from './components/PaymentReconciliation';
 import FinancialForecasting from './components/FinancialForecasting';
-import CurrencySettings from './components/CurrencySettings';
-import WhatsAppSettings from './components/WhatsAppSettings';
-import HeroAnnouncementSettings from './components/HeroAnnouncementSettings';
-import EmailSettings from './components/EmailSettings';
-import BookingPolicySettings from './components/BookingPolicySettings';
-import NotificationSettings from './components/NotificationSettings';
+import AdminSettingsHub from './components/admin/AdminSettingsHub';
 import HotelApprovalWorkflow from './components/HotelApprovalWorkflow';
 import RoomInventoryManager from './components/RoomInventoryManager';
 import PricingCalendar from './components/PricingCalendar';
@@ -1523,16 +1518,7 @@ const AdminDashboard = () => {
     }
 
     if (activeTab === 'settings') {
-      return (
-        <div className="space-y-6">
-          <BookingPolicySettings showToast={showToast} />
-          <NotificationSettings showToast={showToast} />
-          <EmailSettings showToast={showToast} />
-          <CurrencySettings showToast={showToast} />
-          <WhatsAppSettings showToast={showToast} />
-          <HeroAnnouncementSettings showToast={showToast} />
-        </div>
-      );
+      return <AdminSettingsHub showToast={showToast} />;
     }
 
     if (activeTab === 'markups') {
