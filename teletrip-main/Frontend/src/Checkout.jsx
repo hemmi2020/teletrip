@@ -275,9 +275,18 @@ const Checkout = () => {
     setTotalAmount(initialTotal);
   };
 
-  const hasNonRefundable = checkoutItems?.some(item => item.rateClass === 'NRF');
+  const [liveQuotePolicy, setLiveQuotePolicy] = useState(null);
+  const [rateValidationTick, setRateValidationTick] = useState(0);
+
+  const hasNonRefundable =
+    checkoutItems?.some(item => item.rateClass === 'NRF') ||
+    (liveQuotePolicy ? liveQuotePolicy.isFreeCancellation === false : false);
   const hasFreeCancellation = checkoutItems?.length > 0 && !hasNonRefundable;
-  const deadlineRaw = checkoutItems?.[0]?.cancellationDeadline || checkoutItems?.[0]?.cancellationPolicies?.[0]?.from || checkoutItems?.[0]?.cancellationPolicy?.from;
+  const deadlineRaw =
+    liveQuotePolicy?.customerCancellationDeadline ||
+    checkoutItems?.[0]?.cancellationDeadline ||
+    checkoutItems?.[0]?.cancellationPolicies?.[0]?.from ||
+    checkoutItems?.[0]?.cancellationPolicy?.from;
   let formattedDeadline = '';
   if (deadlineRaw) {
     formattedDeadline = formatFullDateTime(deadlineRaw);
@@ -313,6 +322,13 @@ const Checkout = () => {
   const [agreeNRF, setAgreeNRF] = useState(false);
   const [isHoldExpired, setIsHoldExpired] = useState(false);
   const holdExpired = existingBookingId ? false : (isHoldExpired || Boolean(cartHoldExpired));
+
+  // If live CheckRate + date brackets classify the room as non-refundable, switch Pay Later -> HBLPay
+  useEffect(() => {
+    if (hasNonRefundable && paymentMethod === 'pay_on_site' && !onBehalfUser) {
+      setPaymentMethod('hblpay');
+    }
+  }, [hasNonRefundable, paymentMethod, onBehalfUser]);
 
   // Fetch existing reserved booking when /checkout?bookingId=... is used
   useEffect(() => {
@@ -632,6 +648,7 @@ const Checkout = () => {
         setRateValidationError(null);
         setTotalAmount(nonHotelTotal);
         setFareBreakdown(nonHotelSplit);
+        setIsValidatingRates(false);
         return;
       }
 
@@ -681,6 +698,12 @@ const Checkout = () => {
 
             if (res.quoteId || res.quote?.quoteId) {
               setServerQuoteId(res.quoteId || res.quote?.quoteId);
+            }
+            if (res.quote && (res.quote.isFreeCancellation !== undefined || res.quote.customerCancellationDeadline)) {
+              setLiveQuotePolicy({
+                isFreeCancellation: Boolean(res.quote.isFreeCancellation),
+                customerCancellationDeadline: res.quote.customerCancellationDeadline || null,
+              });
             }
 
             if (freshRate.rateComments) {
@@ -791,7 +814,7 @@ const Checkout = () => {
     return () => {
       cancelled = true;
     };
-  }, [checkoutItemsKey, holdExpired, serviceChargePercentage, user?.email]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [checkoutItemsKey, holdExpired, serviceChargePercentage, user?.email, rateValidationTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Redirect if no items to checkout (never preempt hold-expiry UI, existing-booking load, or payment redirect)
   useEffect(() => {
@@ -1920,6 +1943,27 @@ const handlePaymentSubmit = () => {
         </label>
       </div>
 
+      {/* Inline blocking reason & retry directly above CTA */}
+      {rateValidationError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-rose-800">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span className="leading-snug">{rateValidationError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setError('');
+              setRateValidationError(null);
+              setRateValidationTick((t) => t + 1);
+            }}
+            className="shrink-0 px-3 py-1.5 rounded-lg bg-white border border-rose-300 hover:bg-rose-100 text-rose-800 font-bold text-[11px] cursor-pointer"
+          >
+            Retry Rate Check
+          </button>
+        </div>
+      )}
+
       {/* Primary Payment CTA Button */}
       <button
         onClick={handlePaymentSubmit}
@@ -1943,6 +1987,11 @@ const handlePaymentSubmit = () => {
             <Loader2 className="w-4 h-4 animate-spin" />
             <span>Processing Booking...</span>
           </>
+        ) : isValidatingRates ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Verifying Live Rate...</span>
+          </>
         ) : (
           <>
             {paymentMethod === 'hblpay' ? (
@@ -1959,6 +2008,12 @@ const handlePaymentSubmit = () => {
           </>
         )}
       </button>
+
+      {!isProcessing && !isValidatingRates && !rateValidationError && !holdExpired && (!agreeTerms || (hasNonRefundable && !agreeNRF)) && (
+        <p className="text-[11px] text-amber-700 text-center font-medium">
+          Please accept the required policy checkbox{hasNonRefundable ? 'es' : ''} above to continue.
+        </p>
+      )}
 
       <div className="flex items-center justify-center space-x-1.5 text-[11px] text-gray-400 pt-1">
         <Lock className="w-3 h-3 text-gray-400" />
