@@ -6,8 +6,9 @@
 const ExcelJS = require('exceljs');
 const path = require('path');
 
-const INPUT_FILE = path.resolve('D:/www/telitrip/Certification/Certification Points Activities.xlsx');
-const OUTPUT_FILE = path.resolve('D:/www/telitrip/Certification/Certification Points Activities - Completed.xlsx');
+const CERT_DIR = path.resolve(__dirname, '../../../../Certification');
+const INPUT_FILE = path.join(CERT_DIR, 'Certification Points Activities.xlsx');
+const OUTPUT_FILE = path.join(CERT_DIR, 'Certification Points Activities - Completed.xlsx');
 
 const ANSWERS = {
   // WORKFLOW

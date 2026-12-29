@@ -13,7 +13,7 @@ const axios = require('axios');
 const { jsPDF } = require(path.resolve(__dirname, '../../Frontend/node_modules/jspdf'));
 
 const BASE_URL = 'https://api.test.hotelbeds.com/activity-api/3.0';
-const OUT_DIR = path.resolve('D:/www/telitrip/Certification/activities_certification');
+const OUT_DIR = path.resolve(__dirname, '../../../../Certification/activities_certification');
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const API_KEY = process.env.ACTIVITIES_API_KEY || process.env.HOTELBEDS_API_KEY;
@@ -64,7 +64,7 @@ async function hbxCall(method, endpoint, body = null) {
       url,
       headers: buildHeaders(),
       ...(body ? { data: body } : {}),
-      timeout: 30000,
+      timeout: 45000,
       validateStatus: () => true,
     });
     return {
@@ -339,6 +339,31 @@ async function runTest({ name, filename, destination, preferredCodes = [], mode,
     if (pl !== detailLog) logs.push(pl);
   }
 
+  // For Test 3 (direct), if preferred code wasn't available on the default window, probe additional date windows
+  if (!chosen && mode === 'direct' && preferredCodes.length > 0) {
+    const extraWindows = [
+      { from: addDaysStr(10), to: addDaysStr(15) },
+      { from: addDaysStr(60), to: addDaysStr(65) },
+    ];
+    for (const win of extraWindows) {
+      if (chosen) break;
+      for (const code of preferredCodes) {
+        const dBody = { code, from: win.from, to: win.to, language: 'en', paxes };
+        const dLog = await hbxCall('POST', '/activities/details/full', dBody);
+        logs.push(dLog);
+        const act = dLog.responseBody?.activity;
+        if (dLog.responseStatus === 200 && act) {
+          const pick = findBestRateDetail(act, { requireSessionAndLang: false });
+          if (pick) {
+            chosen = { act, ...pick };
+            detailLog = dLog;
+            break;
+          }
+        }
+      }
+    }
+  }
+
   if (!chosen) {
     console.warn(`⚠️ No matching activity found for ${name}`);
     const report = {
@@ -404,7 +429,7 @@ async function runTest({ name, filename, destination, preferredCodes = [], mode,
   let confirmLog = null;
   let bk = null;
   let reference = null;
-  const maxAttempts = 3;
+  const maxAttempts = 5;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     confirmBody.clientReference = `TT${mode.slice(0, 3).toUpperCase()}${Date.now().toString().slice(-8)}${attempt}`;
     confirmLog = await hbxCall('PUT', '/bookings', { ...confirmBody });
@@ -413,14 +438,16 @@ async function runTest({ name, filename, destination, preferredCodes = [], mode,
     reference = bk?.reference || null;
     if (reference) break;
     const isNotFound = confirmLog.responseStatus === 404 && JSON.stringify(confirmLog.responseBody || '').includes('E_BOOKING_NOTFOUND');
-    if (!isNotFound || attempt === maxAttempts) break;
-    console.log(`↻ HBX TEST returned 404 E_BOOKING_NOTFOUND (attempt ${attempt}/${maxAttempts}), retrying in 1.5s...`);
-    await new Promise((r) => setTimeout(r, 1500));
+    const isTransientNet = confirmLog.responseStatus === 0 || confirmLog.responseStatus >= 500;
+    if ((!isNotFound && !isTransientNet) || attempt === maxAttempts) break;
+    console.log(`↻ HBX TEST returned status=${confirmLog.responseStatus} (${confirmLog.error || 'E_BOOKING_NOTFOUND'}) (attempt ${attempt}/${maxAttempts}), retrying in 2.5s...`);
+    await new Promise((r) => setTimeout(r, 2500));
   }
 
   if (!reference) {
     console.error(`❌ Booking confirm failed for ${name}: status=${confirmLog.responseStatus}`);
-    console.error(JSON.stringify(confirmLog.responseBody?.errors || confirmLog.responseBody, null, 2).slice(0, 600));
+    const errPreview = JSON.stringify(confirmLog.responseBody?.errors || confirmLog.responseBody || confirmLog.error || 'Unknown error', null, 2) || '';
+    console.error(errPreview.slice(0, 600));
     const report = {
       name,
       status: `CONFIRM_FAILED (${confirmLog.responseStatus})`,
@@ -481,14 +508,31 @@ async function runTest({ name, filename, destination, preferredCodes = [], mode,
     console.log(`📄 Generated voucher PDF -> ${pdfPath}`);
   }
 
-  // Booking Detail call
-  const getDetailLog = await hbxCall('GET', `/bookings/en/${encodeURIComponent(reference)}`);
-  logs.push(getDetailLog);
+  // Wait briefly for HBX TEST sandbox DB replication before GET / DELETE
+  await new Promise((r) => setTimeout(r, 2500));
+
+  // Booking Detail call (with retry on transient TEST sandbox replication 404)
+  let getDetailLog = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    getDetailLog = await hbxCall('GET', `/bookings/en/${encodeURIComponent(reference)}`);
+    logs.push(getDetailLog);
+    if (getDetailLog.responseStatus === 200 || attempt === 3) break;
+    console.log(`↻ HBX TEST Booking Detail returned ${getDetailLog.responseStatus} (attempt ${attempt}/3), retrying in 2.5s...`);
+    await new Promise((r) => setTimeout(r, 2500));
+  }
   console.log(`ℹ️ Booking Detail status: ${getDetailLog.responseStatus}`);
 
-  // Cancel booking
-  const cancelLog = await hbxCall('DELETE', `/bookings/en/${encodeURIComponent(reference)}?cancellationFlag=true`);
-  logs.push(cancelLog);
+  // Cancel booking (with retry on transient TEST sandbox 400/404 replication lag)
+  let cancelLog = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    cancelLog = await hbxCall('DELETE', `/bookings/en/${encodeURIComponent(reference)}?cancellationFlag=true`);
+    logs.push(cancelLog);
+    const bodyStr = JSON.stringify(cancelLog.responseBody || '');
+    const retryable = (cancelLog.responseStatus === 404 || cancelLog.responseStatus === 400) && /cannot be retrieved|can't be retrieved|NOTFOUND/i.test(bodyStr);
+    if (cancelLog.responseStatus === 200 || !retryable || attempt === 3) break;
+    console.log(`↻ HBX TEST Cancel returned ${cancelLog.responseStatus} (attempt ${attempt}/3), retrying in 2.5s...`);
+    await new Promise((r) => setTimeout(r, 2500));
+  }
   const cancelStatus = cancelLog.responseBody?.booking?.status || (cancelLog.responseStatus === 200 ? 'CANCELLED' : `HTTP_${cancelLog.responseStatus}`);
   console.log(`🗑️ Cancel status: ${cancelStatus}`);
 
@@ -516,8 +560,12 @@ async function main() {
   console.log(`📅 Dates: ${FROM_DATE} -> ${TO_DATE}`);
   console.log(`📂 Output: ${OUT_DIR}`);
 
-  const argSet = new Set(process.argv.slice(2).map((a) => a.toLowerCase()));
+  const rawArgs = process.argv.slice(2).map((a) => a.toLowerCase());
+  const forceRun = rawArgs.includes('--force');
+  const testArgs = rawArgs.filter((a) => !a.startsWith('--'));
+  const argSet = new Set(testArgs);
   const shouldRun = (id) => argSet.size === 0 || argSet.has(id);
+  const skipExisting = !forceRun;
 
   if (shouldRun('test1')) {
     const t1 = await runTest({
@@ -526,6 +574,7 @@ async function main() {
       destination: 'BCN',
       mode: 'standard',
       paxes: [{ age: 30 }, { age: 28 }, { age: 8 }],
+      skipOverwriteIfCompleted: skipExisting,
     });
     if (t1.aborted) process.exit(2);
   }
@@ -538,6 +587,7 @@ async function main() {
       preferredCodes: ['E-U02-A0ABNO0084'],
       mode: 'session_lang',
       paxes: [{ age: 30 }, { age: 28 }],
+      skipOverwriteIfCompleted: skipExisting,
     });
   }
 
@@ -549,6 +599,7 @@ async function main() {
       preferredCodes: ['E-E10-ACUARIOBCN'],
       mode: 'direct',
       paxes: [{ age: 30 }],
+      skipOverwriteIfCompleted: skipExisting,
     });
   }
 
@@ -560,6 +611,7 @@ async function main() {
       preferredCodes: ['E-E10-BALLONCOMP'],
       mode: 'questions',
       paxes: [{ age: 30 }, { age: 28 }],
+      skipOverwriteIfCompleted: skipExisting,
     });
     if (t4.status !== 'COMPLETED') {
       console.log('ℹ️ Retrying Test 4 with GRX (E-E10-MORNALHGEN)...');
@@ -570,6 +622,7 @@ async function main() {
         preferredCodes: ['E-E10-MORNALHGEN'],
         mode: 'questions',
         paxes: [{ age: 30 }, { age: 28 }],
+        skipOverwriteIfCompleted: false,
       });
     }
     if (t4.status === 'NO_SUITABLE_PRODUCT') {
@@ -582,6 +635,7 @@ async function main() {
         mode: 'questions',
         paxes: [{ age: 30 }, { age: 28 }],
         allowFallbackQuestionCode: true,
+        skipOverwriteIfCompleted: false,
       });
     }
   }
