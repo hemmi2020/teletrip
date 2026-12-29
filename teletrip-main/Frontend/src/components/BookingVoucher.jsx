@@ -148,6 +148,43 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
   const incomingOfficeName = incomingOffice.name || supplier?.name || invoiceCompany?.company || 'HOTELBEDS DMCC';
   const incomingOfficeCode = incomingOffice.code || '';
 
+  const isActivity =
+    booking?.bookingType === 'activity' ||
+    Boolean(
+      booking?.activityBooking?.activityName ||
+      booking?.activityBooking?.activities?.length
+    );
+  const actData = booking?.activityBooking || {};
+  const actItem = actData.activities?.[0] || {};
+  const activityName = actData.activityName || actItem.name || hotelName;
+  const activityModalityName = actData.modalityName || actItem.modality?.name || 'Standard Option';
+  const activityDestination = actData.destination || actItem.destination || destinationName || '';
+  const activityFrom = actData.fromDate || actItem.dateFrom || checkIn;
+  const activityTo = actData.toDate || actItem.dateTo || activityFrom;
+  const activitySession =
+    actData.sessionName ||
+    actData.session?.name ||
+    actItem.modality?.rates?.[0]?.rateDetails?.[0]?.sessions?.[0]?.name ||
+    actItem.session?.name ||
+    '';
+  const activityLanguage =
+    actData.languageName ||
+    actData.language ||
+    actItem.modality?.rates?.[0]?.rateDetails?.[0]?.languages?.[0]?.description ||
+    actItem.language?.description ||
+    '';
+  const activityPaxes = Array.isArray(actData.paxes) && actData.paxes.length > 0
+    ? actData.paxes
+    : (Array.isArray(actItem.paxes) ? actItem.paxes : []);
+  const activityAdults = activityPaxes.filter((p) => String(p.type || '').toUpperCase() === 'ADULT' || (!p.type && (Number(p.age) >= 18 || p.age == null))).length
+    || booking.guestInfo?.totalGuests?.adults
+    || 1;
+  const activityChildrenList = activityPaxes.filter((p) => String(p.type || '').toUpperCase() === 'CHILD' || (p.age != null && Number(p.age) < 18));
+  const activitySupplierName = actItem.supplier?.name || actData.supplier?.name || supplier?.name || incomingOfficeName;
+  const activitySupplierVat = actItem.supplier?.vatNumber || actData.supplier?.vatNumber || supplier?.vatNumber || '';
+  const activityRemarks = actItem.comments || actData.comments || actItem.remarks || actData.remarks || [];
+  const activityRedeemInfo = actItem.redeemInfo?.description || actData.redeemInfo || '';
+
   const bookingConfirmedDate = booking.confirmedAt || booking.bookedAt || booking.createdAt || null;
 
   const rooms = hb.rooms || hbHotel.rooms || hbBooking?.hotel?.rooms || [];
@@ -705,6 +742,104 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
               ))}
             </div>
           </div>
+        ) : isActivity ? (
+          <>
+            {/* Dedicated Non-Direct Activity Voucher (Hotelbeds Checklist 4.1–4.11 & Test 1 / Test 2) */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">
+                    Activity &amp; Experience Voucher
+                  </span>
+                  <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mt-1.5">
+                    {activityName}
+                  </h2>
+                  <p className="text-xs font-semibold text-slate-600 mt-0.5">
+                    Modality: {activityModalityName}
+                    {activityDestination ? ` · ${activityDestination}` : ''}
+                  </p>
+                </div>
+                {bookingConfirmedDate && (
+                  <div className="text-left sm:text-right text-[11px] text-slate-500">
+                    <span className="uppercase font-bold text-[10px] text-slate-400 block">Confirmed On</span>
+                    <span className="font-semibold text-slate-700">{fmtLongDate(bookingConfirmedDate)}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-white border border-slate-200 rounded-xl p-3.5 text-xs">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Service From</span>
+                  <span className="font-bold text-slate-900 mt-0.5 block">{fmtLongDate(activityFrom)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Service To</span>
+                  <span className="font-bold text-slate-900 mt-0.5 block">{fmtLongDate(activityTo)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Lead Traveler</span>
+                  <span className="font-bold text-slate-900 mt-0.5 block">{guestFullName}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Participants</span>
+                  <span className="font-bold text-slate-900 mt-0.5 block">
+                    {activityAdults} Adult{activityAdults !== 1 ? 's' : ''}
+                    {activityChildrenList.length > 0
+                      ? `, ${activityChildrenList.length} Child${activityChildrenList.length !== 1 ? 'ren' : ''} (ages: ${activityChildrenList.map((c) => c.age ?? 'N/A').join(', ')})`
+                      : ''}
+                  </span>
+                </div>
+              </div>
+
+              {(activitySession || activityLanguage) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-purple-50/60 border border-purple-200 rounded-xl p-3.5 text-xs">
+                  {activitySession && (
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-purple-600 block">Selected Session / Time</span>
+                      <span className="font-bold text-slate-900 mt-0.5 block">{activitySession}</span>
+                    </div>
+                  )}
+                  {activityLanguage && (
+                    <div>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-purple-600 block">Guide / Experience Language</span>
+                      <span className="font-bold text-slate-900 mt-0.5 block">{activityLanguage}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {(activityRedeemInfo || (Array.isArray(activityRemarks) && activityRemarks.length > 0) || typeof activityRemarks === 'string') && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-2 text-xs text-amber-950">
+                <p className="font-bold uppercase tracking-wider text-[10px] text-amber-800">
+                  Redeem Information &amp; Contract Remarks
+                </p>
+                {activityRedeemInfo && <p className="leading-relaxed whitespace-pre-line">{activityRedeemInfo}</p>}
+                {typeof activityRemarks === 'string' && activityRemarks.trim() && (
+                  <p className="leading-relaxed whitespace-pre-line">{activityRemarks}</p>
+                )}
+                {Array.isArray(activityRemarks) && activityRemarks.map((rm, idx) => (
+                  <p key={idx} className="leading-relaxed whitespace-pre-line">
+                    {typeof rm === 'string' ? rm : (rm?.text || rm?.description || '')}
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-700 space-y-1">
+              <p className="font-bold uppercase tracking-wider text-[10px] text-slate-500">Supplier &amp; Payment Notice</p>
+              <p>
+                <strong>Supplier:</strong> {activitySupplierName}
+                {activitySupplierVat ? ` · VAT: ${activitySupplierVat}` : ''}
+              </p>
+              <p>
+                <strong>Reference:</strong> {telitripRef} · <strong>Total Paid:</strong> {displayCustomerTotal} ({paymentMethodLabel})
+              </p>
+              <p className="text-[11px] text-slate-600 pt-1">
+                Bookable and payable through Hotelbeds. Present this voucher along with a valid photo ID / passport at the meeting point.
+              </p>
+            </div>
+          </>
         ) : (
           <>
             {/* Property Hero & Boarding-Pass Date Strip */}
