@@ -10,6 +10,20 @@ import {
 } from 'lucide-react';
 import { PAYMENT_STATUS_COLORS } from '../../lib/stateMachines';
 
+const extractBookingRef = (payment) => {
+  if (!payment) return 'N/A';
+  if (typeof payment.bookingReference === 'string' && payment.bookingReference.trim()) {
+    return payment.bookingReference;
+  }
+  if (payment.bookingReference && typeof payment.bookingReference === 'object') {
+    return payment.bookingReference.bookingReference || payment.bookingReference._id || 'N/A';
+  }
+  if (payment.bookingId && typeof payment.bookingId === 'object') {
+    return payment.bookingId.bookingReference || payment.bookingId._id || payment.orderId || 'N/A';
+  }
+  return payment.orderId || (typeof payment.bookingId === 'string' ? payment.bookingId : 'N/A');
+};
+
 export const FullWidthPaymentsTable = ({
   payments = [],
   loading = false,
@@ -31,7 +45,7 @@ export const FullWidthPaymentsTable = ({
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase();
       const pId = String(p.paymentId || p.transactionId || p._id || '').toLowerCase();
-      const bRef = String(p.bookingReference || p.orderId || p.bookingId || '').toLowerCase();
+      const bRef = String(extractBookingRef(p) || '').toLowerCase();
       const user = String(p.user?.email || p.user?.fullname?.firstname || p.guestEmail || '').toLowerCase();
       const method = String(p.method || p.paymentMethod || '').toLowerCase();
       return pId.includes(q) || bRef.includes(q) || user.includes(q) || method.includes(q);
@@ -130,7 +144,7 @@ export const FullWidthPaymentsTable = ({
                 filteredPayments.map((payment) => {
                   const id = payment._id || payment.paymentId;
                   const txId = payment.paymentId || payment.transactionId || payment._id?.slice(-8) || 'N/A';
-                  const bookingRef = payment.bookingReference || payment.orderId || 'N/A';
+                  const bookingRef = extractBookingRef(payment);
                   const status = (payment.status || 'pending').toLowerCase();
                   const badgeClass = PAYMENT_STATUS_COLORS[status] || 'bg-slate-100 text-slate-700 border-slate-200';
                   const currency = payment.currency || 'AED';

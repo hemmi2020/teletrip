@@ -60,19 +60,23 @@ class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    console.error('Error caught by boundary:', error, errorInfo);
-    captureFrontendException(error, errorInfo);
-    if (
+    const isChunkLoadError =
       error?.message?.includes('dynamically imported module') ||
-      error?.name === 'ChunkLoadError'
-    ) {
+      error?.message?.includes('Importing a module script failed') ||
+      error?.name === 'ChunkLoadError';
+
+    if (isChunkLoadError) {
       const key = 'chunk_reload_timestamp';
       const last = sessionStorage.getItem(key);
       if (!last || Date.now() - parseInt(last, 10) > 10000) {
         sessionStorage.setItem(key, Date.now().toString());
         window.location.reload();
+        return;
       }
     }
+
+    console.error('Error caught by boundary:', error, errorInfo);
+    captureFrontendException(error, errorInfo);
   }
 
   render() {

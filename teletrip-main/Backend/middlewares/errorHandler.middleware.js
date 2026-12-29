@@ -51,6 +51,11 @@ const globalErrorHandler = (error, req, res, next) => {
     stack: error.stack
   });
 
+  // Malformed JSON body from express.json() / body-parser — client 400, do not report to Sentry
+  if (error.type === 'entity.parse.failed' || (error instanceof SyntaxError && error.status === 400 && 'body' in error)) {
+    return ApiResponse.error(res, 'Invalid JSON payload in request body', 400);
+  }
+
   // Handle specific error types
   if (error.name === 'ValidationError') {
     const validationErrors = Object.values(error.errors).map(err => err.message);
