@@ -7,6 +7,31 @@ const bookingModel = require('../models/booking.model');
 const { cacheMiddleware } = require('../utils/cache');
 const { authUser } = require('../middlewares/auth.middleware');
 
+const IMAGE_SIZE_PRIORITY = ['XLARGE2', 'XLARGE', 'LARGE2', 'LARGE', 'BIG', 'MEDIUM', 'SMALL'];
+
+function extractImagesFromContent(contentObj, limit = 6) {
+  const rawImages = contentObj?.media?.images;
+  if (!Array.isArray(rawImages) || rawImages.length === 0) return [];
+  const seen = new Set();
+  const result = [];
+  for (const img of rawImages) {
+    const urls = Array.isArray(img?.urls) ? img.urls.filter((u) => u?.resource) : [];
+    if (urls.length === 0) continue;
+    let best = null;
+    for (const sz of IMAGE_SIZE_PRIORITY) {
+      best = urls.find((u) => String(u.sizeType || '').toUpperCase() === sz);
+      if (best) break;
+    }
+    const chosenUrl = (best || urls[0]).resource;
+    if (chosenUrl && !seen.has(chosenUrl)) {
+      seen.add(chosenUrl);
+      result.push(chosenUrl);
+      if (result.length >= limit) break;
+    }
+  }
+  return result;
+}
+
 // Search activities with validation
 router.post('/search', authUser, async (req, res) => {
   try {
@@ -118,45 +143,53 @@ router.post('/search', authUser, async (req, res) => {
     for (let i = 0; i < rawActivities.length; i += CONCURRENCY_LIMIT) {
       const batch = rawActivities.slice(i, i + CONCURRENCY_LIMIT);
       const enrichedBatch = await Promise.all(batch.map(async (activity) => {
-      let images = [];
-      let contentDescription = activity.content?.description || '';
-      let summary = null;
-      let activityType = activity.content?.activityFactsheetType;
-      let contentSegmentationGroups = [];
-      let contentScheduling = null;
-      let contentSupplier = null;
-      let contentVoucherType = null;
-      let contentServices = [];
+      const inlineContent = activity.content || {};
+      let images = extractImagesFromContent(inlineContent, 5);
+      let contentDescription = inlineContent.description || '';
+      let summary = inlineContent.summary || null;
+      let activityType = inlineContent.activityFactsheetType;
+      let contentSegmentationGroups = inlineContent.segmentationGroups || [];
+      let contentScheduling = inlineContent.scheduling || null;
+      let contentSupplier = inlineContent.supplier?.name || null;
+      let contentVoucherType = inlineContent.redeemInfo?.type || null;
+      const inlineSvcTags = [];
+      if (inlineContent.featureGroups) {
+        inlineContent.featureGroups.forEach(g => {
+          (g.included || []).forEach(f => { if (f.description) inlineSvcTags.push(f.description); });
+        });
+      }
+      if (inlineContent.tags) inlineContent.tags.forEach(t => { if (t.name) inlineSvcTags.push(t.name); });
+      let contentServices = inlineSvcTags;
 
-      try {
-        const contentData = await activityContentService.getActivityContentSimple(language, activity.code);
-        const content = contentData?.activitiesContent?.[0];
-        
-        if (content?.media?.images) {
-          images = content.media.images
-            .flatMap(img => img.urls?.map(u => u.resource) || [])
-            .filter(Boolean)
-            .slice(0, 5);
+      if (images.length === 0 || !contentDescription) {
+        try {
+          const contentData = await activityContentService.getActivityContentSimple(language, activity.code);
+          const content = contentData?.activitiesContent?.[0];
+          
+          if (images.length === 0 && content?.media?.images) {
+            images = extractImagesFromContent(content, 5);
+          }
+          
+          if (!contentDescription && content?.description) contentDescription = content.description;
+          if (!summary && content?.summary) summary = content.summary;
+          if (!activityType && content?.activityFactsheetType) activityType = content.activityFactsheetType;
+          if (!contentSegmentationGroups.length && content?.segmentationGroups) contentSegmentationGroups = content.segmentationGroups;
+          if (!contentScheduling && content?.scheduling) contentScheduling = content.scheduling;
+          if (!contentSupplier && content?.supplier?.name) contentSupplier = content.supplier.name;
+          if (!contentVoucherType && content?.redeemInfo?.type) contentVoucherType = content.redeemInfo.type;
+          if (!contentServices.length) {
+            const svcTags = [];
+            if (content?.featureGroups) {
+              content.featureGroups.forEach(g => {
+                (g.included || []).forEach(f => { if (f.description) svcTags.push(f.description); });
+              });
+            }
+            if (content?.tags) content.tags.forEach(t => { if (t.name) svcTags.push(t.name); });
+            contentServices = svcTags;
+          }
+        } catch (err) {
+          // Content API not available for this activity - use inline search data
         }
-        
-        if (content?.description) contentDescription = content.description;
-        if (content?.summary) summary = content.summary;
-        if (content?.activityFactsheetType) activityType = content.activityFactsheetType;
-        if (content?.segmentationGroups) contentSegmentationGroups = content.segmentationGroups;
-        if (content?.scheduling) contentScheduling = content.scheduling;
-        if (content?.supplier?.name) contentSupplier = content.supplier.name;
-        if (content?.redeemInfo?.type) contentVoucherType = content.redeemInfo.type;
-        // Extract services from feature groups or tags
-        const svcTags = [];
-        if (content?.featureGroups) {
-          content.featureGroups.forEach(g => {
-            (g.included || []).forEach(f => { if (f.description) svcTags.push(f.description); });
-          });
-        }
-        if (content?.tags) content.tags.forEach(t => { if (t.name) svcTags.push(t.name); });
-        contentServices = svcTags;
-      } catch (err) {
-        // Content API not available for this activity - use search data
       }
 
       let pricing = { amount: null, currency: 'EUR' };
@@ -300,13 +333,12 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
     }
     
     const activity = result?.activity || {};
-    const content = contentData?.activitiesContent?.[0] || {};
+    const externalContent = contentData?.activitiesContent?.[0] || {};
+    const content = { ...(activity.content || {}), ...externalContent };
     
-    let images = [];
-    if (content.media?.images) {
-      images = content.media.images
-        .flatMap(img => img.urls?.map(u => u.resource) || [])
-        .filter(Boolean);
+    let images = extractImagesFromContent(externalContent, 10);
+    if (images.length === 0) {
+      images = extractImagesFromContent(activity.content, 10);
     }
     // Return only real Hotelbeds images without hardcoded stock fallback
 

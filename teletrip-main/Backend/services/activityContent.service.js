@@ -18,6 +18,9 @@ class ActivityContentService {
     if (process.env.ACTIVITY_CONTENT_BASE_URL) {
       return process.env.ACTIVITY_CONTENT_BASE_URL.replace(/\/+$/, '');
     }
+    if (process.env.ACTIVITIES_BASE_URL && process.env.ACTIVITIES_BASE_URL.includes('api.test.hotelbeds.com')) {
+      return 'https://api.test.hotelbeds.com/activity-content-api/3.0';
+    }
     const isLive = (process.env.HOTELBEDS_ENV || 'test').toLowerCase() === 'live';
     return isLive
       ? 'https://api.hotelbeds.com/activity-content-api/3.0'

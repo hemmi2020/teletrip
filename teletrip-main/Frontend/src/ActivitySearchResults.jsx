@@ -194,9 +194,19 @@ const ActivitySearchResults = () => {
 
   const getModalityPricingTotal = (activity, modality = null, pricing = null, adultsCount = adults) => {
     const selectedPricing = pricing || modality?.pricing?.find(p => p.paxType === 'ADULT') || modality?.pricing?.[0];
-    const rawUnitOrTotal = parseFloat(selectedPricing?.amount ?? activity?.pricing?.amount ?? 0);
-    const rawCurrency = (selectedPricing?.currency || activity?.pricing?.currency || 'EUR').toUpperCase();
-    const isTotalRate = Boolean(selectedPricing?.rateKey && !selectedPricing?.paxType);
+    const rateTotalObj = selectedRateDetail?.totalAmount || modality?.rateDetails?.[0]?.totalAmount || null;
+    const rateTotalAmt = rateTotalObj?.amount != null ? parseFloat(rateTotalObj.amount) : NaN;
+    const hasExactRateTotal = Boolean(modality && !pricing && Number.isFinite(rateTotalAmt) && rateTotalAmt > 0);
+    const rawUnitOrTotal = hasExactRateTotal
+      ? rateTotalAmt
+      : parseFloat(selectedPricing?.amount ?? activity?.pricing?.amount ?? 0);
+    const rawCurrency = (
+      (hasExactRateTotal ? (rateTotalObj?.currency || activityDetail?.currency) : null) ||
+      selectedPricing?.currency ||
+      activity?.pricing?.currency ||
+      'EUR'
+    ).toUpperCase();
+    const isTotalRate = hasExactRateTotal || Boolean(selectedPricing?.rateKey && !selectedPricing?.paxType);
     const paxCount = Math.max(1, parseInt(adultsCount) || 1);
     const rawTotal = isTotalRate ? rawUnitOrTotal : rawUnitOrTotal * paxCount;
     const pkrTotal = rawCurrency === 'PKR'
@@ -1368,8 +1378,8 @@ const ActivitySearchResults = () => {
                 </div>
               )}
 
-              {/* Step 2: Select Time */}
-              {selectedActivity.scheduling?.opened && selectedActivity.scheduling.opened.length > 0 && (
+              {/* Step 2: Select Time (only when official API sessions are not already shown for selected modality) */}
+              {selectedActivity.scheduling?.opened && selectedActivity.scheduling.opened.length > 0 && !(selectedModality?.rateDetails || []).some((rd) => (rd.sessions || []).length > 0) && (
                 <div>
                   <div className="text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-2">2. Select Time</div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -1452,7 +1462,11 @@ const ActivitySearchResults = () => {
               const { rawTotal, rawCurrency, pkrTotal } = getModalityPricingTotal(selectedActivity, selectedModality, null, adults);
               const crossout = pkrTotal > 0 && dummyDiscountPercentage > 0 ? getCrossoutPrice(pkrTotal, { ...selectedActivity, destinationName: selectedActivity.destination || destination }) : null;
               const missingQuestions = (selectedModality?.questions || []).some((q) => q.required !== false && !(questionAnswers[q.code] || '').trim());
-              const isDisabled = !selectedModality || (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime) || missingQuestions;
+              const hasApiSessions = Boolean((selectedModality?.rateDetails || []).some((rd) => (rd.sessions || []).length > 0));
+              const needsTimeSelection = hasApiSessions
+                ? !selectedSession
+                : (selectedActivity.scheduling?.opened?.length > 0 && !selectedTime);
+              const isDisabled = !selectedModality || needsTimeSelection || missingQuestions;
               return (
                 <div className="flex-shrink-0 p-3 px-4 sm:p-4 sm:px-6 bg-white border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3">
                   <div className="flex items-center justify-between sm:block w-full sm:w-auto text-left">
