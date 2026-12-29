@@ -148,6 +148,26 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
   const incomingOfficeName = incomingOffice.name || supplier?.name || invoiceCompany?.company || 'HOTELBEDS DMCC';
   const incomingOfficeCode = incomingOffice.code || '';
 
+  const bookingConfirmedDate = booking.confirmedAt || booking.bookedAt || booking.createdAt || null;
+
+  const rooms = hb.rooms || hbHotel.rooms || hbBooking?.hotel?.rooms || [];
+  const primaryGuest = booking.guestInfo?.primaryGuest || {};
+  const additionalGuests = booking.guestInfo?.additionalGuests || [];
+  const checkIn = hb.checkIn || booking.checkInDate || booking.checkIn;
+  const checkOut = hb.checkOut || booking.checkOutDate || booking.checkOut;
+  const computedNights = (checkIn && checkOut)
+    ? Math.max(1, Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24)))
+    : 1;
+  const nights = hb.nights || computedNights;
+
+  const categoryName = hb.categoryName || hbHotel.categoryName || '';
+  const categoryCode = hb.categoryCode || hbHotel.categoryCode || '';
+  const destinationName = hb.destinationName || hbHotel.destinationName || hb.hotelAddress?.city || '';
+  const zoneName = hb.zoneName || hbHotel.zoneName || '';
+  const hotelName = hb.hotelName || hbHotel.name || booking.hotelName || 'Hotel Reservation';
+  const accommodationType = hb.accommodationType || hbHotel.accommodationType ||
+    (categoryCode === '5EST' ? '5-Star Hotel' : categoryCode === '4EST' ? '4-Star Hotel' : categoryCode === '3EST' ? '3-Star Hotel' : 'Hotel');
+
   const isActivity =
     booking?.bookingType === 'activity' ||
     Boolean(
@@ -184,26 +204,6 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
   const activitySupplierVat = actItem.supplier?.vatNumber || actData.supplier?.vatNumber || supplier?.vatNumber || '';
   const activityRemarks = actItem.comments || actData.comments || actItem.remarks || actData.remarks || [];
   const activityRedeemInfo = actItem.redeemInfo?.description || actData.redeemInfo || '';
-
-  const bookingConfirmedDate = booking.confirmedAt || booking.bookedAt || booking.createdAt || null;
-
-  const rooms = hb.rooms || hbHotel.rooms || hbBooking?.hotel?.rooms || [];
-  const primaryGuest = booking.guestInfo?.primaryGuest || {};
-  const additionalGuests = booking.guestInfo?.additionalGuests || [];
-  const checkIn = hb.checkIn || booking.checkInDate || booking.checkIn;
-  const checkOut = hb.checkOut || booking.checkOutDate || booking.checkOut;
-  const computedNights = (checkIn && checkOut)
-    ? Math.max(1, Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24)))
-    : 1;
-  const nights = hb.nights || computedNights;
-
-  const categoryName = hb.categoryName || hbHotel.categoryName || '';
-  const categoryCode = hb.categoryCode || hbHotel.categoryCode || '';
-  const destinationName = hb.destinationName || hbHotel.destinationName || hb.hotelAddress?.city || '';
-  const zoneName = hb.zoneName || hbHotel.zoneName || '';
-  const hotelName = hb.hotelName || hbHotel.name || booking.hotelName || 'Hotel Reservation';
-  const accommodationType = hb.accommodationType || hbHotel.accommodationType ||
-    (categoryCode === '5EST' ? '5-Star Hotel' : categoryCode === '4EST' ? '4-Star Hotel' : categoryCode === '3EST' ? '3-Star Hotel' : 'Hotel');
 
   const paidFacilities = (hb.paidFacilities || hb.facilities || [])
     .filter((f) => f && (f.fee !== false || f.indFee === true))
