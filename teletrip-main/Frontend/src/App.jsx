@@ -102,10 +102,10 @@ const AppContent = () => {
       <div className="pb-14 md:pb-0">
         <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="w-8 h-8 rounded-full border-2 border-blue-600/20 border-t-blue-600 animate-spin" /></div>}>
         <Routes>
-          <Route path="/" element={<Navigate to="/home" replace />} />
+          <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
-          <Route path="/home" element={<Home />} />
+          <Route path="/home" element={<Navigate to="/" replace />} />
           <Route path="/hotel-search-results" element={<HotelSearchResults />} />
           <Route path="/hotels" element={<Navigate to="/hotel-search-results" replace />} />
           <Route path="/hotel-details/:hotelCode" element={<HotelDetails />} />

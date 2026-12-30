@@ -66,6 +66,7 @@ import { getBookingSummary } from './lib/bookingDisplay';
 import { UserDataContext, AuthModal } from './components/CartSystem';
 import Header from './components/Header';
 import BookingVoucher from './components/BookingVoucher';
+import CustomerBookingDetailModal from './components/CustomerBookingDetailModal';
 import NotificationBell from './components/NotificationBell';
 import logo from './images/Telitrip-Logo.png';
 import { DashboardAPIService, handleApiError, formatCurrency } from './services/dashboardApi';
@@ -526,7 +527,7 @@ const ProfileForm = ({ profile, onSave, onCancel, loading }) => {
   );
 };
 
-const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, onOpenSupport, toPKR }) => {
+const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, onOpenSupport, onViewDetails, toPKR }) => {
   const bookingCurrency = (
     booking.currencyConversion?.originalCurrency ||
     booking.currencyConversion?.fromCurrency ||
@@ -656,13 +657,17 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, onOpenSupp
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+                <button
+                  type="button"
+                  onClick={() => onViewDetails?.(booking)}
+                  className="text-left text-base sm:text-lg font-bold text-slate-900 hover:text-blue-600 transition-colors truncate cursor-pointer"
+                >
                   {isUnpaidLocked
                     ? 'Reserved Booking (Payment Pending)'
                     : isActivityBooking
                       ? (activityName || summary.title)
                       : summary.title}
-                </h3>
+                </button>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                   isActivityBooking
                     ? 'bg-purple-50 text-purple-700 border-purple-200'
@@ -928,26 +933,14 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, onOpenSupp
         )}
 
         <div className="flex flex-wrap justify-end gap-2.5">
-          {!isUnpaidLocked ? (
-            <button
-              type="button"
-              onClick={() => setShowDetails(!showDetails)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 font-medium cursor-pointer"
-            >
-              <Eye className="w-4 h-4" />
-              <span>{showDetails ? 'Hide Details' : 'View Details'}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled
-              title="Complete payment to unlock full details, voucher, and other options"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm text-slate-400 border border-slate-200 bg-slate-50 rounded-lg font-medium cursor-not-allowed opacity-70"
-            >
-              <Eye className="w-4 h-4" />
-              <span>Details Locked</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => (onViewDetails ? onViewDetails(booking) : setShowDetails(!showDetails))}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm text-slate-700 border border-slate-300 rounded-lg hover:bg-slate-50 font-medium cursor-pointer"
+          >
+            <Eye className="w-4 h-4" />
+            <span>View Details</span>
+          </button>
           {isPaidBooking && onVoucher ? (
             <button
               type="button"
@@ -978,16 +971,14 @@ const BookingCard = ({ booking, onCancelRequest, onPayNow, onVoucher, onOpenSupp
               <span>Pay Now</span>
             </button>
           )}
-          {canSelfCancel && (
+          {canCancel && (
             <button
               type="button"
               onClick={() => onCancelRequest(booking)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm border rounded-lg font-medium cursor-pointer text-rose-600 border-rose-200 hover:bg-rose-50"
             >
               <XCircle className="w-4 h-4" />
-              <span>
-                {!isPaidBooking ? 'Cancel Reservation' : 'Cancel & Full Refund'}
-              </span>
+              <span>Request Cancellation</span>
             </button>
           )}
           {onOpenSupport && (
@@ -1162,6 +1153,7 @@ const AccountDashboard = () => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [bookingSearch, setBookingSearch] = useState('');
   const [bookingTypeFilter, setBookingTypeFilter] = useState('all');
+  const [inspectBooking, setInspectBooking] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -1842,11 +1834,27 @@ const AccountDashboard = () => {
     setTicketForm((prev) => ({
       ...prev,
       category: 'booking',
+      priority: 'medium',
       bookingId: booking?._id || '',
       subject: ref ? `Assistance with booking ${ref} (${title})` : prev.subject,
     }));
     setSelectedSupportTicket(null);
     handleTabChange('support');
+  };
+
+  const handleRequestCancelViaSupport = (booking) => {
+    const ref = booking?.bookingReference || '';
+    const title = booking?.hotelBooking?.hotelName || getBookingSummary(booking)?.title || 'Booking';
+    setTicketForm({
+      category: 'booking',
+      priority: 'high',
+      bookingId: booking?._id || '',
+      subject: ref ? `Cancellation Request — ${ref} (${title})` : 'Booking Cancellation Request',
+      description: `I would like to request cancellation for booking ${ref || ''} (${title}).\n\nReason: `,
+    });
+    setSelectedSupportTicket(null);
+    handleTabChange('support');
+    showToastSuccess('Please review and submit this support ticket to request cancellation.');
   };
 
   const navGroups = [
@@ -1886,149 +1894,18 @@ const AccountDashboard = () => {
 
   return (
     <div className="min-h-screen bg-slate-50/70 flex flex-col">
+      {/* Website Storefront Header (includes built-in top spacer for inner pages) */}
+      <Header />
+
       <ToastBanner type="success" message={success} onClose={() => setSuccess('')} />
       <ToastBanner type="error" message={error} onClose={() => setError('')} />
 
-      {/* Admin-CMS-Matched Sticky Top Header */}
-      <header className="bg-white/95 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-40 h-16">
-        <div className="h-full px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              aria-label="Toggle dashboard menu"
-              className="lg:hidden w-9 h-9 rounded-full border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 shrink-0 cursor-pointer"
-            >
-              {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSidebarCollapsed((prev) => !prev)}
-              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden lg:flex w-9 h-9 rounded-full border border-slate-200/90 bg-white hover:bg-slate-50 items-center justify-center text-slate-600 shrink-0 cursor-pointer transition"
-            >
-              {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-            </button>
-
-            <Link to="/home" className="flex items-center gap-2.5 shrink-0">
-              <img src={logo} alt="Telitrip" className="h-7 sm:h-8 w-auto object-contain" />
-            </Link>
-
-            <span className="h-5 w-px bg-slate-200 hidden sm:inline-block shrink-0" />
-
-            <div className="hidden sm:flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200/70 shrink-0">
-                <User className="w-3 h-3 text-blue-600" />
-                Account
-              </span>
-              <span className="text-sm font-semibold text-slate-900 truncate">{activeNavItem?.label}</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <Link
-              to="/home"
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200/90 transition"
-            >
-              <ExternalLink className="w-3.5 h-3.5 text-slate-500" />
-              <span>Explore Site</span>
-            </Link>
-
-            <button
-              type="button"
-              onClick={() => navigate('/home')}
-              className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-full transition-colors cursor-pointer shadow-2xs"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">New Booking</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => loadTabData(activeTab)}
-              aria-label="Refresh dashboard data"
-              title="Refresh data"
-              className="w-9 h-9 rounded-full border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-600 transition cursor-pointer"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-blue-600' : ''}`} />
-            </button>
-
-            <NotificationBell
-              notifications={(Array.isArray(notifications) ? notifications : []).map((n) => ({
-                ...n,
-                id: n._id || n.id,
-                read: Boolean(n.isRead ?? n.read),
-                timestamp: n.createdAt || n.timestamp,
-                message: n.message || n.body || '',
-              }))}
-              onMarkAsRead={handleMarkNotificationRead}
-              onClearAll={handleMarkAllRead}
-              onNotificationClick={(n) => {
-                const t = String(n.type || '').toLowerCase();
-                if (t.includes('booking') || t.includes('cancel') || t.includes('hcn') || n.data?.bookingId) {
-                  handleTabChange('bookings');
-                } else if (t.includes('payment') || t.includes('refund')) {
-                  handleTabChange('payments');
-                } else if (t.includes('support') || t.includes('ticket')) {
-                  handleTabChange('support');
-                } else {
-                  handleTabChange('preferences');
-                }
-              }}
-              footerAction={{
-                label: 'Notification Preferences',
-                onClick: () => handleTabChange('preferences'),
-              }}
-            />
-
-            <div className="hidden sm:flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-[#0f172a] text-white">
-              <div className="relative">
-                <div className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-xs font-bold text-white overflow-hidden">
-                  {profile?.profilePicture && !avatarError ? (
-                    <img
-                      src={profile.profilePicture}
-                      alt=""
-                      onError={() => setAvatarError(true)}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <span>{avatarLetter}</span>
-                  )}
-                </div>
-                <label
-                  title="Upload profile picture"
-                  className="absolute -bottom-1 -right-1 bg-white text-slate-700 rounded-full p-0.5 cursor-pointer hover:bg-blue-50 border border-slate-200 shadow-2xs"
-                >
-                  <Camera className="w-2.5 h-2.5" />
-                  <input type="file" className="hidden" accept="image/*" onChange={handleFileUpload} />
-                </label>
-              </div>
-              <span className="text-xs font-semibold tracking-wide max-w-[110px] truncate uppercase">
-                {displayFirstName || displayName}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              aria-label="Logout"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-full text-xs font-semibold text-slate-700 bg-white border border-slate-200/90 hover:border-red-200 hover:bg-red-50 hover:text-[#B3453D] transition cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Logout</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <div className="flex relative flex-1">
+      <div className="flex relative flex-1 border-t border-slate-200/70">
         {/* Mobile Drawer Backdrop */}
         {mobileMenuOpen && (
           <div
             onClick={() => setMobileMenuOpen(false)}
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-40 lg:hidden"
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-[115] lg:hidden"
             aria-hidden="true"
           />
         )}
@@ -2039,7 +1916,7 @@ const AccountDashboard = () => {
             mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
           } ${
             sidebarCollapsed ? 'lg:w-[76px]' : 'lg:w-64'
-          } fixed lg:sticky top-0 lg:top-16 left-0 h-screen lg:h-[calc(100vh-4rem)] w-72 bg-white border-r border-slate-200/80 z-50 lg:z-30 transition-all duration-200 ease-out flex flex-col shrink-0`}
+          } fixed lg:sticky top-0 lg:top-[104px] left-0 h-screen lg:h-[calc(100vh-104px)] w-72 bg-white border-r border-slate-200/80 z-[120] lg:z-30 transition-all duration-200 ease-out flex flex-col shrink-0`}
         >
           {/* Mobile Drawer Header */}
           <div className="flex lg:hidden items-center justify-between px-4 h-16 border-b border-slate-100 shrink-0">
@@ -2108,20 +1985,53 @@ const AccountDashboard = () => {
 
           {/* Compact Member Footer Card */}
           {!sidebarCollapsed && (
-            <div className="p-3 border-t border-slate-100 shrink-0">
-              <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3">
-                <p className="text-xs font-bold text-slate-900 truncate">{displayName}</p>
-                <p className="text-[11px] text-slate-500 truncate">{user?.email || profile?.email}</p>
+            <div className="p-3 border-t border-slate-100 shrink-0 space-y-2">
+              <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-3 flex items-center gap-2.5">
+                <div className="relative shrink-0">
+                  <div className="w-9 h-9 rounded-full bg-[#0f172a] text-white flex items-center justify-center font-bold text-xs overflow-hidden">
+                    {profile?.profilePicture && !avatarError ? (
+                      <img
+                        src={profile.profilePicture}
+                        alt=""
+                        onError={() => setAvatarError(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span>{avatarLetter}</span>
+                    )}
+                  </div>
+                  <label
+                    title="Upload profile picture"
+                    className="absolute -bottom-1 -right-1 bg-blue-600 text-white rounded-full p-0.5 cursor-pointer hover:bg-blue-700 border border-white"
+                  >
+                    <Camera className="w-2.5 h-2.5" />
+                    <input type="file" className="hidden" accept="image/*" onChange={handleFileUpload} />
+                  </label>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-slate-900 truncate">{displayName}</p>
+                  <p className="text-[11px] text-slate-500 truncate">{user?.email || profile?.email}</p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => handleTabChange('security')}
-                  className={`mt-2 inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-full border cursor-pointer transition-colors ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-semibold rounded-full border cursor-pointer transition-colors ${
                     profile?.isEmailVerified
                       ? 'bg-emerald-50 text-[#1F6A5B] border-emerald-200/80'
                       : 'bg-amber-50 text-[#9C621E] border-amber-200/80 hover:bg-amber-100'
                   }`}
                 >
-                  {profile?.isEmailVerified ? '✓ Email Verified' : 'Verify Email →'}
+                  {profile?.isEmailVerified ? '✓ Verified' : 'Verify Email →'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold text-slate-600 hover:text-[#B3453D] hover:bg-red-50 transition cursor-pointer"
+                >
+                  <LogOut className="w-3 h-3" />
+                  <span>Logout</span>
                 </button>
               </div>
             </div>
@@ -2141,18 +2051,37 @@ const AccountDashboard = () => {
 
           {/* Admin-CMS-Style Page Header Strip */}
           <div className="mb-5 sm:mb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                <span>My Account</span>
-                <span>/</span>
-                <span className="text-blue-600">{activeNavItem?.label}</span>
+            <div className="flex items-start gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                aria-label="Toggle dashboard menu"
+                className="lg:hidden mt-1 w-9 h-9 rounded-full border border-slate-200/90 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 shrink-0 cursor-pointer shadow-2xs"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed((prev) => !prev)}
+                aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                className="hidden lg:flex mt-1 w-9 h-9 rounded-full border border-slate-200/90 bg-white hover:bg-slate-50 items-center justify-center text-slate-600 shrink-0 cursor-pointer shadow-2xs transition"
+              >
+                {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              </button>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                  <span>My Account</span>
+                  <span>/</span>
+                  <span className="text-blue-600">{activeNavItem?.label}</span>
+                </div>
+                <h1 className="text-2xl sm:text-[1.75rem] font-bold text-slate-900 tracking-tight leading-tight">
+                  {activeTab === 'overview' ? `Welcome back, ${displayFirstName || displayName}` : activeNavItem?.label}
+                </h1>
+                {activeNavItem?.description && (
+                  <p className="text-xs sm:text-sm text-slate-500 mt-1">{activeNavItem.description}</p>
+                )}
               </div>
-              <h1 className="text-2xl sm:text-[1.75rem] font-bold text-slate-900 tracking-tight leading-tight">
-                {activeTab === 'overview' ? `Welcome back, ${displayFirstName || displayName}` : activeNavItem?.label}
-              </h1>
-              {activeNavItem?.description && (
-                <p className="text-xs sm:text-sm text-slate-500 mt-1">{activeNavItem.description}</p>
-              )}
             </div>
 
             <div className="flex items-center gap-2 flex-wrap shrink-0">
@@ -2187,6 +2116,33 @@ const AccountDashboard = () => {
                 }
                 return null;
               })()}
+              <NotificationBell
+                notifications={(Array.isArray(notifications) ? notifications : []).map((n) => ({
+                  ...n,
+                  id: n._id || n.id,
+                  read: Boolean(n.isRead ?? n.read),
+                  timestamp: n.createdAt || n.timestamp,
+                  message: n.message || n.body || '',
+                }))}
+                onMarkAsRead={handleMarkNotificationRead}
+                onClearAll={handleMarkAllRead}
+                onNotificationClick={(n) => {
+                  const t = String(n.type || '').toLowerCase();
+                  if (t.includes('booking') || t.includes('cancel') || t.includes('hcn') || n.data?.bookingId) {
+                    handleTabChange('bookings');
+                  } else if (t.includes('payment') || t.includes('refund')) {
+                    handleTabChange('payments');
+                  } else if (t.includes('support') || t.includes('ticket')) {
+                    handleTabChange('support');
+                  } else {
+                    handleTabChange('preferences');
+                  }
+                }}
+                footerAction={{
+                  label: 'Notification Preferences',
+                  onClick: () => handleTabChange('preferences'),
+                }}
+              />
               <button
                 type="button"
                 onClick={() => loadTabData(activeTab)}
@@ -2194,6 +2150,14 @@ const AccountDashboard = () => {
               >
                 <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${loading ? 'animate-spin text-blue-600' : ''}`} />
                 <span>Refresh</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 shadow-2xs transition cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Booking</span>
               </button>
             </div>
           </div>
@@ -2643,13 +2607,11 @@ const AccountDashboard = () => {
                       <BookingCard
                         key={booking._id}
                         booking={booking}
-                        onCancelRequest={(b) => {
-                          setCancelTarget(b);
-                          setCancelReason('');
-                        }}
+                        onCancelRequest={handleRequestCancelViaSupport}
                         onPayNow={handlePayNow}
                         onVoucher={setVoucherBooking}
                         onOpenSupport={handleOpenSupportForBooking}
+                        onViewDetails={setInspectBooking}
                         toPKR={toPKR}
                       />
                     ))}
@@ -4123,6 +4085,19 @@ const AccountDashboard = () => {
           </div>
         </div>
       )}
+
+      <CustomerBookingDetailModal
+        booking={inspectBooking}
+        open={Boolean(inspectBooking)}
+        onOpenChange={(open) => {
+          if (!open) setInspectBooking(null);
+        }}
+        onPayNow={handlePayNow}
+        onVoucher={setVoucherBooking}
+        onRequestCancelSupport={handleRequestCancelViaSupport}
+        onOpenSupport={handleOpenSupportForBooking}
+        toPKR={toPKR}
+      />
 
       {voucherBooking && <BookingVoucher booking={voucherBooking} onClose={() => setVoucherBooking(null)} />}
     </div>
