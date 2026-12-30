@@ -1292,9 +1292,11 @@ router.get('/system-status',
   async (req, res) => {
     try {
       const mongoose = require('mongoose');
-      const { isRedisReady } = require('../config/redis.config');
+      const { isRedisReady, getRedisStats } = require('../config/redis.config');
       const { hotelbedsBreaker } = require('../utils/hotelbedsCircuitBreaker.util');
-      const { getLatencyStats } = require('../middlewares/requestMetrics.middleware');
+      const { getLatencyStats, getRuntimeMetrics } = require('../middlewares/requestMetrics.middleware');
+      const { getContainerMemoryInfo } = require('../utils/memoryLimit.util');
+      const { getJobsStatus } = require('../utils/jobTracker.util');
 
       const dbReady = mongoose.connection.readyState === 1;
       const envName = process.env.NODE_ENV || 'development';
@@ -1302,8 +1304,13 @@ router.get('/system-status',
       const mem = process.memoryUsage();
       const rssMb = Math.round(mem.rss / (1024 * 1024));
       const heapUsedMb = Math.round(mem.heapUsed / (1024 * 1024));
-      const memory = { rssMb, heapUsedMb, limitMb: 512 };
+      const { limitMb, recommendedHeapMb, source: memorySource } = getContainerMemoryInfo();
+      const usagePercent = limitMb > 0 ? Math.round((rssMb / limitMb) * 100) : 0;
+      const memory = { rssMb, heapUsedMb, limitMb, heapLimitMb: recommendedHeapMb, usagePercent, source: memorySource };
       const latency = getLatencyStats();
+      const runtime = getRuntimeMetrics();
+      const redisStats = getRedisStats();
+      const jobs = getJobsStatus();
 
       const formatUptime = (sec) => {
         const h = Math.floor(sec / 3600);
@@ -1377,7 +1384,9 @@ router.get('/system-status',
         hbBreakerState === 'OPEN' ||
         hbBreakerState === 'HALF_OPEN' ||
         (typeof p95 === 'number' && p95 >= 2000) ||
-        rssMb >= 430
+        usagePercent >= 84 ||
+        runtime.cpuPercent >= 85 ||
+        runtime.error5xxRatePct >= 10
       ) {
         overall = 'warning';
       }
@@ -1390,6 +1399,9 @@ router.get('/system-status',
           uptimeSeconds,
           memory,
           latency,
+          runtime,
+          redisStats,
+          jobs,
           services: {
             api: {
               status: 'online',

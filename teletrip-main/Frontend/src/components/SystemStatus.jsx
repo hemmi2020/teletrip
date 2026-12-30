@@ -112,6 +112,9 @@ const SystemStatus = ({ status = {}, onRefresh, refreshing = false }) => {
   const overall = getStatusStyle(status.overall || 'online');
   const p95 = status?.latency?.p95Ms;
   const memory = status?.memory;
+  const runtime = status?.runtime;
+  const redisStats = status?.redisStats;
+  const jobs = Array.isArray(status?.jobs) ? status.jobs : [];
   const uptimeText = formatUptime(status?.uptimeSeconds);
 
   return (
@@ -182,8 +185,62 @@ const SystemStatus = ({ status = {}, onRefresh, refreshing = false }) => {
         ))}
       </div>
 
+      {jobs.length > 0 && (
+        <div className="mt-4 pt-3 border-t border-slate-100">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+            Background Jobs
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {jobs.map((job) => {
+              const jobState =
+                job.lastStatus === 'ok'
+                  ? 'online'
+                  : job.lastStatus === 'error'
+                  ? 'offline'
+                  : 'unconfigured';
+              const style = getStatusStyle(jobState);
+              const lastRun = job.lastRunAt
+                ? new Date(job.lastRunAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : 'Pending first run';
+              return (
+                <div
+                  key={job.key}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-100 bg-slate-50/60"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-slate-800 truncate">{job.label}</p>
+                    <p className="text-[10px] text-slate-400 truncate tabular-nums">
+                      {job.intervalLabel} · {lastRun}
+                    </p>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border shrink-0 ${style.pill}`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${style.dot}`} />
+                    {job.lastStatus === 'ok' ? 'OK' : job.lastStatus === 'error' ? 'Error' : 'Idle'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex flex-wrap items-center gap-2">
+          {runtime?.cpuPercent !== undefined && (
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border tabular-nums ${
+                runtime.cpuPercent < 65
+                  ? 'text-[#1F6A5B] bg-emerald-50 border-emerald-200/80'
+                  : runtime.cpuPercent < 85
+                  ? 'text-[#9C621E] bg-amber-50 border-amber-200/80'
+                  : 'text-[#B3453D] bg-red-50 border-red-200/80'
+              }`}
+            >
+              CPU: {runtime.cpuPercent}%
+            </span>
+          )}
           {p95 !== undefined && (
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border tabular-nums ${
@@ -197,17 +254,46 @@ const SystemStatus = ({ status = {}, onRefresh, refreshing = false }) => {
               API p95: {p95} ms
             </span>
           )}
-          {memory?.rssMb !== undefined && (
+          {memory?.rssMb !== undefined && (() => {
+            const limitMb = memory.limitMb || 512;
+            const pct = typeof memory.usagePercent === 'number'
+              ? memory.usagePercent
+              : Math.round((memory.rssMb / limitMb) * 100);
+            const ramColor =
+              pct < 70
+                ? 'text-[#1F6A5B] bg-emerald-50 border-emerald-200/80'
+                : pct < 84
+                ? 'text-[#9C621E] bg-amber-50 border-amber-200/80'
+                : 'text-[#B3453D] bg-red-50 border-red-200/80';
+            return (
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border tabular-nums ${ramColor}`}
+              >
+                RAM: {memory.rssMb} / {limitMb} MB ({pct}%)
+              </span>
+            );
+          })()}
+          {runtime?.requestsPerMin !== undefined && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border text-slate-700 bg-slate-50 border-slate-200/80 tabular-nums">
+              Traffic: {runtime.requestsPerMin} req/m{runtime.searchRequests5m > 0 ? ` · ${runtime.searchRequests5m} searches (5m)` : ''}
+            </span>
+          )}
+          {runtime?.error5xxRatePct !== undefined && (
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border tabular-nums ${
-                memory.rssMb < 360
+                runtime.error5xxRatePct < 2
                   ? 'text-[#1F6A5B] bg-emerald-50 border-emerald-200/80'
-                  : memory.rssMb < 430
+                  : runtime.error5xxRatePct < 10
                   ? 'text-[#9C621E] bg-amber-50 border-amber-200/80'
                   : 'text-[#B3453D] bg-red-50 border-red-200/80'
               }`}
             >
-              RAM: {memory.rssMb} / {memory.limitMb || 512} MB
+              5xx: {runtime.error5xxRatePct}%
+            </span>
+          )}
+          {redisStats?.hitRatePct !== null && redisStats?.hitRatePct !== undefined && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border text-blue-700 bg-blue-50 border-blue-200/80 tabular-nums">
+              Cache Hit: {redisStats.hitRatePct}%
             </span>
           )}
           {uptimeText && (

@@ -210,18 +210,31 @@ async function runScheduledReportsSweep() {
   }
 }
 
+const { registerJob, recordJobRun } = require('../utils/jobTracker.util');
+
 function startScheduledReportRunner() {
   if (process.env.NODE_ENV === 'test' || runnerTimer) {
     return;
   }
 
+  registerJob('scheduledReports', { label: 'Scheduled Reports', intervalLabel: 'Every 60s' });
+
+  const runTracked = async () => {
+    try {
+      await runScheduledReportsSweep();
+      recordJobRun('scheduledReports', { status: 'ok', summary: 'Checked schedules' });
+    } catch (err) {
+      recordJobRun('scheduledReports', { status: 'error', error: err?.message || 'Runner failed' });
+    }
+  };
+
   // Initial check 30s after boot, then every 60s
   setTimeout(() => {
-    runScheduledReportsSweep().catch(() => {});
+    runTracked().catch(() => {});
   }, 30 * 1000);
 
   runnerTimer = setInterval(() => {
-    runScheduledReportsSweep().catch(() => {});
+    runTracked().catch(() => {});
   }, 60 * 1000);
 
   if (typeof runnerTimer.unref === 'function') {

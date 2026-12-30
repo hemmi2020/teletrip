@@ -90,18 +90,31 @@ async function runEmailLifecycleSweep() {
   }
 }
 
+const { registerJob, recordJobRun } = require('../utils/jobTracker.util');
+
 function startEmailLifecycleScheduler() {
   if (process.env.NODE_ENV === 'test' || schedulerTimer) {
     return;
   }
 
+  registerJob('emailLifecycle', { label: 'Email Lifecycle', intervalLabel: 'Hourly' });
+
+  const runTracked = async () => {
+    try {
+      await runEmailLifecycleSweep();
+      recordJobRun('emailLifecycle', { status: 'ok', summary: 'Sweep completed' });
+    } catch (err) {
+      recordJobRun('emailLifecycle', { status: 'error', error: err?.message || 'Sweep failed' });
+    }
+  };
+
   // Run initial sweep 60s after boot, then hourly
   setTimeout(() => {
-    runEmailLifecycleSweep().catch(() => {});
+    runTracked().catch(() => {});
   }, 60 * 1000);
 
   schedulerTimer = setInterval(() => {
-    runEmailLifecycleSweep().catch(() => {});
+    runTracked().catch(() => {});
   }, 60 * 60 * 1000);
 
   if (typeof schedulerTimer.unref === 'function') {

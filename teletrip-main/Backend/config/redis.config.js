@@ -3,6 +3,7 @@ const Redis = require('ioredis');
 let redisClient = null;
 let redisReady = false;
 let initAttempted = false;
+const redisStats = { hits: 0, misses: 0, sets: 0, errors: 0 };
 
 function normalizeRedisUrl(raw) {
   if (!raw || typeof raw !== 'string') return null;
@@ -72,8 +73,14 @@ async function redisGetJson(key) {
   if (!client || !redisReady) return null;
   try {
     const raw = await client.get(key);
-    return raw ? JSON.parse(raw) : null;
+    if (raw) {
+      redisStats.hits += 1;
+      return JSON.parse(raw);
+    }
+    redisStats.misses += 1;
+    return null;
   } catch {
+    redisStats.errors += 1;
     return null;
   }
 }
@@ -87,8 +94,10 @@ async function redisSetJson(key, value, ttlSeconds = 120, maxBytes = 4 * 1024 * 
       return false;
     }
     await client.set(key, payload, 'EX', Math.max(1, Number(ttlSeconds) || 120));
+    redisStats.sets += 1;
     return true;
   } catch {
+    redisStats.errors += 1;
     return false;
   }
 }
@@ -104,10 +113,19 @@ async function redisDel(key) {
   }
 }
 
+function getRedisStats() {
+  const totalLookups = redisStats.hits + redisStats.misses;
+  return {
+    ...redisStats,
+    hitRatePct: totalLookups > 0 ? Math.round((redisStats.hits / totalLookups) * 100) : null,
+  };
+}
+
 module.exports = {
   getRedisClient,
   isRedisReady,
   redisGetJson,
   redisSetJson,
-  redisDel
+  redisDel,
+  getRedisStats
 };

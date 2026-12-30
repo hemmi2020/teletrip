@@ -15,6 +15,7 @@ const MarkupEngine = require('../services/markupEngine.service');
 const PricingEngine = require('../services/pricingEngine.service');
 const { hotelbedsBreaker, withHotelbedsBreaker } = require('../utils/hotelbedsCircuitBreaker.util');
 const { redisGetJson, redisSetJson } = require('../config/redis.config');
+const { getContainerMemoryInfo } = require('../utils/memoryLimit.util');
 
 // Coalesce concurrent identical Hotelbeds availability searches to prevent OOM spikes
 const inFlightHotelSearches = new Map();
@@ -24,8 +25,9 @@ function applyDefaultSearchCap(searchBody) {
     if (searchBody.filter && searchBody.filter.maxHotels !== undefined && searchBody.filter.maxHotels !== null) {
         return searchBody;
     }
+    const { defaultMaxHotels } = getContainerMemoryInfo();
     searchBody.filter = {
-        maxHotels: 150,
+        maxHotels: defaultMaxHotels,
         ...(searchBody.filter || {})
     };
     return searchBody;

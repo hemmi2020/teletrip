@@ -3,6 +3,7 @@ const Payment = require('../models/payment.model');
 const { cancelBookingWithHotelbeds } = require('./hotelbeds.booking.service');
 const emailService = require('./email.service');
 const pushService = require('./push.service');
+const { registerJob, recordJobRun } = require('../utils/jobTracker.util');
 const { isNotificationEnabled } = require('../utils/notificationSettings.util');
 
 const CHECK_INTERVAL_MS = 15 * 60 * 1000; // Check every 15 minutes
@@ -188,9 +189,12 @@ async function processExpiredUnpaidBookings() {
       cancelled += 1;
       console.log(`[AutoCancel] Cancelled unpaid booking ${booking.bookingReference}`);
     }
+    const summary = `warnings:${warningsSent}, urgent:${urgentWarningsSent}, cancelled:${cancelled}`;
+    recordJobRun('unpaidAutoCancel', { status: 'ok', summary });
     return { warningsSent, urgentWarningsSent, cancelled };
   } catch (err) {
     console.error('[AutoCancel] Scheduler error:', err.message);
+    recordJobRun('unpaidAutoCancel', { status: 'error', error: err.message });
     return { warningsSent, urgentWarningsSent, cancelled, error: err.message };
   } finally {
     isRunning = false;
@@ -198,6 +202,7 @@ async function processExpiredUnpaidBookings() {
 }
 
 function startUnpaidAutoCancelScheduler() {
+  registerJob('unpaidAutoCancel', { label: 'Unpaid Auto-Cancel', intervalLabel: 'Every 15m' });
   // Initial check 60 seconds after startup, then every 15 minutes
   setTimeout(() => {
     processExpiredUnpaidBookings().catch(() => {});

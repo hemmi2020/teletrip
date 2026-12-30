@@ -302,6 +302,9 @@ const AdminDashboard = () => {
             performance: (data.latency?.p95Ms === undefined || data.latency.p95Ms < 2000) ? 'online' : 'warning',
             latency: data.latency,
             memory: data.memory,
+            runtime: data.runtime,
+            redisStats: data.redisStats,
+            jobs: data.jobs,
             uptimeSeconds: data.uptimeSeconds,
             services: {
               ...data.services,
