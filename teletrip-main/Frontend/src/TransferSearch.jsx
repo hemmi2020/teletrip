@@ -245,6 +245,8 @@ const TransferSearch = () => {
       hotelName: `${searchInfo.pickupName || searchInfo.fromCode} → ${searchInfo.dropoffName || searchInfo.toCode}`,
       rateKey: transfer.rateKey, transferType: transfer.transferType,
       vehicle: transfer.vehicle, category: transfer.category,
+      vehiclesNumber: Number(transfer.vehiclesNumber) || 1,
+      contentName: transfer.contentName || null,
       price: pkrTotal, totalPrice: pkrTotal, pricePkr: pkrTotal,
       currency: 'PKR',
       originalAmount: rawAmount,
@@ -509,9 +511,12 @@ const TransferSearch = () => {
                             <span className={`absolute top-2 left-2 z-10 text-[9px] sm:text-[10px] px-2 py-0.5 rounded-md font-bold ${t.transferType === 'PRIVATE' ? 'bg-blue-600/90 text-white' : 'bg-amber-500/90 text-white'}`}>{typeLabel}</span>
                           </div>
                           <div className="p-2.5 sm:p-4 space-y-1 sm:space-y-1.5">
-                            <h2 className="text-xs sm:text-[15px] font-bold text-gray-900 leading-snug line-clamp-2 group-hover:text-blue-600 transition-colors">{t.vehicle || 'Transfer Vehicle'}</h2>
+                            <h2 className="text-xs sm:text-[15px] font-bold text-gray-900 leading-snug line-clamp-2 group-hover:text-blue-600 transition-colors">{t.contentName || t.vehicle || 'Transfer Vehicle'}</h2>
                             <div className="flex items-center text-gray-500 text-[10px] sm:text-xs gap-1.5 flex-wrap">
                               <span className="text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700">{t.category || 'Standard'}</span>
+                              {Number(t.vehiclesNumber) > 1 && (
+                                <span className="text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">{t.vehiclesNumber}× Vehicles</span>
+                              )}
                               <span>{t.minPaxCapacity || 1}–{t.maxPaxCapacity || '?'} pax</span>
                             </div>
                           </div>
@@ -566,11 +571,14 @@ const TransferSearch = () => {
                         <div className="space-y-1 sm:space-y-1.5">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded bg-blue-50 text-blue-700">{t.category || 'Standard'}</span>
+                            {Number(t.vehiclesNumber) > 1 && (
+                              <span className="text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">{t.vehiclesNumber}× Vehicles</span>
+                            )}
                             {t.mustCheckPickupTime && (
                               <span className="text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded bg-amber-50 text-amber-700">Reconfirm Pickup</span>
                             )}
                           </div>
-                          <h2 className="text-sm sm:text-base md:text-lg font-bold text-gray-900 leading-snug line-clamp-2 group-hover:text-blue-600 transition-colors">{t.vehicle || 'Transfer Vehicle'}</h2>
+                          <h2 className="text-sm sm:text-base md:text-lg font-bold text-gray-900 leading-snug line-clamp-2 group-hover:text-blue-600 transition-colors">{t.contentName || t.vehicle || 'Transfer Vehicle'}</h2>
                           {searchInfo && (
                             <div className="flex items-center text-gray-500 text-[10px] sm:text-xs truncate">
                               <MapPin className="w-3 sm:w-3.5 h-3 sm:h-3.5 mr-1 text-gray-400 shrink-0" />

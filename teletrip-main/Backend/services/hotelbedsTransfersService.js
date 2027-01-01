@@ -82,13 +82,15 @@ class HotelbedsTransfersService {
           price: { amount: service.price?.totalAmount, currency: service.price?.currencyId },
           minPaxCapacity: service.minPaxCapacity,
           maxPaxCapacity: service.maxPaxCapacity,
+          vehiclesNumber: Number(service.vehiclesNumber) || 1,
+          contentName: service.content?.name || null,
           content: service.content,
           cancellationPolicies: service.cancellationPolicies,
           images: service.content?.images?.map(img => img.url) || [],
           transferDetails: service.content?.transferDetailInfo || [],
           remarks: service.content?.transferRemarks || [],
           description: service.content?.description || service.content?.vehicle?.description || '',
-          factsheetId: service.factsheetId
+          factsheetId: service.content?.factsheetId ?? service.factsheetId ?? null
         })) || []
       };
     } catch (error) {
@@ -170,7 +172,7 @@ class HotelbedsTransfersService {
           ...(td.companyName ? { companyName: td.companyName } : {})
         })),
         ...(Array.isArray(t.extras) && t.extras.length > 0
-          ? { extras: t.extras.map(ex => ({ type: ex.type || ex.code, unit: Number(ex.unit) || 1 })) }
+          ? { extras: t.extras.map(ex => ({ code: ex.code || ex.type, units: Number(ex.units ?? ex.unit) || 1 })) }
           : {})
       })),
       ...(bookingData.remark ? { remark: String(bookingData.remark).slice(0, 500) } : {}),
@@ -271,15 +273,33 @@ class HotelbedsTransfersService {
         transferBooking: {
           rateKey: bookingData.transfers[0].rateKey,
           holder: bookingData.holder,
-          transfers: bookingData.transfers.map(t => ({
-            vehicle: t.vehicle || 'Transfer Vehicle',
-            category: t.category || 'Standard',
-            pickupDate: new Date(t.transferDetails?.[0]?.date || Date.now()),
-            pickupTime: t.transferDetails?.[0]?.time || '10:00',
-            pickupLocation: t.pickupLocation || t.transferDetails?.[0]?.pickupInformation?.from || {},
-            dropoffLocation: t.dropoffLocation || t.transferDetails?.[0]?.pickupInformation?.to || {},
-            passengers: t.passengers || t.transferDetails?.[0]?.passengers || []
-          })),
+          transfers: bookingData.transfers.map((t, idx) => {
+            const hbxTr = hbxBooking?.transfers?.[idx] || {};
+            return {
+              vehicle: hbxTr.vehicle?.name || t.vehicle || 'Transfer Vehicle',
+              category: hbxTr.category?.name || t.category || 'Standard',
+              transferType: hbxTr.transferType || t.transferType || null,
+              direction: hbxTr.direction || t.direction || null,
+              vehiclesNumber: Number(hbxTr.vehiclesNumber || t.vehiclesNumber) || 1,
+              extras: Array.isArray(hbxTr.extras) ? hbxTr.extras : (Array.isArray(t.extras) ? t.extras : []),
+              pickupDate: new Date(hbxTr.pickupInformation?.date || t.transferDetails?.[0]?.date || Date.now()),
+              pickupTime: hbxTr.pickupInformation?.time || t.transferDetails?.[0]?.time || '10:00',
+              pickupInformation: hbxTr.pickupInformation || null,
+              pickupLocation: t.pickupLocation || hbxTr.pickupInformation?.from || t.transferDetails?.[0]?.pickupInformation?.from || {},
+              dropoffLocation: t.dropoffLocation || hbxTr.pickupInformation?.to || t.transferDetails?.[0]?.pickupInformation?.to || {},
+              passengers: hbxTr.paxes || t.passengers || t.transferDetails?.[0]?.passengers || [],
+              supplierName: hbxTr.supplierName || null,
+              supplierPhoneNumber: hbxTr.supplierPhoneNumber || null,
+              supplierEmergencyNumber: hbxTr.supplierEmergencyNumber || null,
+              hbxEmergencyNumber: hbxTr.hbxEmergencyNumber || null,
+              sourceMarketEmergencyNumber: hbxTr.sourceMarketEmergencyNumber || null,
+              productInstructions: hbxTr.productInstructions || null,
+              productInstructionsHtml: hbxTr.productInstructionsHtml || null,
+              waitTime: hbxTr.waitTime || null,
+              driverContactMessage: hbxTr.driverContactMessage || null,
+              dataProtectionNoticeHtml: hbxTr.dataProtectionNoticeHtml || null
+            };
+          }),
           voucher: hbxBooking?.voucher || null,
           clientReference: hbxPayload.clientReference,
           confirmationNumber: hbxRef
@@ -493,6 +513,57 @@ class HotelbedsTransfersService {
         pages: Math.ceil(total / limit)
       }
     };
+  }
+
+  get contentBaseURL() {
+    if (process.env.TRANSFERS_CONTENT_BASE_URL) {
+      return process.env.TRANSFERS_CONTENT_BASE_URL.replace(/\/+$/, '');
+    }
+    const isLive = !String(this.baseURL).includes('api.test.hotelbeds.com');
+    return isLive
+      ? 'https://api.hotelbeds.com/transfer-content-api/1.0'
+      : 'https://api.test.hotelbeds.com/transfer-content-api/1.0';
+  }
+
+  get cacheBaseURL() {
+    if (process.env.TRANSFERS_CACHE_BASE_URL) {
+      return process.env.TRANSFERS_CACHE_BASE_URL.replace(/\/+$/, '');
+    }
+    const isLive = !String(this.baseURL).includes('api.test.hotelbeds.com');
+    return isLive
+      ? 'https://api.hotelbeds.com/transfer-cache-api/1.0'
+      : 'https://api.test.hotelbeds.com/transfer-cache-api/1.0';
+  }
+
+  async getFactsheet(factsheetId, language = 'en') {
+    const params = new URLSearchParams({ language });
+    if (factsheetId != null) params.set('factsheetId', String(factsheetId));
+    const { data } = await this.client.get(`${this.contentBaseURL}/factsheets?${params.toString()}`);
+    return data;
+  }
+
+  async getResortPolygons() {
+    const { data } = await this.client.get(`${this.contentBaseURL}/resorts/polygons`);
+    return data;
+  }
+
+  async getHotelsByResortId(resortId, includeDetails = false) {
+    const qs = includeDetails ? '?includeDetails=true' : '';
+    const { data } = await this.client.get(`${this.contentBaseURL}/hotelsByResortId/${encodeURIComponent(resortId)}${qs}`);
+    return data;
+  }
+
+  async getBulkResortHotels(offset = 1, limit = 100) {
+    const { data } = await this.client.get(`${this.cacheBaseURL}/resorts/hotels?offset=${encodeURIComponent(offset)}&limit=${encodeURIComponent(limit)}`);
+    return data;
+  }
+
+  async getRoutes({ type, code, language = 'en', offset = 1, limit = 1000, withTransfers = false } = {}) {
+    const params = new URLSearchParams({ language, offset: String(offset), limit: String(limit), withTransfers: String(Boolean(withTransfers)) });
+    if (type) params.set('type', String(type));
+    if (code) params.set('code', String(code));
+    const { data } = await this.client.get(`${this.contentBaseURL}/routes?${params.toString()}`);
+    return data;
   }
 
   handleError(error) {

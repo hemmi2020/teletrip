@@ -907,7 +907,18 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
                   const pickupDesc = pickup.description || tr.pickupDescription || '';
                   const detailsArr = tr.content?.transferDetailInfo || tr.transferDetails || [];
                   const remarksArr = tr.content?.transferRemarks || tr.remarks || [];
-                  const emergency = tr.sourceMarketEmergencyNumber || tr.supplierEmergencyNumber || '+34 971 000 555';
+                  const vehiclesNum = Number(tr.vehiclesNumber) || 1;
+                  const extrasArr = Array.isArray(tr.extras) ? tr.extras : [];
+                  const opSupplierName = tr.supplierName || '';
+                  const opSupplierPhone = tr.supplierPhoneNumber || '';
+                  const opSupplierEmergency = tr.supplierEmergencyNumber || '';
+                  const opHbxEmergency = tr.hbxEmergencyNumber || '';
+                  const emergency = opSupplierEmergency || tr.sourceMarketEmergencyNumber || '+34 971 000 555';
+                  const waitTimeText = tr.waitTime || '';
+                  const prodInstHtml = tr.productInstructionsHtml || '';
+                  const prodInstText = tr.productInstructions || '';
+                  const driverMsgHtml = tr.driverContactMessage || '';
+                  const dataProtHtml = tr.dataProtectionNoticeHtml || '';
 
                   return (
                     <div key={ti} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs">
@@ -915,9 +926,16 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
                         <span className="font-bold text-slate-900">
                           Leg {ti + 1}: {tr.vehicle?.name || tr.vehicle || 'Transfer Vehicle'} ({tr.category?.name || tr.category || 'Standard'})
                         </span>
-                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                          {tr.direction || (ti === 0 ? 'OUTBOUND' : 'RETURN')}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {vehiclesNum > 1 && (
+                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              {vehiclesNum}× Vehicles
+                            </span>
+                          )}
+                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                            {tr.direction || (ti === 0 ? 'OUTBOUND' : 'RETURN')}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -939,13 +957,52 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
                         </div>
                       </div>
 
-                      {(pickup.address || pickupDesc) && (
-                        <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1 text-slate-700">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Pickup Information</span>
+                      {extrasArr.length > 0 && (
+                        <div className="rounded-lg bg-indigo-50/60 border border-indigo-200 p-3 space-y-1 text-indigo-950">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-700 block">Booked Optional Extras</span>
+                          <div className="flex flex-wrap gap-2">
+                            {extrasArr.map((ex, ei) => (
+                              <span key={ei} className="inline-flex items-center px-2 py-0.5 rounded bg-white border border-indigo-200 text-[11px] font-semibold">
+                                {ex.type || ex.name || ex.code} × {ex.unit || 1}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {(pickup.address || prodInstHtml || prodInstText || pickupDesc) && (
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1.5 text-slate-700">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Pickup &amp; Operational Instructions</span>
                           {pickup.address && (
                             <p className="font-semibold text-slate-900">{[pickup.address, pickup.town, pickup.zip].filter(Boolean).join(', ')}</p>
                           )}
-                          {pickupDesc && <p className="leading-relaxed whitespace-pre-line">{pickupDesc}</p>}
+                          {prodInstHtml ? (
+                            <div
+                              className="leading-relaxed text-[11px] prose-sm max-w-none"
+                              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(prodInstHtml) }}
+                            />
+                          ) : prodInstText ? (
+                            <p className="leading-relaxed whitespace-pre-line">{prodInstText}</p>
+                          ) : pickupDesc ? (
+                            <p className="leading-relaxed whitespace-pre-line">{pickupDesc}</p>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {waitTimeText && (
+                        <div className="rounded-lg bg-blue-50/60 border border-blue-200 p-3 text-blue-950 space-y-0.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">Waiting Time &amp; Delay Policy</span>
+                          <p className="leading-relaxed">{waitTimeText}</p>
+                        </div>
+                      )}
+
+                      {driverMsgHtml && (
+                        <div className="rounded-lg bg-emerald-50/60 border border-emerald-200 p-3 text-emerald-950 space-y-0.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 block">How to Contact / Locate Your Driver</span>
+                          <div
+                            className="leading-relaxed text-[11px] [&_a]:underline [&_a]:font-semibold"
+                            dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(driverMsgHtml) }}
+                          />
                         </div>
                       )}
 
@@ -985,9 +1042,26 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
                         </div>
                       )}
 
-                      <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
-                        24/7 Emergency Hotline: <strong className="text-slate-800">{emergency}</strong> · Telitrip: <strong className="text-slate-800">+92 300 0347881</strong>
+                      <div className="text-[11px] text-slate-600 pt-2 border-t border-slate-100 space-y-0.5">
+                        {opSupplierName && (
+                          <div>Operating Supplier: <strong className="text-slate-900">{opSupplierName}</strong></div>
+                        )}
+                        {opSupplierPhone && (
+                          <div>Supplier Phone: <strong className="text-slate-800">{opSupplierPhone}</strong></div>
+                        )}
+                        <div>
+                          Emergency Hotline: <strong className="text-slate-800">{emergency}</strong>
+                          {opHbxEmergency ? <> · HBX Emergency: <strong className="text-slate-800">{opHbxEmergency}</strong></> : null}
+                          {' '}· Telitrip: <strong className="text-slate-800">+92 300 0347881</strong>
+                        </div>
                       </div>
+
+                      {dataProtHtml && (
+                        <div
+                          className="text-[10px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-2.5 leading-relaxed [&_a]:underline"
+                          dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(dataProtHtml) }}
+                        />
+                      )}
                     </div>
                   );
                 })}

@@ -12,9 +12,9 @@ const transfersLimiter = rateLimit({
 });
 
 const searchValidation = [
-  body('fromType').customSanitizer(v => typeof v === 'string' ? v.trim().toUpperCase() : v).isIn(['ATLAS', 'IATA', 'GIATA', 'PORT', 'STATION']).withMessage('Invalid fromType'),
+  body('fromType').customSanitizer(v => typeof v === 'string' ? v.trim().toUpperCase() : v).isIn(['ATLAS', 'IATA', 'GIATA', 'PORT', 'STATION', 'RESORT']).withMessage('Invalid fromType'),
   body('fromCode').notEmpty().withMessage('fromCode is required'),
-  body('toType').customSanitizer(v => typeof v === 'string' ? v.trim().toUpperCase() : v).isIn(['ATLAS', 'IATA', 'GIATA', 'PORT', 'STATION']).withMessage('Invalid toType'),
+  body('toType').customSanitizer(v => typeof v === 'string' ? v.trim().toUpperCase() : v).isIn(['ATLAS', 'IATA', 'GIATA', 'PORT', 'STATION', 'RESORT']).withMessage('Invalid toType'),
   body('toCode').notEmpty().withMessage('toCode is required'),
   body('outbound').notEmpty().withMessage('Date is required'),
   body('inbound').optional({ nullable: true, checkFalsy: true }).isString(),

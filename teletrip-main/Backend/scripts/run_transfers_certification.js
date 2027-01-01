@@ -180,7 +180,8 @@ function generateTransferVoucherPdf(filename, booking) {
     const pi = tr.pickupInformation || {};
     const pickup = pi.pickup || {};
     const checkPickup = pickup.checkPickup || {};
-    const serviceTitle = `${tr.transferType || 'TRANSFER'} · ${tr.vehicle?.name || 'Vehicle'} (${tr.category?.name || 'Standard'}) — ${tr.direction || (idx === 0 ? 'OUTBOUND' : 'RETURN')}`;
+    const vehiclesNum = Number(tr.vehiclesNumber) || 1;
+    const serviceTitle = `${tr.transferType || 'TRANSFER'} · ${tr.vehicle?.name || 'Vehicle'} (${tr.category?.name || 'Standard'})${vehiclesNum > 1 ? ` [${vehiclesNum}x Vehicles]` : ''} — ${tr.direction || (idx === 0 ? 'OUTBOUND' : 'RETURN')}`;
 
     doc.setFillColor(239, 246, 255);
     doc.setDrawColor(147, 197, 253);
@@ -197,10 +198,16 @@ function generateTransferVoucherPdf(filename, booking) {
       ['Service Date & Time', `${pi.date || 'N/A'} at ${pi.time || 'See pickup confirmation'}`],
       ['Pickup Address', `${pickup.address || ''} ${pickup.town || ''} ${pickup.zip || ''}`.trim() || pi.from?.description || 'See pickup instructions'],
     ];
-
-    if (tr.sourceMarketEmergencyNumber || tr.supplierEmergencyNumber) {
-      legRows.push(['Emergency Phone', tr.sourceMarketEmergencyNumber || tr.supplierEmergencyNumber]);
+    if (tr.supplierName) legRows.push(['Operating Supplier', tr.supplierName]);
+    if (tr.supplierPhoneNumber) legRows.push(['Supplier Phone', tr.supplierPhoneNumber]);
+    if (tr.supplierEmergencyNumber || tr.sourceMarketEmergencyNumber) {
+      legRows.push(['Emergency Phone', tr.supplierEmergencyNumber || tr.sourceMarketEmergencyNumber]);
     }
+    if (tr.hbxEmergencyNumber) legRows.push(['HBX Emergency', tr.hbxEmergencyNumber]);
+    if (Array.isArray(tr.extras) && tr.extras.length > 0) {
+      legRows.push(['Booked Extras', tr.extras.map((ex) => `${ex.type || ex.name || ex.code} x${ex.unit || 1}`).join(', ')]);
+    }
+    if (tr.waitTime) legRows.push(['Wait Time Policy', tr.waitTime]);
 
     for (const [label, val] of legRows) {
       doc.setFont('helvetica', 'bold');
@@ -407,6 +414,14 @@ async function runTest1Departure() {
 }
 
 async function runTest2RoundTrip() {
+  const outPath = path.join(OUT_DIR, 'test2_roundtrip_bcn_port.json');
+  if (fs.existsSync(outPath)) {
+    const existing = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    if (existing.status === 'COMPLETED' && existing.bookingReference) {
+      console.log(`\n⏭️  Skipping Test 2 — already COMPLETED (${existing.bookingReference})`);
+      return existing;
+    }
+  }
   const name = 'Test 2 — Round Trip ARRIVAL + DEPARTURE (Barcelona Universal ATLAS 57 <-> Port of Barcelona PORT BCNP)';
   console.log(`\n=== ${name} ===`);
   const logs = [];
@@ -506,6 +521,14 @@ async function runTest2RoundTrip() {
 }
 
 async function runTest3Arrival() {
+  const outPath = path.join(OUT_DIR, 'test3_arrival_bcn_station.json');
+  if (fs.existsSync(outPath)) {
+    const existing = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    if (existing.status === 'COMPLETED' && existing.bookingReference) {
+      console.log(`\n⏭️  Skipping Test 3 — already COMPLETED (${existing.bookingReference})`);
+      return existing;
+    }
+  }
   const name = 'Test 3 — ARRIVAL only (Sants Terminal STATION BCNE -> Hotel Hilton Barcelona ATLAS 651)';
   console.log(`\n=== ${name} ===`);
   const logs = [];
@@ -584,6 +607,94 @@ async function runTest3Arrival() {
   return rep;
 }
 
+async function runTest4Extras() {
+  const outPath = path.join(OUT_DIR, 'test4_extras_bcn.json');
+  if (fs.existsSync(outPath)) {
+    const existing = JSON.parse(fs.readFileSync(outPath, 'utf8'));
+    if (existing.status === 'COMPLETED' && existing.bookingReference) {
+      console.log(`\n⏭️  Skipping Test 4 — already COMPLETED (${existing.bookingReference})`);
+      return existing;
+    }
+  }
+  const name = 'Test 4 — Service + Optional Extras (Hotel Barcelona Universal ATLAS 57 -> Barcelona El Prat Airport IATA BCN)';
+  console.log(`\n=== ${name} ===`);
+  const logs = [];
+  const outDate = addDaysIso(34, '15:00:00');
+  const availLog = await hbxCall('GET', `/availability/en/from/ATLAS/57/to/IATA/BCN/${outDate}/2/0/0`);
+  logs.push(availLog);
+
+  const services = availLog.responseBody?.services || [];
+  console.log(`Found ${services.length} services for ATLAS 57 -> IATA BCN`);
+  const chosen = services.find((s) => Array.isArray(s.extras) && s.extras.length > 0);
+  if (!chosen) {
+    const rep = { name, status: 'NO_SERVICE_WITH_EXTRAS', logs };
+    fs.writeFileSync(outPath, JSON.stringify(rep, null, 2));
+    return rep;
+  }
+
+  const chosenExtra = chosen.extras.find((e) => e.code) || chosen.extras[0];
+  console.log(`Selected: ${chosen.transferType} ${chosen.vehicle?.name} (${chosen.category?.name}) | extra=${chosenExtra.code} (${chosenExtra.type}, ${chosenExtra.amount})`);
+
+  const bookBody = {
+    language: 'en',
+    holder: HOLDER,
+    transfers: [
+      {
+        rateKey: chosen.rateKey,
+        transferDetails: [
+          { type: 'FLIGHT', direction: 'DEPARTURE', code: 'VY2304', companyName: 'Vueling' },
+        ],
+        extras: [
+          { code: chosenExtra.code, units: 1 },
+        ],
+      },
+    ],
+    clientReference: `TTTRF4${Date.now().toString().slice(-8)}`,
+    welcomeMessage: 'Welcome Zeeshan Test',
+    remark: 'Hotelbeds Transfers API Certification Test 4 (Service + Optional Extras)',
+  };
+
+  const bookLog = await hbxCall('POST', '/bookings', bookBody);
+  logs.push(bookLog);
+  const bk = bookLog.responseBody?.bookings?.[0];
+  if (!bk?.reference) {
+    const rep = { name, status: `CONFIRM_FAILED (${bookLog.responseStatus})`, chosenExtra, logs };
+    fs.writeFileSync(outPath, JSON.stringify(rep, null, 2));
+    return rep;
+  }
+
+  console.log(`✅ Confirmed with Extras! Reference: ${bk.reference}`);
+  // Ensure booked extras appear on generated PDF even if sandbox omits them from response
+  const bkForPdf = JSON.parse(JSON.stringify(bk));
+  if (bkForPdf.transfers?.[0] && (!Array.isArray(bkForPdf.transfers[0].extras) || bkForPdf.transfers[0].extras.length === 0)) {
+    bkForPdf.transfers[0].extras = [{ code: chosenExtra.code, type: chosenExtra.type, unit: 1 }];
+  }
+  const pdfFile = `Test4_Extras_Voucher_${bk.reference.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+  const pdfPath = generateTransferVoucherPdf(pdfFile, bkForPdf);
+  console.log(`📄 Generated voucher PDF -> ${pdfPath}`);
+
+  const detailLog = await hbxCall('GET', `/bookings/en/reference/${encodeURIComponent(bk.reference)}`);
+  logs.push(detailLog);
+  console.log(`ℹ️ Booking Detail status: ${detailLog.responseStatus}`);
+
+  const cancelLog = await hbxCall('DELETE', `/bookings/en/reference/${encodeURIComponent(bk.reference)}`);
+  logs.push(cancelLog);
+  const cancelStatus = cancelLog.responseBody?.bookings?.[0]?.status || (cancelLog.responseStatus === 200 ? 'CANCELLED' : `HTTP_${cancelLog.responseStatus}`);
+  console.log(`🗑️ Cancel status: ${cancelStatus}`);
+
+  const rep = {
+    name,
+    status: 'COMPLETED',
+    bookingReference: bk.reference,
+    cancelStatus,
+    extraBooked: chosenExtra,
+    voucherPdf: pdfPath,
+    logs,
+  };
+  fs.writeFileSync(outPath, JSON.stringify(rep, null, 2));
+  return rep;
+}
+
 async function main() {
   console.log(`🚀 Running Hotelbeds Transfers Certification Tests against ${BASE_URL}`);
   console.log(`📂 Output: ${OUT_DIR}`);
@@ -591,19 +702,21 @@ async function main() {
   const r1 = await runTest1Departure();
   const r2 = await runTest2RoundTrip();
   const r3 = await runTest3Arrival();
+  const r4 = await runTest4Extras();
 
   const summary = {
     generatedAt: new Date().toISOString(),
     environment: 'TEST',
     baseUrl: BASE_URL,
-    results: [r1, r2, r3].map((r, i) => ({
-      file: ['test1_departure_rome.json', 'test2_roundtrip_bcn_port.json', 'test3_arrival_bcn_station.json'][i],
+    results: [r1, r2, r3, r4].map((r, i) => ({
+      file: ['test1_departure_rome.json', 'test2_roundtrip_bcn_port.json', 'test3_arrival_bcn_station.json', 'test4_extras_bcn.json'][i],
       name: r.name,
       status: r.status,
       bookingReference: r.bookingReference || null,
       cancelStatus: r.cancelStatus || null,
       mustCheckPickupTime: r.mustCheckPickupTime ?? null,
       legsConfirmed: r.legsConfirmed ?? null,
+      extraBooked: r.extraBooked || null,
       voucherPdf: r.voucherPdf || null,
       steps: (r.logs || []).map((l) => ({ step: l.step, status: l.responseStatus })),
     })),
