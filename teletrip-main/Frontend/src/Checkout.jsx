@@ -2414,7 +2414,7 @@ const handlePaymentSubmit = () => {
     return (
       <>
         <Header />
-        <div className="pt-20 min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="pt-28 sm:pt-32 min-h-screen bg-gray-50 flex items-center justify-center">
           <div className="max-w-md mx-auto px-4 py-12 text-center w-full">
             {holdExpired ? (
               <div className="bg-white rounded-2xl p-6 sm:p-8 border border-amber-200 shadow-sm space-y-4">
@@ -2458,7 +2458,7 @@ const handlePaymentSubmit = () => {
   return (
     <>
       <Header />
-      <div className="pt-20 min-h-screen bg-gray-50">
+      <div className="pt-28 sm:pt-32 min-h-screen bg-gray-50">
         <div className="max-w-7xl mx-auto px-4 py-8">
           <div className="mb-6">
             <h1 className="text-2xl sm:text-3xl font-black text-gray-900">

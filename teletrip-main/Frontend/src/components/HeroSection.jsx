@@ -34,6 +34,7 @@ import {
 } from "../utils/instantSearchData";
 import { searchTransfers } from "../services/transfersApi";
 import { getApiBaseUrl } from "../utils/apiConfig";
+import { cachedFetchJson } from "../utils/publicFetchCache";
 import HeroAnimatedTaglines, { SCRIM_TINTS, FOCAL_POINT_CLASS } from "./HeroAnimatedTaglines";
 
 import "react-date-range/dist/styles.css";
@@ -188,8 +189,7 @@ export default function HeroSection() {
 
   useEffect(() => {
     let mounted = true;
-    fetch(`${API_BASE}/api/settings/hero`)
-      .then((r) => (r.ok ? r.json() : null))
+    cachedFetchJson(`${API_BASE}/api/settings/hero`, 60000)
       .then((json) => {
         if (mounted && json?.success && json?.data) {
           setCmsHero(json.data);

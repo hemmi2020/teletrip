@@ -50,8 +50,8 @@ connectToDb();
 getRedisClient();
 const app = express();
 
-// Trust proxy - IMPORTANT for rate limiting on Render
-app.set('trust proxy', 1);
+// Trust proxy - IMPORTANT for rate limiting behind Cloudflare / Render multi-hop proxies
+app.set('trust proxy', true);
 
 // Request ID + p95 latency instrumentation
 app.use(requestMetricsMiddleware);
@@ -97,10 +97,40 @@ app.use(xss());
 // Compression
 app.use(compression());
 
-// General API rate limiting (more lenient)
+// Resolve real client IP across multi-hop proxies (Cloudflare -> Render LB -> Express)
+const getClientIp = (req) => {
+    const cfIp = req.headers['cf-connecting-ip'];
+    if (cfIp && typeof cfIp === 'string') return cfIp.trim();
+    const trueClientIp = req.headers['true-client-ip'];
+    if (trueClientIp && typeof trueClientIp === 'string') return trueClientIp.trim();
+    const xff = req.headers['x-forwarded-for'];
+    if (xff && typeof xff === 'string') {
+        const first = xff.split(',')[0].trim();
+        if (first) return first;
+    }
+    return req.ip || req.socket?.remoteAddress || 'unknown';
+};
+
+const isPublicReadOnlyRequest = (req) => {
+    if (req.method === 'OPTIONS') return true;
+    const url = (req.originalUrl || req.url || '').split('?')[0];
+    if (url === '/' || url === '/health') return true;
+    if (req.method === 'GET') {
+        if (url.startsWith('/api/settings/')) return true;
+        if (url === '/api/currency/rate') return true;
+        if (url === '/api/destinations' || url.startsWith('/api/destinations/')) return true;
+        if (url === '/api/push/public-key') return true;
+    }
+    return false;
+};
+
+// General API rate limiting (more lenient, skips lightweight public config/read endpoints)
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 500, // Increased from 100
+    max: 2000,
+    keyGenerator: getClientIp,
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    skip: isPublicReadOnlyRequest,
     message: 'Too many requests from this IP, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
@@ -109,7 +139,9 @@ const generalLimiter = rateLimit({
 // Strict rate limiting for geocoding API (the problematic endpoint)
 const geocodeLimiter = rateLimit({
     windowMs: 1 * 60 * 1000, // 1 minute
-    max: 10, // 10 requests per minute
+    max: 40, // 40 requests per minute
+    keyGenerator: getClientIp,
+    validate: { trustProxy: false, xForwardedForHeader: false },
     message: 'Too many geocoding requests, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
@@ -120,7 +152,9 @@ const geocodeLimiter = rateLimit({
 // Rate limiting for location & city search endpoints (autocomplete + HBX/GeoNames)
 const locationSearchLimiter = rateLimit({
     windowMs: 1 * 60 * 1000, // 1 minute
-    max: 30,
+    max: 120,
+    keyGenerator: getClientIp,
+    validate: { trustProxy: false, xForwardedForHeader: false },
     message: 'Too many location search requests, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
@@ -167,6 +201,7 @@ app.use('/api/site-access', siteAccessRoutes);
 // Public WhatsApp, Hero & Announcement settings (no auth required)
 const SystemSettings = require('./models/systemsetting.model');
 app.get('/api/settings/whatsapp', async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
   try {
     const cached = await redisGetJson('settings:whatsapp');
     if (cached) return res.json({ success: true, data: cached });
@@ -180,6 +215,7 @@ app.get('/api/settings/whatsapp', async (req, res) => {
 });
 
 app.get('/api/settings/hero', async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
   try {
     const cached = await redisGetJson('settings:hero');
     if (cached !== null) return res.json({ success: true, data: cached });
@@ -197,6 +233,7 @@ app.get('/api/settings/hero/media/:id', (req, res) => {
 });
 
 app.get('/api/settings/announcement', async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
   try {
     const cached = await redisGetJson('settings:announcement');
     if (cached) return res.json({ success: true, data: cached });
@@ -211,6 +248,7 @@ app.get('/api/settings/announcement', async (req, res) => {
 
 const { getBookingPolicySettings } = require('./utils/bookingRules.util');
 app.get('/api/settings/booking-policy', async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
   const cached = await redisGetJson('settings:booking_policy');
   if (cached) return res.json({ success: true, data: cached });
   const policy = await getBookingPolicySettings();

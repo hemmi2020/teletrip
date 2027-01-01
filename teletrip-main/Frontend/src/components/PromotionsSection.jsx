@@ -13,6 +13,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { getApiUrl, getApiBaseUrl } from '../utils/apiConfig';
+import { cachedFetchJson } from '../utils/publicFetchCache';
 import {
   buildPromoTargetUrl,
   setActivePromo,
@@ -133,8 +134,7 @@ export default function PromotionsSection() {
 
   useEffect(() => {
     let mounted = true;
-    fetch(`${getApiUrl()}/destinations`)
-      .then((r) => (r.ok ? r.json() : null))
+    cachedFetchJson(`${getApiUrl()}/destinations`, 60000)
       .then((json) => {
         if (!mounted) return;
         const rows = Array.isArray(json?.data) ? json.data : [];

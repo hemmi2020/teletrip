@@ -160,6 +160,7 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
 
   // Debounced Unified Search: Instant Suggestions + Backend API
   useEffect(() => {
+    if (!isOpen || activeTab !== "stays") return;
     if (isSelectingRef.current) {
       isSelectingRef.current = false;
       return;
@@ -168,6 +169,10 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
     if (queryTerm.length < 2) {
       setFilteredLocations([]);
       setHotelSuggestions([]);
+      return;
+    }
+    const selectedLabel = (selectedLocation?.displayName || selectedLocation?.name || "").trim();
+    if (selectedLabel && queryTerm === selectedLabel) {
       return;
     }
 
@@ -229,7 +234,7 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
     }, 280);
 
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, isOpen, activeTab, selectedLocation]);
 
   const handleLocationSelect = (location) => {
     isSelectingRef.current = true;
@@ -294,14 +299,19 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
 
   // Debounced search for pickup locations via API
   useEffect(() => {
-    if (pickupQuery.trim().length < 2) {
+    if (!isOpen || activeTab !== "transfers") return;
+    const term = pickupQuery.trim();
+    if (term.length < 2) {
       setFilteredPickupLocations([]);
+      return;
+    }
+    if (selectedPickup?.name && term === selectedPickup.name.trim()) {
       return;
     }
     const timer = setTimeout(async () => {
       try {
         const response = await axios.get(
-          `${API_BASE}/api/locations/transfers?search=${encodeURIComponent(pickupQuery.trim())}`
+          `${API_BASE}/api/locations/transfers?search=${encodeURIComponent(term)}`
         );
         if (response.data.success) {
           setFilteredPickupLocations(response.data.data || []);
@@ -311,18 +321,23 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [pickupQuery]);
+  }, [pickupQuery, isOpen, activeTab, selectedPickup]);
 
   // Debounced search for dropoff locations via API
   useEffect(() => {
-    if (dropoffQuery.trim().length < 2) {
+    if (!isOpen || activeTab !== "transfers") return;
+    const term = dropoffQuery.trim();
+    if (term.length < 2) {
       setFilteredDropoffLocations([]);
+      return;
+    }
+    if (selectedDropoff?.name && term === selectedDropoff.name.trim()) {
       return;
     }
     const timer = setTimeout(async () => {
       try {
         const response = await axios.get(
-          `${API_BASE}/api/locations/transfers?search=${encodeURIComponent(dropoffQuery.trim())}`
+          `${API_BASE}/api/locations/transfers?search=${encodeURIComponent(term)}`
         );
         if (response.data.success) {
           setFilteredDropoffLocations(response.data.data || []);
@@ -332,7 +347,7 @@ export default function HeaderSearchModal({ isOpen, onClose }) {
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [dropoffQuery]);
+  }, [dropoffQuery, isOpen, activeTab, selectedDropoff]);
 
   // ═══════════════════════════════════════════════════════════════════════════
   // 3. EXPERIENCES SEARCH STATE
