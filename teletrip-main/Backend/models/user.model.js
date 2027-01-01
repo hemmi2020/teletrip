@@ -146,7 +146,7 @@ profilePicture: {
   
   role: {
     type: String,
-    enum: ['user', 'admin', 'super_admin', 'agent', 'partner'],
+    enum: ['user', 'admin', 'super_admin', 'content_editor', 'support_agent', 'agent', 'partner'],
     default: 'user',
     index: true // Create index for role queries
   },

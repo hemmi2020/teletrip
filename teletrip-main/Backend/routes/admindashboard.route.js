@@ -349,6 +349,64 @@ router.put('/settings/site', ...requireAdmin, async (req, res) => {
 });
 
 /**
+ * @route   GET /api/admin/team
+ * @desc    List admin team members and role presets
+ * @access  Private (Admin / Super Admin)
+ */
+router.get('/team', ...requireAdmin, async (req, res) => {
+  try {
+    if (!['admin', 'super_admin'].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Only Admin or Super Admin can manage team roles' });
+    }
+    const User = require('../models/user.model');
+    const { ROLE_PRESETS } = require('../middlewares/rbac.middleware');
+    const members = await User.find({
+      role: { $in: ['super_admin', 'admin', 'content_editor', 'support_agent'] },
+      isDeleted: { $ne: true },
+    })
+      .select('fullname email role status lastLogin createdAt')
+      .sort({ createdAt: -1 })
+      .lean();
+    return res.json({ success: true, data: { members, presets: ROLE_PRESETS } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to load team' });
+  }
+});
+
+/**
+ * @route   PUT /api/admin/team/:userId/role
+ * @desc    Update a user's admin team role
+ * @access  Private (Admin / Super Admin)
+ */
+router.put('/team/:userId/role', ...requireAdmin, async (req, res) => {
+  try {
+    if (!['admin', 'super_admin'].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Only Admin or Super Admin can update roles' });
+    }
+    const nextRole = String(req.body?.role || '').trim();
+    const allowed = ['user', 'admin', 'super_admin', 'content_editor', 'support_agent'];
+    if (!allowed.includes(nextRole)) {
+      return res.status(400).json({ success: false, message: 'Invalid role' });
+    }
+    if (nextRole === 'super_admin' && req.user?.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Only Super Admin can assign Super Admin role' });
+    }
+    const User = require('../models/user.model');
+    const updated = await User.findByIdAndUpdate(
+      req.params.userId,
+      { $set: { role: nextRole } },
+      { new: true }
+    ).select('fullname email role status');
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+    return res.json({ success: true, data: updated, message: `Updated role to ${nextRole}` });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to update role' });
+  }
+});
+
+/**
  * @route   POST /api/admin/settings/booking-policy/run-auto-cancel
  * @desc    Manually trigger unpaid booking warning emails/push & auto-cancellation check
  * @access  Private (Admin only)

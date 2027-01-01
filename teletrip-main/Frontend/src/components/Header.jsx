@@ -8,12 +8,15 @@ import BottomNavBar from './BottomNavBar';
 import HeaderSearchModal from './HeaderSearchModal';
 import { getOnBehalfUser, clearOnBehalfUser, getOnBehalfDisplayName } from '../utils/onBehalfSession';
 import { useSiteSettings, resolveAssetUrl } from '../context/SiteSettingsContext';
+import { useCurrency, SUPPORTED_DISPLAY_CURRENCIES } from '../context/CurrencyContext';
 import { X, ShoppingCart, Phone, User, LogOut, Globe, MessageSquare, Search } from 'lucide-react';
 
 const Header = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { siteSettings } = useSiteSettings();
+  const { displayCurrency, setDisplayCurrency } = useCurrency();
+  const showCurrencySwitcher = siteSettings?.general?.enableCurrencySwitcher !== false;
   const headerLogoSrc = siteSettings?.branding?.headerLogoUrl
     ? resolveAssetUrl(siteSettings.branding.headerLogoUrl)
     : logo;
@@ -252,6 +255,21 @@ const Header = () => {
                 </motion.button>
               )}
             </AnimatePresence>
+
+            {/* Currency Switcher (CMS toggleable) */}
+            {showCurrencySwitcher && (
+              <select
+                aria-label="Display currency"
+                value={displayCurrency}
+                onChange={(e) => setDisplayCurrency(e.target.value)}
+                className="px-2.5 py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-800 border-0 outline-none cursor-pointer transition-colors"
+                style={{ minHeight: 'unset' }}
+              >
+                {SUPPORTED_DISPLAY_CURRENCIES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            )}
 
             {/* Contact — phone icon with tooltip */}
             <NavLink

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { getApiUrl, getApiBaseUrl } from '../utils/apiConfig';
 import { DEFAULT_SITE_SETTINGS } from '../context/SiteSettingsContext';
+import MediaLibraryModal from './MediaLibraryModal';
 
 const FONT_OPTIONS = [
   'Inter',
@@ -38,12 +39,14 @@ const SUB_TABS = [
   { id: 'maintenance', label: 'Maintenance Mode', icon: Wrench },
 ];
 
-export default function SiteSettingsCMS({ showToast, onOpenMediaPicker }) {
+export default function SiteSettingsCMS({ showToast }) {
   const [subTab, setSubTab] = useState('general');
   const [settings, setSettings] = useState(DEFAULT_SITE_SETTINGS);
   const [pages, setPages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [mediaCallback, setMediaCallback] = useState(null);
+  const onOpenMediaPicker = (cb) => setMediaCallback(() => cb);
 
   const authHeaders = () => {
     const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
@@ -701,6 +704,15 @@ export default function SiteSettingsCMS({ showToast, onOpenMediaPicker }) {
           </div>
         </div>
       )}
+      <MediaLibraryModal
+        isOpen={Boolean(mediaCallback)}
+        onClose={() => setMediaCallback(null)}
+        showToast={showToast}
+        onSelect={(url) => {
+          if (mediaCallback) mediaCallback(url);
+          setMediaCallback(null);
+        }}
+      />
     </div>
   );
 }

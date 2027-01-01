@@ -3,7 +3,28 @@ import { getApiUrl } from '../utils/apiConfig';
 
 const CurrencyContext = createContext();
 
+export const SUPPORTED_DISPLAY_CURRENCIES = ['PKR', 'USD', 'AED', 'EUR'];
+
 export const CurrencyProvider = ({ children }) => {
+  const [displayCurrency, setDisplayCurrencyState] = useState(() => {
+    try {
+      const saved = localStorage.getItem('telitrip_display_currency');
+      return SUPPORTED_DISPLAY_CURRENCIES.includes(saved) ? saved : 'PKR';
+    } catch {
+      return 'PKR';
+    }
+  });
+
+  const setDisplayCurrency = (cur) => {
+    const next = String(cur || 'PKR').toUpperCase();
+    if (!SUPPORTED_DISPLAY_CURRENCIES.includes(next)) return;
+    setDisplayCurrencyState(next);
+    try {
+      localStorage.setItem('telitrip_display_currency', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [rates, setRates] = useState({
     AED: 75.39,
     EUR: 309.84,
@@ -128,10 +149,39 @@ export const CurrencyProvider = ({ children }) => {
     return Math.round((num / (1 - dummyDiscountPercentage / 100)) * 100) / 100;
   };
 
+  const convertFromPKR = (pkrAmount, targetCurrency = displayCurrency) => {
+    const num = parseFloat(pkrAmount);
+    if (isNaN(num) || num <= 0) return null;
+    const target = String(targetCurrency || 'PKR').toUpperCase();
+    if (target === 'PKR') return num;
+    const targetRate = rates[target];
+    if (!targetRate || targetRate <= 0) return num;
+    return num / targetRate;
+  };
+
+  const formatDisplayPrice = (pkrAmount, targetCurrency = displayCurrency) => {
+    const target = String(targetCurrency || 'PKR').toUpperCase();
+    const val = convertFromPKR(pkrAmount, target);
+    if (val === null) return null;
+    return `${target} ${Math.round(val).toLocaleString('en-US')}`;
+  };
+
+  const formatPrice = (amount, currency = null, isAlreadyRetail = false) => {
+    const pkr = convert(amount, currency, isAlreadyRetail);
+    if (pkr === null) return null;
+    return formatDisplayPrice(pkr, displayCurrency);
+  };
+
   return (
     <CurrencyContext.Provider value={{
       rates,
       rate,
+      displayCurrency,
+      setDisplayCurrency,
+      supportedDisplayCurrencies: SUPPORTED_DISPLAY_CURRENCIES,
+      convertFromPKR,
+      formatDisplayPrice,
+      formatPrice,
       commissionPercentage,
       dummyDiscountPercentage,
       dummyDiscountScope,

@@ -51,6 +51,7 @@ import PaymentReconciliation from './components/PaymentReconciliation';
 import FinancialForecasting from './components/FinancialForecasting';
 import AdminSettingsHub from './components/admin/AdminSettingsHub';
 import StaticPagesCMS from './components/StaticPagesCMS';
+import { MediaLibraryPanel } from './components/MediaLibraryModal';
 import HotelApprovalWorkflow from './components/HotelApprovalWorkflow';
 import RoomInventoryManager from './components/RoomInventoryManager';
 import PricingCalendar from './components/PricingCalendar';
@@ -1527,6 +1528,9 @@ const AdminDashboard = () => {
     if (activeTab === 'pages') {
       return <StaticPagesCMS showToast={showToast} />;
     }
+    if (activeTab === 'media') {
+      return <MediaLibraryPanel showToast={showToast} />;
+    }
 
     if (activeTab === 'markups') {
       return <FullWidthMarkupsTable showToast={showToast} />;
@@ -1782,6 +1786,7 @@ const AdminDashboard = () => {
       items: [
         { id: 'destinations', label: 'Promotions & Deals', icon: MapPin, description: 'Manage homepage promotional deals, coupons, countdowns, and destinations' },
         { id: 'pages', label: 'Static Pages', icon: FileText, description: 'Edit About, FAQs, Legal pages or create custom pages at /:slug' },
+        { id: 'media', label: 'Media Library', icon: Globe, description: 'Reusable image & logo gallery stored persistently in GridFS' },
         { id: 'markups', label: 'Markup Rules', icon: TrendingUp, description: 'Configure dynamic pricing markups by city, hotel, or rate' },
         { id: 'coupons', label: 'Promo Coupons', icon: Tag, description: 'Create conditional promo codes and discount rules' },
       ]
@@ -1807,10 +1812,32 @@ const AdminDashboard = () => {
     }
   ];
 
-  const menuItems = navGroups.flatMap((group) => group.items);
+  const adminRole = (() => {
+    try {
+      const raw = localStorage.getItem('adminData') || localStorage.getItem('userData');
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed?.role || 'admin';
+    } catch {
+      return 'admin';
+    }
+  })();
+  const roleAllowedTabs = {
+    content_editor: ['overview', 'destinations', 'pages', 'media', 'settings'],
+    support_agent: ['overview', 'bookings', 'support', 'users'],
+  };
+  const visibleNavGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: roleAllowedTabs[adminRole]
+        ? group.items.filter((item) => roleAllowedTabs[adminRole].includes(item.id))
+        : group.items,
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const menuItems = visibleNavGroups.flatMap((group) => group.items);
   const activeMenuItem = menuItems.find((item) => item.id === activeTab) || menuItems[0];
   const normalizedSidebarQuery = sidebarQuery.trim().toLowerCase();
-  const filteredNavGroups = navGroups
+  const filteredNavGroups = visibleNavGroups
     .map((group) => ({
       ...group,
       items: normalizedSidebarQuery

@@ -157,8 +157,9 @@ const authenticateAdmin = async (req, res, next) => {
             return res.status(401).json({ message: 'Token invalidated due to password change' });
         }
 
-        if (user.role !== 'admin' && user.role !== 'super_admin') {
-            return res.status(403).json({ message: 'Access denied. Admin or super_admin required.' });
+        const ALLOWED_ADMIN_ROLES = ['admin', 'super_admin', 'content_editor', 'support_agent'];
+        if (!ALLOWED_ADMIN_ROLES.includes(user.role)) {
+            return res.status(403).json({ message: 'Access denied. Admin team role required.' });
         }
 
         req.user = user;
@@ -175,6 +176,6 @@ const authenticateAdmin = async (req, res, next) => {
 };
 
 // Standardized middleware array for admin routes
-const requireAdmin = [authUser, requireRole(['admin', 'super_admin'])];
+const requireAdmin = [authUser, requireRole(['admin', 'super_admin', 'content_editor', 'support_agent'])];
 
 module.exports = { authUser, requireRole, optionalAuth, authenticateAdmin, requireAdmin };

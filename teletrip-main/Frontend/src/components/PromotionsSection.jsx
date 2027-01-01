@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { getApiUrl, getApiBaseUrl } from '../utils/apiConfig';
 import { cachedFetchJson } from '../utils/publicFetchCache';
+import { useCurrency } from '../context/CurrencyContext';
 import {
   buildPromoTargetUrl,
   setActivePromo,
@@ -124,6 +125,7 @@ function resolveImg(url) {
 
 export default function PromotionsSection() {
   const navigate = useNavigate();
+  const { formatDisplayPrice, displayCurrency } = useCurrency();
   const trackRef = useRef(null);
   const [promos, setPromos] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -276,16 +278,18 @@ export default function PromotionsSection() {
     if (!Number.isFinite(amt) || amt <= 0) return null;
     const orig = Number(promo.originalPrice);
     const cur = promo.currency || 'PKR';
+    const showConverted = cur === 'PKR' && displayCurrency && displayCurrency !== 'PKR';
+    const fmt = (val) => (showConverted ? formatDisplayPrice(val) : `${cur} ${Math.round(val).toLocaleString()}`);
     return (
       <div className={large ? 'flex items-baseline gap-2 flex-wrap' : 'flex items-baseline gap-1.5 flex-wrap'}>
         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">From</span>
         {Number.isFinite(orig) && orig > amt && (
           <span className="text-xs text-red-400 line-through font-semibold">
-            {cur} {Math.round(orig).toLocaleString()}
+            {fmt(orig)}
           </span>
         )}
         <span className={large ? 'text-xl sm:text-2xl font-black text-white' : 'text-base sm:text-lg font-black text-slate-900'}>
-          {cur} {Math.round(amt).toLocaleString()}
+          {fmt(amt)}
         </span>
       </div>
     );

@@ -35,6 +35,7 @@ const siteAccessRoutes = require('./routes/siteAccess.route');
 const designLabRoutes = require('./routes/designLab.route');
 const pushRoutes = require('./routes/push.route');
 const { publicRouter: staticPagesPublicRoutes, adminRouter: staticPagesAdminRoutes } = require('./routes/staticPage.route');
+const { publicRouter: mediaPublicRoutes, adminRouter: mediaAdminRoutes } = require('./routes/media.route');
 const { getSiteSettings } = require('./utils/siteSettings.util');
 const StaticPage = require('./models/staticPage.model');
 const Destination = require('./models/destination.model');
@@ -363,6 +364,8 @@ app.use('/api/design-lab', designLabRoutes);
 app.use('/api/push', pushRoutes);
 app.use('/api/pages', staticPagesPublicRoutes);
 app.use('/api/admin/pages', staticPagesAdminRoutes);
+app.use('/api/media', mediaPublicRoutes);
+app.use('/api/admin/media', mediaAdminRoutes);
 
 console.log('userRoutes:', typeof userRoutes);
 console.log('hotelRoutes:', typeof hotelRoutes);

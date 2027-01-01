@@ -17,6 +17,7 @@ import {
   Image as ImageIcon,
 } from 'lucide-react';
 import { getApiUrl } from '../utils/apiConfig';
+import MediaLibraryModal from './MediaLibraryModal';
 
 const EMPTY_PAGE = {
   title: '',
@@ -32,11 +33,13 @@ const EMPTY_PAGE = {
   footerColumn: 'Quick Links',
 };
 
-export default function StaticPagesCMS({ showToast, onOpenMediaPicker }) {
+export default function StaticPagesCMS({ showToast }) {
   const [pages, setPages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [mediaCallback, setMediaCallback] = useState(null);
+  const onOpenMediaPicker = (cb) => setMediaCallback(() => cb);
 
   const authHeaders = () => {
     const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
@@ -396,6 +399,15 @@ export default function StaticPagesCMS({ showToast, onOpenMediaPicker }) {
           </div>
         </div>
       )}
+      <MediaLibraryModal
+        isOpen={Boolean(mediaCallback)}
+        onClose={() => setMediaCallback(null)}
+        showToast={showToast}
+        onSelect={(url) => {
+          if (mediaCallback) mediaCallback(url);
+          setMediaCallback(null);
+        }}
+      />
     </div>
   );
 }

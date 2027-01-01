@@ -17,6 +17,7 @@ import EmailSettings from '../EmailSettings';
 import WhatsAppSettings from '../WhatsAppSettings';
 import HeroAnnouncementSettings from '../HeroAnnouncementSettings';
 import SiteSettingsCMS from '../SiteSettingsCMS';
+import TeamRolesSettings from '../TeamRolesSettings';
 
 const SETTINGS_GROUPS = [
   {
@@ -39,6 +40,15 @@ const SETTINGS_GROUPS = [
         iconBg: 'bg-emerald-50 text-emerald-600',
         keywords: ['exchange', 'aed', 'pkr', 'usd', 'eur', 'gbp', 'markup', 'commission', 'discount', 'service fee', 'rate'],
         Component: CurrencySettings,
+      },
+      {
+        id: 'team-roles',
+        label: 'Team & Permissions',
+        description: 'Admin RBAC roles: Super Admin, Editor, Support Agent',
+        icon: ShieldCheck,
+        iconBg: 'bg-indigo-50 text-indigo-600',
+        keywords: ['rbac', 'role', 'permission', 'team', 'editor', 'support', 'admin'],
+        Component: TeamRolesSettings,
       },
     ],
   },
