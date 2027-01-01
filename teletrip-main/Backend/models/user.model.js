@@ -532,7 +532,7 @@ userSchema.virtual('isLocked').get(function() {
 });
 
 // Pre-save middleware
-userSchema.pre('save', async function(next) {
+userSchema.pre('save', async function() {
   // Hash password if modified
   if (this.isModified('password') && this.password) {
     this.password = await bcrypt.hash(this.password, 12);
@@ -540,11 +540,9 @@ userSchema.pre('save', async function(next) {
   }
   
   // Generate loyalty member ID
-  if (this.isNew && !this.loyaltyProgram.memberId) {
+  if (this.isNew && this.loyaltyProgram && !this.loyaltyProgram.memberId) {
     this.loyaltyProgram.memberId = 'TT' + Date.now() + Math.random().toString(36).substr(2, 5).toUpperCase();
   }
-  
-  next();
 });
 
 // Instance methods

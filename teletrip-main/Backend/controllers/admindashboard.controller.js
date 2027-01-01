@@ -449,7 +449,7 @@ const getUserDetails = asyncErrorHandler(async (req, res) => {
 
   const [targetUser, userStats] = await Promise.all([
     userModel.findById(userId)
-      .select(`${USER_SAFE_PROJECTION} +failedLoginAttempts +accountLockedUntil +twoFactorEnabled +lastLoginAt +loginHistory`)
+      .select(USER_SAFE_PROJECTION)
       .populate('preferences.favoriteHotels', 'name location images'),
     
     // Get user statistics

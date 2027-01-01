@@ -106,11 +106,10 @@ emailTemplateSchema.plugin(mongoosePaginate);
 emailTemplateSchema.index({ slug: 1, isActive: 1, isDeleted: 1 });
 
 // Pre-save hook to auto-increment version on update
-emailTemplateSchema.pre('save', function (next) {
+emailTemplateSchema.pre('save', function () {
     if (!this.isNew && this.isModified()) {
         this.version += 1;
     }
-    next();
 });
 
 const EmailTemplate = mongoose.model('EmailTemplate', emailTemplateSchema);

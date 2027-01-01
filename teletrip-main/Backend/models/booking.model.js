@@ -721,7 +721,7 @@ bookingSchema.virtual('paymentStatus').get(function() {
 });
 
 // Pre-save middleware
-bookingSchema.pre('save', function(next) {
+bookingSchema.pre('save', function() {
   // Generate booking reference if new
   if (this.isNew && !this.bookingReference) {
     this.bookingReference = this.generateBookingReference();
@@ -741,8 +741,6 @@ bookingSchema.pre('save', function(next) {
   if (this.isModified('status') && this.status === 'completed' && !this.completedAt) {
     this.completedAt = new Date();
   }
-  
-  next();
 });
 
 // Instance methods

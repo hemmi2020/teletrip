@@ -623,7 +623,7 @@ paymentSchema.methods.restore = function(restoredBy = null) {
 };
 
 // ✅ PRE-SAVE MIDDLEWARE - CRITICAL FIX
-paymentSchema.pre('save', function(next) {
+paymentSchema.pre('save', function() {
   // ✅ AUTO-GENERATE UNIQUE PAYMENT ID
   if (this.isNew && !this.paymentId) {
     this.paymentId = generatePaymentId();
@@ -636,7 +636,7 @@ paymentSchema.pre('save', function(next) {
   
   // Validate refund amount
   if (this.refund && this.refund.amount > this.amount) {
-    return next(new Error('Refund amount cannot exceed payment amount'));
+    throw new Error('Refund amount cannot exceed payment amount');
   }
   
   // Calculate total fees
@@ -655,12 +655,10 @@ paymentSchema.pre('save', function(next) {
   if (this.isNew && !this.gateway.orderRefNumber) {
     this.gateway.orderRefNumber = `ORD_${this.paymentId}_${Date.now()}`;
   }
-  
-  next();
 });
 
 // ✅ PRE-VALIDATE MIDDLEWARE
-paymentSchema.pre('validate', function(next) {
+paymentSchema.pre('validate', function() {
   // Ensure currency is uppercase
   if (this.currency) {
     this.currency = this.currency.toUpperCase();
@@ -675,11 +673,9 @@ paymentSchema.pre('validate', function(next) {
   if (this.billing && this.billing.email) {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(this.billing.email)) {
-      return next(new Error('Invalid email format'));
+      throw new Error('Invalid email format');
     }
   }
-  
-  next();
 });
 
 // ✅ POST-SAVE MIDDLEWARE
@@ -696,7 +692,7 @@ paymentSchema.post('save', function(doc) {
 
 // ✅ ERROR HANDLING MIDDLEWARE
 paymentSchema.post('save', function(error, doc, next) {
-  if (error.name === 'MongoError' && error.code === 11000) {
+  if ((error.name === 'MongoError' || error.name === 'MongoServerError') && error.code === 11000) {
     if (error.message.includes('paymentId')) {
       next(new Error('Payment ID already exists. Please try again.'));
     } else if (error.message.includes('transactionId')) {
