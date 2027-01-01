@@ -994,23 +994,69 @@ router.get('/settings/hero', ...requireAdmin, async (req, res) => {
 router.put('/settings/hero', ...requireAdmin, async (req, res) => {
   try {
     const raw = req.body || {};
-    const sanitizeTab = (tab = {}) => ({
-      headlinePrimary: String(tab.headlinePrimary || '').slice(0, 120),
-      headlineSecondary: String(tab.headlineSecondary || '').slice(0, 120),
-      subtitle: String(tab.subtitle || '').slice(0, 320),
-      mediaType: tab.mediaType === 'video' ? 'video' : 'images',
-      videoUrl: String(tab.videoUrl || '').trim().slice(0, 500),
-      mobileVideoUrl: String(tab.mobileVideoUrl || '').trim().slice(0, 500),
-      images: Array.isArray(tab.images)
-        ? tab.images
-            .filter((img) => img && String(img.url || '').trim())
-            .slice(0, 10)
-            .map((img) => ({
-              url: String(img.url).trim().slice(0, 500),
-              title: String(img.title || '').slice(0, 100)
+    const ALLOWED_ANIMATIONS = new Set(['slide-up', 'word-reveal', 'blur-cinematic', 'typewriter-flip']);
+    const ALLOWED_TINTS = new Set(['navy', 'charcoal', 'ocean']);
+    const ALLOWED_FOCAL = new Set(['center', 'top', 'bottom', 'left', 'right']);
+    const clampNum = (val, min, max, fallback) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.min(max, Math.max(min, n));
+    };
+
+    const sanitizeTab = (tab = {}) => {
+      const taglines = Array.isArray(tab.taglines)
+        ? tab.taglines
+            .filter((tl) => tl && (String(tl.primary || '').trim() || String(tl.secondary || '').trim()))
+            .slice(0, 8)
+            .map((tl) => ({
+              primary: String(tl.primary || '').slice(0, 120),
+              secondary: String(tl.secondary || '').slice(0, 120),
+              subtitle: String(tl.subtitle || '').slice(0, 320)
             }))
-        : []
-    });
+        : [];
+
+      const headlinePrimary = taglines.length > 0
+        ? taglines[0].primary
+        : String(tab.headlinePrimary || '').slice(0, 120);
+      const headlineSecondary = taglines.length > 0
+        ? taglines[0].secondary
+        : String(tab.headlineSecondary || '').slice(0, 120);
+      const subtitle = taglines.length > 0
+        ? taglines[0].subtitle
+        : String(tab.subtitle || '').slice(0, 320);
+
+      const animation = ALLOWED_ANIMATIONS.has(tab.taglineAnimation) ? tab.taglineAnimation : 'slide-up';
+      const scrimTint = ALLOWED_TINTS.has(tab.scrimTint) ? tab.scrimTint : 'navy';
+      const focalPoint = ALLOWED_FOCAL.has(tab.focalPoint) ? tab.focalPoint : 'center';
+
+      return {
+        headlinePrimary,
+        headlineSecondary,
+        subtitle,
+        eyebrow: String(tab.eyebrow || '').slice(0, 80),
+        taglines,
+        taglineAnimation: animation,
+        taglineIntervalMs: Math.round(clampNum(tab.taglineIntervalMs, 3000, 12000, 4500)),
+        scrimOpacity: Math.round(clampNum(tab.scrimOpacity, 0, 80, 48)),
+        scrimTint,
+        focalPoint,
+        posterUrl: String(tab.posterUrl || '').trim().slice(0, 500),
+        playbackRate: Number(clampNum(tab.playbackRate, 0.5, 1.5, 1).toFixed(2)),
+        videoLoop: tab.videoLoop !== false,
+        mediaType: tab.mediaType === 'video' ? 'video' : 'images',
+        videoUrl: String(tab.videoUrl || '').trim().slice(0, 500),
+        mobileVideoUrl: String(tab.mobileVideoUrl || '').trim().slice(0, 500),
+        images: Array.isArray(tab.images)
+          ? tab.images
+              .filter((img) => img && String(img.url || '').trim())
+              .slice(0, 10)
+              .map((img) => ({
+                url: String(img.url).trim().slice(0, 500),
+                title: String(img.title || '').slice(0, 100)
+              }))
+          : []
+      };
+    };
     const value = {
       stays: sanitizeTab(raw.stays),
       transfers: sanitizeTab(raw.transfers),

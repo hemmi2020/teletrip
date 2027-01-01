@@ -34,6 +34,7 @@ import {
 } from "../utils/instantSearchData";
 import { searchTransfers } from "../services/transfersApi";
 import { getApiBaseUrl } from "../utils/apiConfig";
+import HeroAnimatedTaglines, { SCRIM_TINTS, FOCAL_POINT_CLASS } from "./HeroAnimatedTaglines";
 
 import "react-date-range/dist/styles.css";
 import "react-date-range/dist/theme/default.css";
@@ -54,6 +55,24 @@ const TAB_DATA = {
     headlinePrimary: "Hotels, resorts,",
     headlineSecondary: "luxury stays",
     subtitle: "Compare 250,000+ handpicked hotels & 5-star resorts with guaranteed best rates.",
+    eyebrow: "Worldwide Luxury Stays",
+    taglines: [
+      {
+        primary: "Hotels, resorts,",
+        secondary: "luxury stays",
+        subtitle: "Compare 250,000+ handpicked hotels & 5-star resorts with guaranteed best rates."
+      },
+      {
+        primary: "Wake up to",
+        secondary: "unforgettable views",
+        subtitle: "Instant confirmation, transparent PKR pricing, and free cancellation options."
+      },
+      {
+        primary: "Your next escape",
+        secondary: "starts right here",
+        subtitle: "Handpicked city icons, beachfront villas & family-friendly retreats worldwide."
+      }
+    ],
     cta: "Start your search",
     images: [
       {
@@ -77,6 +96,24 @@ const TAB_DATA = {
     headlinePrimary: "Airport, city,",
     headlineSecondary: "private transfers",
     subtitle: "Reliable private airport transfers, premium vans & executive chauffeurs waiting when you land.",
+    eyebrow: "Door-to-Door Comfort",
+    taglines: [
+      {
+        primary: "Airport, city,",
+        secondary: "private transfers",
+        subtitle: "Reliable private airport transfers, premium vans & executive chauffeurs waiting when you land."
+      },
+      {
+        primary: "Land relaxed,",
+        secondary: "ride in comfort",
+        subtitle: "Pre-booked rides across airports, hotels, cruise ports & train stations worldwide."
+      },
+      {
+        primary: "Every journey,",
+        secondary: "effortlessly timed",
+        subtitle: "Transparent fixed fares with instant booking confirmation & 24/7 support."
+      }
+    ],
     cta: "Find your ride",
     images: [
       {
@@ -100,6 +137,24 @@ const TAB_DATA = {
     headlinePrimary: "Tours, safaris,",
     headlineSecondary: "epic experiences",
     subtitle: "Exclusive desert safaris, private yacht cruises, and bucket-list adventures curated for you.",
+    eyebrow: "Curated Adventures",
+    taglines: [
+      {
+        primary: "Tours, safaris,",
+        secondary: "epic experiences",
+        subtitle: "Exclusive desert safaris, private yacht cruises, and bucket-list adventures curated for you."
+      },
+      {
+        primary: "Collect moments,",
+        secondary: "not just tickets",
+        subtitle: "Skip-the-line attraction passes, guided city tours & unforgettable excursions."
+      },
+      {
+        primary: "Explore deeper,",
+        secondary: "every single day",
+        subtitle: "Verified local guides, instant digital vouchers & flexible booking options."
+      }
+    ],
     cta: "Explore activities",
     images: [
       {
@@ -128,6 +183,8 @@ export default function HeroSection() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [cmsHero, setCmsHero] = useState(null);
   const [videoError, setVideoError] = useState(false);
+  const desktopVideoRef = useRef(null);
+  const mobileVideoRef = useRef(null);
 
   useEffect(() => {
     let mounted = true;
@@ -154,11 +211,32 @@ export default function HeroSection() {
       const def = TAB_DATA[key];
       const ov = cmsHero?.[key] || {};
       const hasCustomImages = Array.isArray(ov.images) && ov.images.some((i) => i?.url);
+      const customTaglines = Array.isArray(ov.taglines)
+        ? ov.taglines.filter((tl) => tl && (tl.primary?.trim() || tl.secondary?.trim()))
+        : [];
+      const fallbackTaglines = (ov.headlinePrimary?.trim() || ov.headlineSecondary?.trim())
+        ? [{
+            primary: ov.headlinePrimary?.trim() || def.headlinePrimary,
+            secondary: ov.headlineSecondary?.trim() || def.headlineSecondary,
+            subtitle: ov.subtitle?.trim() || def.subtitle
+          }]
+        : def.taglines;
+
       out[key] = {
         ...def,
         headlinePrimary: ov.headlinePrimary?.trim() || def.headlinePrimary,
         headlineSecondary: ov.headlineSecondary?.trim() || def.headlineSecondary,
         subtitle: ov.subtitle?.trim() || def.subtitle,
+        eyebrow: ov.eyebrow !== undefined ? String(ov.eyebrow).trim() : def.eyebrow,
+        taglines: customTaglines.length > 0 ? customTaglines : fallbackTaglines,
+        taglineAnimation: ov.taglineAnimation || "slide-up",
+        taglineIntervalMs: Number(ov.taglineIntervalMs) || 4500,
+        scrimOpacity: ov.scrimOpacity !== undefined ? Number(ov.scrimOpacity) : 48,
+        scrimTint: ov.scrimTint || "navy",
+        focalPoint: ov.focalPoint || "center",
+        posterUrl: ov.posterUrl?.trim() ? resolveMediaUrl(ov.posterUrl.trim()) : "",
+        playbackRate: Number(ov.playbackRate) || 1,
+        videoLoop: ov.videoLoop !== false,
         mediaType: ov.mediaType === "video" && (ov.videoUrl?.trim() || ov.mobileVideoUrl?.trim()) ? "video" : "images",
         videoUrl: ov.videoUrl?.trim() ? resolveMediaUrl(ov.videoUrl.trim()) : "",
         mobileVideoUrl: ov.mobileVideoUrl?.trim() ? resolveMediaUrl(ov.mobileVideoUrl.trim()) : "",
@@ -174,7 +252,13 @@ export default function HeroSection() {
 
   useEffect(() => {
     setVideoError(false);
-  }, [activeTab, currentTab?.videoUrl]);
+  }, [currentTab?.videoUrl, currentTab?.mobileVideoUrl]);
+
+  useEffect(() => {
+    const rate = Math.max(0.5, Math.min(1.5, Number(currentTab?.playbackRate) || 1));
+    if (desktopVideoRef.current) desktopVideoRef.current.playbackRate = rate;
+    if (mobileVideoRef.current) mobileVideoRef.current.playbackRate = rate;
+  }, [currentTab?.playbackRate, currentTab?.videoUrl, currentTab?.mobileVideoUrl]);
 
   // ═══════════════════════════════════════════════════════════════════════════
   // 1. STAYS SEARCH STATE (Audited from HotelSearchForm.jsx)
@@ -871,38 +955,44 @@ export default function HeroSection() {
   ];
 
   const currentImage = currentTab.images[currentSlide] || currentTab.images[0];
+  const activeFocalClass = FOCAL_POINT_CLASS[currentTab.focalPoint] || "object-center";
+  const activeScrimRgb = (SCRIM_TINTS[currentTab.scrimTint] || SCRIM_TINTS.navy).rgb;
+  const activeScrimAlpha = Math.max(0, Math.min(80, Number(currentTab.scrimOpacity) || 0)) / 100;
+  const videoPoster = currentTab.posterUrl || currentImage?.url;
 
   return (
-    <section className="relative w-full min-h-[100dvh] overflow-visible bg-white flex flex-col justify-between pt-28 min-[400px]:pt-32 sm:pt-28 lg:pt-32 pb-20 sm:pb-12 select-none">
+    <section className="relative w-full min-h-[100dvh] overflow-visible bg-slate-950 flex flex-col justify-between pt-24 min-[400px]:pt-28 sm:pt-28 lg:pt-32 pb-16 sm:pb-12 select-none">
 
       {/* ════ BACKGROUND SLIDING IMAGES OR VIDEO (Full-Width Balanced Visual Background) ════ */}
       <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
         {currentTab.mediaType === "video" && (currentTab.videoUrl || currentTab.mobileVideoUrl) && !videoError ? (
           <>
             <video
-              key={`${activeTab}-video-desktop-${currentTab.videoUrl || currentTab.mobileVideoUrl}`}
+              ref={desktopVideoRef}
+              key={`hero-vid-desktop-${currentTab.videoUrl || currentTab.mobileVideoUrl}`}
               src={currentTab.videoUrl || currentTab.mobileVideoUrl}
-              poster={currentImage?.url}
+              poster={videoPoster}
               autoPlay
               muted
-              loop
+              loop={currentTab.videoLoop !== false}
               playsInline
               preload="auto"
               onError={() => setVideoError(true)}
-              className={`${currentTab.mobileVideoUrl ? "hidden sm:block" : "block"} absolute inset-0 w-full h-full object-cover object-center`}
+              className={`${currentTab.mobileVideoUrl ? "hidden sm:block" : "block"} absolute inset-0 w-full h-full object-cover ${activeFocalClass}`}
             />
             {currentTab.mobileVideoUrl && (
               <video
-                key={`${activeTab}-video-mobile-${currentTab.mobileVideoUrl}`}
+                ref={mobileVideoRef}
+                key={`hero-vid-mobile-${currentTab.mobileVideoUrl}`}
                 src={currentTab.mobileVideoUrl}
-                poster={currentImage?.url}
+                poster={videoPoster}
                 autoPlay
                 muted
-                loop
+                loop={currentTab.videoLoop !== false}
                 playsInline
                 preload="auto"
                 onError={() => setVideoError(true)}
-                className="sm:hidden absolute inset-0 w-full h-full object-cover object-center"
+                className={`sm:hidden absolute inset-0 w-full h-full object-cover ${activeFocalClass}`}
               />
             )}
           </>
@@ -924,46 +1014,40 @@ export default function HeroSection() {
               <img
                 src={currentImage.url}
                 alt={currentImage.title}
-                className="w-full h-full object-cover object-center"
+                className={`w-full h-full object-cover ${activeFocalClass}`}
                 loading="eager"
               />
             </motion.div>
           </AnimatePresence>
         )}
 
-        {/* Balanced full-width scrim & vertical transitions (no left-half fade) */}
-        <div className="absolute inset-0 bg-white/45 sm:bg-white/40 pointer-events-none z-10" />
-        <div className="absolute inset-x-0 top-0 h-32 sm:h-44 bg-gradient-to-b from-white/70 via-white/30 to-transparent pointer-events-none z-10" />
-        <div className="absolute inset-x-0 bottom-0 h-32 sm:h-44 bg-gradient-to-t from-white via-white/60 to-transparent pointer-events-none z-10" />
+        {/* Admin-controlled Dark Cinematic Scrim (high text legibility over any video) */}
+        <div
+          className="absolute inset-0 pointer-events-none z-10 transition-colors duration-300"
+          style={{ backgroundColor: `rgba(${activeScrimRgb}, ${activeScrimAlpha})` }}
+        />
+        <div
+          className="absolute inset-x-0 top-0 h-28 sm:h-40 pointer-events-none z-10"
+          style={{ background: `linear-gradient(to bottom, rgba(${activeScrimRgb}, 0.55), transparent)` }}
+        />
+        <div
+          className="absolute inset-x-0 bottom-0 h-28 sm:h-40 pointer-events-none z-10"
+          style={{ background: `linear-gradient(to top, rgba(255,255,255,0.92), rgba(${activeScrimRgb}, 0.18), transparent)` }}
+        />
       </div>
 
       {/* ════ MAIN CONTAINER ════ */}
-      <div className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full flex-1 flex flex-col justify-between gap-8 sm:gap-12 py-2 sm:py-4">
+      <div className="relative z-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full flex-1 flex flex-col justify-between gap-6 sm:gap-10 py-2 sm:py-4">
 
-        {/* ── TOP SECTION: Dynamic Headline & Subtitle (Left-aligned) ── */}
-        <div className="max-w-5xl mx-auto w-full text-left mb-6 sm:mb-8 lg:mb-10">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.32, ease: "easeOut" }}
-            >
-              {/* Dynamic Tagline (Always 2 Balanced Lines) */}
-              <h1 className="text-2xl min-[360px]:text-3xl sm:text-5xl md:text-6xl font-black text-slate-900 tracking-tight leading-[1.14] mb-2.5 sm:mb-3.5 lg:mb-4">
-                <span className="block">{currentTab.headlinePrimary}</span>
-                <span className="block text-transparent bg-clip-text bg-gradient-to-r from-[#2563eb] via-[#1d4ed8] to-[#042770]">
-                  {currentTab.headlineSecondary}
-                </span>
-              </h1>
-
-              {/* Dynamic Subtext */}
-              <p className="text-xs sm:text-sm md:text-base text-slate-700 font-medium max-w-xl leading-relaxed">
-                {currentTab.subtitle}
-              </p>
-            </motion.div>
-          </AnimatePresence>
+        {/* ── CENTER-MIDDLE SECTION: Animated Rotating Taglines ── */}
+        <div className="max-w-5xl mx-auto w-full flex-1 flex flex-col items-center justify-center text-center py-4 sm:py-8 lg:py-10">
+          <HeroAnimatedTaglines
+            key={activeTab}
+            taglines={currentTab.taglines}
+            eyebrow={currentTab.eyebrow}
+            animation={currentTab.taglineAnimation}
+            intervalMs={currentTab.taglineIntervalMs}
+          />
         </div>
 
         {/* ════ 3 TABS & FLOATING CAPSULE SEARCH BAR (Bottom area, glides to center on desktop when field active) ════ */}
