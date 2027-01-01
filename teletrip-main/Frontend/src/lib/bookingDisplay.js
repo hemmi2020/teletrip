@@ -81,13 +81,14 @@ export function getBookingSummary(booking) {
   if (type === 'transfer') {
     const trf = booking.transferBooking?.transfers?.[0] || {};
     const backupTrf = booking.backup?.transferBookingData?.booking?.transfers?.[0] || {};
-    const vehicle = trf.vehicle || backupTrf.vehicle?.name || booking.transferBooking?.vehicle || 'Transfer Booking';
-    const pickup = trf.pickupLocation?.description || trf.pickupLocation?.code || backupTrf.pickupInformation?.from?.description || '';
-    const dropoff = trf.dropoffLocation?.description || trf.dropoffLocation?.code || backupTrf.pickupInformation?.to?.description || '';
-    const route = pickup && dropoff ? `${pickup} → ${dropoff}` : (pickup || dropoff || trf.category || 'Private Transfer');
+    const vehicle = (typeof trf.vehicle === 'object' ? trf.vehicle?.name : trf.vehicle) || backupTrf.vehicle?.name || booking.transferBooking?.vehicle || 'Transfer Booking';
+    const categoryName = (typeof trf.category === 'object' ? trf.category?.name : trf.category) || backupTrf.category?.name || '';
+    const pickup = trf.pickupLocation?.description || trf.pickupLocation?.code || trf.pickupInformation?.from?.description || backupTrf.pickupInformation?.from?.description || '';
+    const dropoff = trf.dropoffLocation?.description || trf.dropoffLocation?.code || trf.pickupInformation?.to?.description || backupTrf.pickupInformation?.to?.description || '';
+    const route = pickup && dropoff ? `${pickup} → ${dropoff}` : (pickup || dropoff || categoryName || 'Private Transfer');
     const timePart = trf.pickupTime ? `at ${trf.pickupTime}` : '';
-    const subtitle = [trf.transferType, trf.category, timePart].filter(Boolean).join(' · ') || route;
-    const startDate = trf.pickupDate || backupTrf.pickupInformation?.date || booking.checkInDate || null;
+    const subtitle = [trf.transferType, categoryName, timePart].filter(Boolean).join(' · ') || route;
+    const startDate = trf.pickupDate || trf.pickupInformation?.date || backupTrf.pickupInformation?.date || booking.checkInDate || null;
     const paxCount =
       (Array.isArray(trf.passengers) && trf.passengers.length) ||
       (booking.guestInfo?.totalGuests?.adults || 0) + (booking.guestInfo?.totalGuests?.children || 0) ||

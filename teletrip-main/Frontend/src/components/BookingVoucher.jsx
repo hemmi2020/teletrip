@@ -205,6 +205,12 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
   const activityRemarks = actItem.comments || actData.comments || actItem.remarks || actData.remarks || [];
   const activityRedeemInfo = actItem.redeemInfo?.description || actData.redeemInfo || '';
 
+  const isTransfer =
+    booking?.bookingType === 'transfer' ||
+    Boolean(booking?.transferBooking?.transfers?.length);
+  const transferData = booking?.transferBooking || {};
+  const transferLegs = Array.isArray(transferData.transfers) ? transferData.transfers : [];
+
   const paidFacilities = (hb.paidFacilities || hb.facilities || [])
     .filter((f) => f && (f.fee !== false || f.indFee === true))
     .map((f) => f.description?.content || f.description || f.name || f.facilityName)
@@ -840,6 +846,168 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
               </p>
             </div>
           </>
+        ) : isTransfer ? (
+          <>
+            {/* Dedicated Official Transfer Voucher (Hotelbeds Checklist 4.1–4.12) */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                    Official Transfer Voucher
+                  </span>
+                  <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mt-1.5">
+                    {transferLegs[0]?.vehicle?.name || transferLegs[0]?.vehicle || 'Transfer Service'}
+                    {transferLegs.length > 1 ? ' (Round Trip)' : ''}
+                  </h2>
+                  <p className="text-xs font-semibold text-slate-600 mt-0.5">
+                    {[
+                      transferLegs[0]?.transferType,
+                      transferLegs[0]?.category?.name || transferLegs[0]?.category || 'Standard',
+                    ].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+                {bookingConfirmedDate && (
+                  <div className="text-left sm:text-right text-[11px] text-slate-500">
+                    <span className="uppercase font-bold text-[10px] text-slate-400 block">Confirmed On</span>
+                    <span className="font-semibold text-slate-700">{fmtLongDate(bookingConfirmedDate)}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-white border border-slate-200 rounded-xl p-3.5 text-xs">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Lead Passenger</span>
+                  <span className="font-bold text-slate-900 mt-0.5 block">{guestFullName}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Contact</span>
+                  <span className="font-semibold text-slate-800 mt-0.5 block">{guestEmail}{guestPhone ? ` · ${guestPhone}` : ''}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Passengers</span>
+                  <span className="font-bold text-slate-900 mt-0.5 block">
+                    {booking.guestInfo?.totalGuests?.adults || 1} Adult{(booking.guestInfo?.totalGuests?.adults || 1) !== 1 ? 's' : ''}
+                    {(booking.guestInfo?.totalGuests?.children || 0) > 0 ? `, ${booking.guestInfo.totalGuests.children} Child${booking.guestInfo.totalGuests.children !== 1 ? 'ren' : ''}` : ''}
+                    {(booking.guestInfo?.totalGuests?.infants || 0) > 0 ? `, ${booking.guestInfo.totalGuests.infants} Infant${booking.guestInfo.totalGuests.infants !== 1 ? 's' : ''}` : ''}
+                  </span>
+                </div>
+              </div>
+
+              {/* Each Transfer Leg */}
+              <div className="space-y-3">
+                {transferLegs.map((tr, ti) => {
+                  const pi = tr.pickupInformation || {};
+                  const pickup = pi.pickup || {};
+                  const checkPickup = pickup.checkPickup || tr.checkPickup || {};
+                  const mustCheck = Boolean(tr.mustCheckPickupTime || checkPickup.mustCheckPickupTime || checkPickup.url);
+                  const fromLabel = pi.from?.description || tr.pickupLocation?.description || pi.from?.code || tr.pickupLocation?.code || 'Origin';
+                  const toLabel = pi.to?.description || tr.dropoffLocation?.description || pi.to?.code || tr.dropoffLocation?.code || 'Destination';
+                  const serviceDate = pi.date || tr.pickupDate;
+                  const serviceTime = pi.time || tr.pickupTime;
+                  const pickupDesc = pickup.description || tr.pickupDescription || '';
+                  const detailsArr = tr.content?.transferDetailInfo || tr.transferDetails || [];
+                  const remarksArr = tr.content?.transferRemarks || tr.remarks || [];
+                  const emergency = tr.sourceMarketEmergencyNumber || tr.supplierEmergencyNumber || '+34 971 000 555';
+
+                  return (
+                    <div key={ti} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                        <span className="font-bold text-slate-900">
+                          Leg {ti + 1}: {tr.vehicle?.name || tr.vehicle || 'Transfer Vehicle'} ({tr.category?.name || tr.category || 'Standard'})
+                        </span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                          {tr.direction || (ti === 0 ? 'OUTBOUND' : 'RETURN')}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">From</span>
+                          <span className="font-bold text-slate-900 mt-0.5 block">{fromLabel}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">To</span>
+                          <span className="font-bold text-slate-900 mt-0.5 block">{toLabel}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Service Date</span>
+                          <span className="font-bold text-slate-900 mt-0.5 block">{fmtLongDate(serviceDate)}</span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Pickup Time</span>
+                          <span className="font-bold text-blue-700 mt-0.5 block">{serviceTime || 'Confirm on checkpickup.com'}</span>
+                        </div>
+                      </div>
+
+                      {(pickup.address || pickupDesc) && (
+                        <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1 text-slate-700">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Pickup Information</span>
+                          {pickup.address && (
+                            <p className="font-semibold text-slate-900">{[pickup.address, pickup.town, pickup.zip].filter(Boolean).join(', ')}</p>
+                          )}
+                          {pickupDesc && <p className="leading-relaxed whitespace-pre-line">{pickupDesc}</p>}
+                        </div>
+                      )}
+
+                      {mustCheck && (
+                        <div className="rounded-lg bg-amber-50 border border-amber-300 p-3 text-amber-950 space-y-0.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">Mandatory Pick-Up Time Confirmation</p>
+                          <p className="leading-relaxed">
+                            Please confirm your exact pick-up time at{' '}
+                            <strong>{checkPickup.url || 'https://www.checkpickup.com'}</strong> at least{' '}
+                            <strong>{checkPickup.hoursBeforeConsultingPickupTime ?? 24} hours</strong> before departure (Reference: <strong>{telitripRef}</strong>).
+                          </p>
+                        </div>
+                      )}
+
+                      {Array.isArray(detailsArr) && detailsArr.length > 0 && (
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Transfer Details &amp; Waiting Times</span>
+                          <ul className="list-disc pl-4 space-y-0.5 text-slate-600">
+                            {detailsArr.map((info, ii) => (
+                              <li key={ii}>
+                                {info.name ? <strong className="text-slate-800">{info.name}: </strong> : null}
+                                {info.description || (info.code ? `${info.type || 'FLIGHT'} ${info.code}` : '')}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {Array.isArray(remarksArr) && remarksArr.length > 0 && (
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Service Remarks</span>
+                          {remarksArr.map((rm, ri) => (
+                            <p key={ri} className="text-[11px] text-slate-600 leading-relaxed">
+                              {typeof rm === 'string' ? rm : (rm?.description || rm?.text || '')}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-100">
+                        24/7 Emergency Hotline: <strong className="text-slate-800">{emergency}</strong> · Telitrip: <strong className="text-slate-800">+92 300 0347881</strong>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-700 space-y-1">
+              <p className="font-bold uppercase tracking-wider text-[10px] text-slate-500">Supplier &amp; Payment Notice</p>
+              <p>
+                <strong>Supplier:</strong> {incomingOfficeName}
+                {supplier?.vatNumber ? ` · VAT: ${supplier.vatNumber}` : ''}
+              </p>
+              <p>
+                <strong>Reference:</strong> {telitripRef} · <strong>Total Paid:</strong> {displayCustomerTotal} ({paymentMethodLabel})
+              </p>
+              <p className="text-[11px] text-slate-600 pt-1">
+                Bookable and payable through Hotelbeds. Present this voucher along with a valid photo ID / passport to your driver.
+              </p>
+            </div>
+          </>
         ) : (
           <>
             {/* Property Hero & Boarding-Pass Date Strip */}
@@ -1100,23 +1268,6 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
               </div>
             </div>
 
-            {/* Activity / Transfer Extras if applicable */}
-            {booking?.bookingType === 'transfer' && booking?.transferBooking?.transfers?.[0] && (
-              <div className="rounded-xl border border-slate-200 p-4 space-y-2 text-xs">
-                <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Transfer Service Details</h3>
-                {booking.transferBooking.transfers.map((tr, ti) => (
-                  <div key={ti} className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-1">
-                    <div className="font-bold text-slate-900">{tr.vehicle || 'Transfer Vehicle'} ({tr.category || 'Standard'})</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-slate-700">
-                      <div>From: <strong>{tr.pickupLocation?.description || tr.pickupLocation?.code || 'Origin'}</strong></div>
-                      <div>To: <strong>{tr.dropoffLocation?.description || tr.dropoffLocation?.code || 'Destination'}</strong></div>
-                      <div>Pickup Date: <strong>{fmtLongDate(tr.pickupDate)}</strong></div>
-                      <div>Pickup Time: <strong className="text-blue-700">{tr.pickupTime || 'Check checkpickup.com'}</strong></div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </>
         )}
 
