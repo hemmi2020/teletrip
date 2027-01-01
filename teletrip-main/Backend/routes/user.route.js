@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const jwt = require('jsonwebtoken');
 const { body } = require('express-validator');
 const rateLimit = require('express-rate-limit');
 const userController = require('../controllers/user.controller');
@@ -140,6 +141,34 @@ router.post('/google-auth', authLimiter, async (req, res) => {
       return res.status(403).json({
         success: false,
         message: 'Account not found. Public signup is currently disabled — please contact an administrator.'
+      });
+    }
+
+    if (user.isLocked) {
+      return res.status(423).json({
+        success: false,
+        message: 'Account is temporarily locked due to failed login attempts'
+      });
+    }
+
+    // Enforce TOTP 2FA challenge before issuing session token or cookies
+    if (user.twoFactorEnabled && user.twoFactorSecret) {
+      const tempToken = jwt.sign(
+        { _id: user._id, purpose: '2fa_challenge' },
+        process.env.JWT_SECRET,
+        { expiresIn: '5m' }
+      );
+      return res.status(200).json({
+        success: true,
+        requires2FA: true,
+        tempToken,
+        email: user.email,
+        data: {
+          requires2FA: true,
+          tempToken,
+          email: user.email
+        },
+        message: 'Two-factor authentication code required'
       });
     }
 

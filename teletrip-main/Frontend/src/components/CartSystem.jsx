@@ -599,13 +599,24 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
         googleData
       );
 
-      if (result.data.success) {
-        localStorage.setItem('token', result.data.token);
-        localStorage.setItem('userData', JSON.stringify(result.data.user));
-        setUser(result.data.user);
-        window.dispatchEvent(new CustomEvent('authStateChanged', { detail: { user: result.data.user, token: result.data.token } }));
+      const data = result.data?.data || result.data;
+      if (data?.requires2FA && data?.tempToken) {
+        setActiveTab('login');
+        setTwoFaTempToken(data.tempToken);
+        setTwoFaCode('');
+        setError('');
+        return;
+      }
+
+      if (data?.token && data?.user) {
+        localStorage.setItem('token', data.token);
+        localStorage.setItem('userData', JSON.stringify(data.user));
+        setUser(data.user);
+        window.dispatchEvent(new CustomEvent('authStateChanged', { detail: { user: data.user, token: data.token } }));
         onClose();
         if (returnUrl) Navigate(returnUrl);
+      } else {
+        setError('Unexpected response from Google login.');
       }
     } catch (err) {
       console.error('Google login error:', err);
@@ -624,12 +635,14 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
     const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '710473926699-mh4slo1rpccvvgo2boi04qqqbdso18ub.apps.googleusercontent.com';
     if (!clientId) return;
 
+    window.__telitripGsiCallback = (resp) => googleCallbackRef.current?.(resp);
+
     const renderBtn = () => {
       if (!window.google?.accounts?.id || !googleBtnRef.current) return;
       if (!window.__telitripGsiInit) {
         window.google.accounts.id.initialize({
           client_id: clientId,
-          callback: (resp) => googleCallbackRef.current?.(resp),
+          callback: (resp) => window.__telitripGsiCallback?.(resp),
         });
         window.__telitripGsiInit = true;
       }
@@ -784,6 +797,8 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
 
   const handleClose = () => {
     setError('');
+    setTwoFaTempToken('');
+    setTwoFaCode('');
     setLoginData({ email: '', password: '' });
     setSignupData({ firstName: '', lastName: '', email: '', password: '' });
     onClose();
@@ -835,72 +850,98 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
             </div>
           )}
 
-          {/* Google Sign In */}
-          <div ref={googleBtnRef} className="w-full mb-4 flex justify-center" style={{ minHeight: 44 }} />
+          {!twoFaTempToken && (
+            <>
+              {/* Google Sign In */}
+              <div ref={googleBtnRef} className="w-full mb-4 flex justify-center" style={{ minHeight: 44 }} />
 
-          {/* Divider */}
-          <div className="relative my-5">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-gray-200"></div>
-            </div>
-            <div className="relative flex justify-center text-xs">
-              <span className="px-3 bg-white text-gray-400 uppercase tracking-wider font-medium">or</span>
-            </div>
-          </div>
+              {/* Divider */}
+              <div className="relative my-5">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-gray-200"></div>
+                </div>
+                <div className="relative flex justify-center text-xs">
+                  <span className="px-3 bg-white text-gray-400 uppercase tracking-wider font-medium">or</span>
+                </div>
+              </div>
+            </>
+          )}
 
           {/* Login Form */}
           {activeTab === 'login' && (
             <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Email</label>
-                <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
-                  <Mail className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                  <input type="email" required value={loginData.email} onChange={(e) => setLoginData({...loginData, email: e.target.value})}
-                    className="flex-1 min-w-0 outline-none bg-transparent text-sm text-gray-900 placeholder-gray-400" placeholder="you@example.com" disabled={isLoading} />
-                </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>
-                <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
-                  <Lock className="w-4 h-4 text-gray-400 flex-shrink-0" />
-                  <input type={showPassword ? 'text' : 'password'} required value={loginData.password} onChange={(e) => setLoginData({...loginData, password: e.target.value})}
-                    className="flex-1 min-w-0 outline-none bg-transparent text-sm text-gray-900 placeholder-gray-400" placeholder="Enter password" disabled={isLoading} />
-                  <button type="button" onClick={() => setShowPassword(!showPassword)} className="text-gray-400 hover:text-gray-600 flex-shrink-0" disabled={isLoading} style={{minHeight:'unset'}}>
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {twoFaTempToken ? (
+                <>
+                  <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 space-y-2">
+                    <label className="block text-xs font-bold text-blue-900">2FA Authenticator / Backup Code</label>
+                    <p className="text-xs text-blue-700">Enter the 6-digit code from your authenticator app or a one-time backup code.</p>
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      value={twoFaCode}
+                      onChange={(e) => setTwoFaCode(e.target.value)}
+                      placeholder="123456"
+                      className="w-full px-3 py-2 text-sm border border-blue-300 rounded-lg bg-white tracking-widest font-mono"
+                    />
+                  </div>
+                  <button type="submit" disabled={isLoading}
+                    className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] transition-colors disabled:opacity-50" style={{minHeight:'unset'}}>
+                    {isLoading ? 'Verifying...' : 'Verify & Sign In'}
                   </button>
-                </div>
-              </div>
-              {twoFaTempToken && (
-                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 space-y-1.5">
-                  <label className="block text-xs font-bold text-blue-900">2FA Authenticator / Backup Code</label>
-                  <input
-                    type="text"
-                    required
-                    autoFocus
-                    value={twoFaCode}
-                    onChange={(e) => setTwoFaCode(e.target.value)}
-                    placeholder="123456"
-                    className="w-full px-3 py-2 text-sm border border-blue-300 rounded-lg bg-white tracking-widest font-mono"
-                  />
-                </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTwoFaTempToken('');
+                      setTwoFaCode('');
+                      setError('');
+                    }}
+                    className="w-full py-2.5 rounded-xl text-sm font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 transition-colors"
+                    style={{ minHeight: 'unset' }}
+                  >
+                    Back to Sign In
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1.5">Email</label>
+                    <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
+                      <Mail className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                      <input type="email" required value={loginData.email} onChange={(e) => setLoginData({...loginData, email: e.target.value})}
+                        className="flex-1 min-w-0 outline-none bg-transparent text-sm text-gray-900 placeholder-gray-400" placeholder="you@example.com" disabled={isLoading} />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1.5">Password</label>
+                    <div className="flex items-center border border-gray-200 rounded-xl px-3 py-2.5 gap-2 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-transparent transition-all">
+                      <Lock className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                      <input type={showPassword ? 'text' : 'password'} required value={loginData.password} onChange={(e) => setLoginData({...loginData, password: e.target.value})}
+                        className="flex-1 min-w-0 outline-none bg-transparent text-sm text-gray-900 placeholder-gray-400" placeholder="Enter password" disabled={isLoading} />
+                      <button type="button" onClick={() => setShowPassword(!showPassword)} className="text-gray-400 hover:text-gray-600 flex-shrink-0" disabled={isLoading} style={{minHeight:'unset'}}>
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        Navigate('/forgot-password');
+                      }}
+                      className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                      style={{ minHeight: 'unset' }}
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                  <button type="submit" disabled={isLoading}
+                    className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] transition-colors disabled:opacity-50" style={{minHeight:'unset'}}>
+                    {isLoading ? 'Signing in...' : 'Sign In'}
+                  </button>
+                </>
               )}
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    Navigate('/forgot-password');
-                  }}
-                  className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
-                  style={{ minHeight: 'unset' }}
-                >
-                  Forgot password?
-                </button>
-              </div>
-              <button type="submit" disabled={isLoading}
-                className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] transition-colors disabled:opacity-50" style={{minHeight:'unset'}}>
-                {isLoading ? 'Signing in...' : 'Sign In'}
-              </button>
             </form>
           )}
 
