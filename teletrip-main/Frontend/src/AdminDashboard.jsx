@@ -1,6 +1,6 @@
 // FIXED: AdminDashboard.jsx with ALL working button handlers
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { 
   LayoutDashboard, Users, Hotel, CreditCard, Package, MessageSquare, 
@@ -33,65 +33,66 @@ import SystemStatus from './components/SystemStatus';
 import WebSocketService from './services/websocket.service';
 import BulkActionsBar from './components/BulkActions';
 import { createBulkHandlers } from './components/BulkActionsHandlers';
-import ReportBuilder from './components/ReportBuilder';
-import ScheduledReports from './components/ScheduledReports';
-import QuickReports from './components/QuickReports';
+const ReportBuilder = lazy(() => import('./components/ReportBuilder'));
+const ScheduledReports = lazy(() => import('./components/ScheduledReports'));
+const QuickReports = lazy(() => import('./components/QuickReports'));
 import { reportApi } from './services/reportApi';
-import { generateRevenuePDF, generateUserActivityPDF, generateBookingAnalyticsPDF } from './utils/pdfGenerator';
 import ViewToggle from './components/ViewToggle';
 import ColumnToggle from './components/ColumnToggle';
 import DarkModeToggle from './components/DarkModeToggle';
 import CardView from './components/CardView';
 import DraggableWidgets from './components/DraggableWidgets';
-import FinancialDashboard from './components/FinancialDashboard';
-import ProfitCalculator from './components/ProfitCalculator';
-import RefundManagement from './components/RefundManagement';
-import CommissionTracker from './components/CommissionTracker';
-import PaymentReconciliation from './components/PaymentReconciliation';
-import FinancialForecasting from './components/FinancialForecasting';
-import AdminSettingsHub from './components/admin/AdminSettingsHub';
-import StaticPagesCMS from './components/StaticPagesCMS';
-import { MediaLibraryPanel } from './components/MediaLibraryModal';
-import HotelApprovalWorkflow from './components/HotelApprovalWorkflow';
-import RoomInventoryManager from './components/RoomInventoryManager';
-import PricingCalendar from './components/PricingCalendar';
-import HotelPerformanceMetrics from './components/HotelPerformanceMetrics';
-import ReviewModeration from './components/ReviewModeration';
-import FeaturedHotelManager from './components/FeaturedHotelManager';
-import BookingModificationInterface from './components/BookingModificationInterface';
-import CancellationPolicyCalculator from './components/CancellationPolicyCalculator';
-import RefundAmountPreview from './components/RefundAmountPreview';
-import GuestCommunicationHistory from './components/GuestCommunicationHistory';
-import BookingNotesComments from './components/BookingNotesComments';
-import SpecialRequestHandling from './components/SpecialRequestHandling';
-import BookingTimelineView from './components/BookingTimelineView';
+const FinancialDashboard = lazy(() => import('./components/FinancialDashboard'));
+const ProfitCalculator = lazy(() => import('./components/ProfitCalculator'));
+const RefundManagement = lazy(() => import('./components/RefundManagement'));
+const CommissionTracker = lazy(() => import('./components/CommissionTracker'));
+const PaymentReconciliation = lazy(() => import('./components/PaymentReconciliation'));
+const FinancialForecasting = lazy(() => import('./components/FinancialForecasting'));
+const AdminSettingsHub = lazy(() => import('./components/admin/AdminSettingsHub'));
+const StaticPagesCMS = lazy(() => import('./components/StaticPagesCMS'));
+const MediaLibraryPanel = lazy(() =>
+  import('./components/MediaLibraryModal').then((m) => ({ default: m.MediaLibraryPanel }))
+);
+const HotelApprovalWorkflow = lazy(() => import('./components/HotelApprovalWorkflow'));
+const RoomInventoryManager = lazy(() => import('./components/RoomInventoryManager'));
+const PricingCalendar = lazy(() => import('./components/PricingCalendar'));
+const HotelPerformanceMetrics = lazy(() => import('./components/HotelPerformanceMetrics'));
+const ReviewModeration = lazy(() => import('./components/ReviewModeration'));
+const FeaturedHotelManager = lazy(() => import('./components/FeaturedHotelManager'));
+const BookingModificationInterface = lazy(() => import('./components/BookingModificationInterface'));
+const CancellationPolicyCalculator = lazy(() => import('./components/CancellationPolicyCalculator'));
+const RefundAmountPreview = lazy(() => import('./components/RefundAmountPreview'));
+const GuestCommunicationHistory = lazy(() => import('./components/GuestCommunicationHistory'));
+const BookingNotesComments = lazy(() => import('./components/BookingNotesComments'));
+const SpecialRequestHandling = lazy(() => import('./components/SpecialRequestHandling'));
+const BookingTimelineView = lazy(() => import('./components/BookingTimelineView'));
 import MobileTable from './components/MobileTable';
-import BookingReconfirmation from './components/BookingReconfirmation';
+const BookingReconfirmation = lazy(() => import('./components/BookingReconfirmation'));
 import { useCurrency } from './context/CurrencyContext';
-import EmailManagementTab from './components/EmailManagement/EmailManagementTab';
-import PushNotificationsTab from './components/PushNotificationsTab';
+const EmailManagementTab = lazy(() => import('./components/EmailManagement/EmailManagementTab'));
+const PushNotificationsTab = lazy(() => import('./components/PushNotificationsTab'));
 import PushOptInBanner from './components/PushOptInBanner';
-import DestinationManagement from './components/DestinationManagement';
-import HotelContentSyncTab from './components/HotelContentSyncTab';
-import HotelbedsToolsTab from './components/HotelbedsToolsTab';
-import PayOnSiteManagement from './components/PayOnSiteManagement';
-import BookingVoucher from './components/BookingVoucher';
+const DestinationManagement = lazy(() => import('./components/DestinationManagement'));
+const HotelContentSyncTab = lazy(() => import('./components/HotelContentSyncTab'));
+const HotelbedsToolsTab = lazy(() => import('./components/HotelbedsToolsTab'));
+const PayOnSiteManagement = lazy(() => import('./components/PayOnSiteManagement'));
+const BookingVoucher = lazy(() => import('./components/BookingVoucher'));
 import { Card, CardHeader, CardTitle, CardContent } from './components/ui/card';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from './components/ui/sheet';
 import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from './components/ui/table';
-import BookingDetailSheet from './components/admin/BookingDetailSheet';
-import AdminCreateBookingModal from './components/admin/AdminCreateBookingModal';
-import SupportDetailSheet from './components/admin/SupportDetailSheet';
+const BookingDetailSheet = lazy(() => import('./components/admin/BookingDetailSheet'));
+const AdminCreateBookingModal = lazy(() => import('./components/admin/AdminCreateBookingModal'));
+const SupportDetailSheet = lazy(() => import('./components/admin/SupportDetailSheet'));
 import FullWidthBookingsTable from './components/admin/FullWidthBookingsTable';
 import FullWidthUsersTable from './components/admin/FullWidthUsersTable';
 import FullWidthHotelsTable from './components/admin/FullWidthHotelsTable';
 import FullWidthPaymentsTable from './components/admin/FullWidthPaymentsTable';
 import FullWidthSupportTable from './components/admin/FullWidthSupportTable';
-import FullWidthAuditTable from './components/admin/FullWidthAuditTable';
-import FullWidthMarkupsTable from './components/admin/FullWidthMarkupsTable';
-import FullWidthCouponsTable from './components/admin/FullWidthCouponsTable';
+const FullWidthAuditTable = lazy(() => import('./components/admin/FullWidthAuditTable'));
+const FullWidthMarkupsTable = lazy(() => import('./components/admin/FullWidthMarkupsTable'));
+const FullWidthCouponsTable = lazy(() => import('./components/admin/FullWidthCouponsTable'));
 import './styles/admin-responsive.css';
 
 // Toast Component (Storefront-matched Bento notification)
@@ -1272,6 +1273,7 @@ const AdminDashboard = () => {
     try {
       let data, pdf;
       
+      const { generateRevenuePDF, generateUserActivityPDF, generateBookingAnalyticsPDF } = await import('./utils/pdfGenerator');
       if (config.reportType === 'revenue') {
         data = await reportApi.getRevenueReport(config.startDate, config.endDate);
         pdf = generateRevenuePDF(data, config.startDate, config.endDate);
@@ -1891,53 +1893,55 @@ const AdminDashboard = () => {
         onClose={handleCloseModal} 
         hotel={selectedItem}
       />
-      <SupportDetailSheet
-        open={modalType === 'support'}
-        ticket={selectedItem}
-        onOpenChange={(open) => { if (!open) handleCloseModal(); }}
-        onUpdated={() => loadData()}
-        onInspectBooking={(b) => {
-          handleCloseModal();
-          setInspectBookingTab('overview');
-          setInspectBooking(b);
-        }}
-        showToast={showToast}
-      />
-
-      <AdminCreateBookingModal
-        open={createBookingOpen}
-        onOpenChange={setCreateBookingOpen}
-        onCreated={() => loadData()}
-        showToast={showToast}
-      />
-
-      {/* Booking Voucher Modal */}
-      {voucherBooking && (
-        <BookingVoucher 
-          booking={voucherBooking} 
-          onClose={() => setVoucherBooking(null)} 
+      <Suspense fallback={null}>
+        <SupportDetailSheet
+          open={modalType === 'support'}
+          ticket={selectedItem}
+          onOpenChange={(open) => { if (!open) handleCloseModal(); }}
+          onUpdated={() => loadData()}
+          onInspectBooking={(b) => {
+            handleCloseModal();
+            setInspectBookingTab('overview');
+            setInspectBooking(b);
+          }}
+          showToast={showToast}
         />
-      )}
 
-      {/* Booking Detail Slide-over Sheet (State Machine Powered) */}
-      <BookingDetailSheet
-        booking={inspectBooking}
-        open={Boolean(inspectBooking)}
-        initialTab={inspectBookingTab}
-        onOpenChange={(open) => {
-          if (!open) setInspectBooking(null);
-        }}
-        onStatusTransition={handleBookingTransition}
-        onOpenVoucher={(b) => setVoucherBooking(b)}
-        onHcnSent={(updatedBooking) => {
-          if (updatedBooking) setInspectBooking(updatedBooking);
-          loadData();
-        }}
-        onPayOnSiteConfirmed={() => {
-          loadData();
-        }}
-        showToast={showToast}
-      />
+        <AdminCreateBookingModal
+          open={createBookingOpen}
+          onOpenChange={setCreateBookingOpen}
+          onCreated={() => loadData()}
+          showToast={showToast}
+        />
+
+        {/* Booking Voucher Modal */}
+        {voucherBooking && (
+          <BookingVoucher
+            booking={voucherBooking}
+            onClose={() => setVoucherBooking(null)}
+          />
+        )}
+
+        {/* Booking Detail Slide-over Sheet (State Machine Powered) */}
+        <BookingDetailSheet
+          booking={inspectBooking}
+          open={Boolean(inspectBooking)}
+          initialTab={inspectBookingTab}
+          onOpenChange={(open) => {
+            if (!open) setInspectBooking(null);
+          }}
+          onStatusTransition={handleBookingTransition}
+          onOpenVoucher={(b) => setVoucherBooking(b)}
+          onHcnSent={(updatedBooking) => {
+            if (updatedBooking) setInspectBooking(updatedBooking);
+            loadData();
+          }}
+          onPayOnSiteConfirmed={() => {
+            loadData();
+          }}
+          showToast={showToast}
+        />
+      </Suspense>
 
       {/* Storefront-Matched Sticky Top Header */}
       <header className="admin-header bg-white/90 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-40 h-16">
@@ -2197,7 +2201,16 @@ const AdminDashboard = () => {
             </div>
           </div>
 
-          {renderContent()}
+          <Suspense
+            fallback={
+              <div className="py-20 flex items-center justify-center gap-2 text-sm text-slate-500">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                <span>Loading section…</span>
+              </div>
+            }
+          >
+            {renderContent()}
+          </Suspense>
         </main>
       </div>
     </div>

@@ -1,8 +1,5 @@
 import React, { useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import { toCanvas } from 'html-to-image';
 import {
   Printer, Download, Phone, Users, AlertTriangle, AlertCircle,
   Building2, BedDouble, Clock, CheckCircle, ShieldCheck,
@@ -305,6 +302,10 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
 
   // Vector A4 PDF Fallback (strictly omits HCN, masks wholesale net)
   const downloadVectorPdfFallback = async () => {
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
     const logoAsset = await loadImageAsDataUrl(logoSrc);
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
       const pageW = doc.internal.pageSize.getWidth();
@@ -590,6 +591,10 @@ const BookingVoucher = ({ booking, onClose, embedded = false }) => {
         )
       );
 
+      const [{ toCanvas }, { default: jsPDF }] = await Promise.all([
+        import('html-to-image'),
+        import('jspdf'),
+      ]);
       const canvas = await toCanvas(targetNode, {
         pixelRatio: 2.5,
         backgroundColor: '#ffffff',
