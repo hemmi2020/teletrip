@@ -377,11 +377,18 @@ const getAllUsers = asyncErrorHandler(async (req, res) => {
 
   // Filters
   if (status && status.trim()) {
-    query.status = status;
+    const s = status.trim();
+    if (s === 'locked') {
+      query.accountLockedUntil = { $gt: new Date() };
+    } else if (s === 'unverified') {
+      query.isEmailVerified = { $ne: true };
+    } else {
+      query.status = s;
+    }
   }
   if (role && role.trim()) {
     if (role.trim() === 'admin_staff') {
-      query.role = { $in: ['admin', 'super_admin'] };
+      query.role = { $in: ['admin', 'super_admin', 'content_editor', 'support_agent'] };
     } else {
       query.role = role.trim();
     }
@@ -442,7 +449,7 @@ const getUserDetails = asyncErrorHandler(async (req, res) => {
 
   const [targetUser, userStats] = await Promise.all([
     userModel.findById(userId)
-      .select(USER_SAFE_PROJECTION)
+      .select(`${USER_SAFE_PROJECTION} +failedLoginAttempts +accountLockedUntil +twoFactorEnabled +lastLoginAt +loginHistory`)
       .populate('preferences.favoriteHotels', 'name location images'),
     
     // Get user statistics
@@ -464,9 +471,14 @@ const getUserDetails = asyncErrorHandler(async (req, res) => {
 
   const [totalBookings, completedBookings, totalSpent, totalReviews, totalTickets] = userStats;
   const targetUserObj = targetUser.toObject ? targetUser.toObject() : { ...targetUser };
+  const isLocked = Boolean(targetUserObj.accountLockedUntil && new Date(targetUserObj.accountLockedUntil) > new Date());
 
   const userWithStats = {
     ...targetUserObj,
+    isLocked,
+    twoFactorEnabled: Boolean(targetUserObj.twoFactorEnabled),
+    failedLoginAttempts: targetUserObj.failedLoginAttempts || 0,
+    loginHistory: Array.isArray(targetUserObj.loginHistory) ? targetUserObj.loginHistory.slice(0, 10) : [],
     stats: {
       totalBookings,
       completedBookings,
@@ -485,20 +497,29 @@ const updateUserStatus = asyncErrorHandler(async (req, res) => {
   const nextStatus = typeof isActive === 'boolean' ? (isActive ? 'active' : 'inactive') : status;
   const nextIsActive = nextStatus === 'active';
 
+  const existingTarget = await userModel.findById(userId).select('role').lean();
+  if (!existingTarget) {
+    return ApiResponse.error(res, 'User not found', 404);
+  }
+  if (existingTarget.role === 'super_admin' && req.user.role !== 'super_admin') {
+    return ApiResponse.error(res, 'Only a super admin can change a super admin account status', 403);
+  }
+
+  const updateFields = {
+    status: nextStatus,
+    ...(reason && { statusChangeReason: reason }),
+    statusChangedAt: new Date(),
+    statusChangedBy: req.user._id || req.user.id
+  };
+
   const targetUser = await userModel.findByIdAndUpdate(
     userId,
-    { 
-      status: nextStatus,
-      ...(reason && { statusChangeReason: reason }),
-      statusChangedAt: new Date(),
-      statusChangedBy: req.user._id || req.user.id
+    {
+      $set: updateFields,
+      ...(!nextIsActive ? { $inc: { tokenVersion: 1 } } : {})
     },
     { new: true, runValidators: true }
   ).select(USER_SAFE_PROJECTION);
-
-  if (!targetUser) {
-    return ApiResponse.error(res, 'User not found', 404);
-  }
 
   // Send notification to user (best-effort)
   try {
@@ -521,6 +542,10 @@ const updateUser = asyncErrorHandler(async (req, res) => {
 
   if (!targetUser) {
     return ApiResponse.error(res, 'User not found', 404);
+  }
+
+  if (targetUser.role === 'super_admin' && req.user.role !== 'super_admin') {
+    return ApiResponse.error(res, 'Only a super admin can modify a super admin account', 403);
   }
 
   if (targetUser.role === 'super_admin' && req.user.role !== 'super_admin') {
@@ -620,8 +645,15 @@ const updateUser = asyncErrorHandler(async (req, res) => {
     targetUser.statusChangedBy = actorId;
   }
 
-  if (newPassword && typeof newPassword === 'string' && newPassword.trim().length >= 6) {
-    targetUser.password = newPassword.trim();
+  if (newPassword && typeof newPassword === 'string' && newPassword.trim().length > 0) {
+    const trimmed = newPassword.trim();
+    if (!/^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(trimmed)) {
+      return ApiResponse.error(res, 'New password must be at least 8 characters and include a letter and a number', 400);
+    }
+    targetUser.password = trimmed;
+    targetUser.tokenVersion = (targetUser.tokenVersion || 0) + 1;
+    targetUser.failedLoginAttempts = 0;
+    targetUser.accountLockedUntil = undefined;
   }
 
   await targetUser.save();
@@ -657,13 +689,16 @@ const deleteUser = asyncErrorHandler(async (req, res) => {
     return ApiResponse.error(res, 'Cannot delete user with active bookings', 400);
   }
 
-  // Soft delete - mark as deleted and inactive instead of removing
+  // Soft delete - mark as deleted, inactive, and revoke all sessions
   await userModel.findByIdAndUpdate(userId, {
-    status: 'inactive',
-    isDeleted: true,
-    deletedAt: new Date(),
-    deletedBy: actorId,
-    deletionReason: reason || 'Admin initiated deletion'
+    $set: {
+      status: 'inactive',
+      isDeleted: true,
+      deletedAt: new Date(),
+      deletedBy: actorId,
+      deletionReason: reason || 'Admin initiated deletion'
+    },
+    $inc: { tokenVersion: 1 }
   });
 
   return ApiResponse.success(res, null, 'User deleted successfully');

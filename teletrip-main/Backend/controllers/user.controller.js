@@ -8,6 +8,7 @@ const blacklistTokenModel = require('../models/blacklistToken.model');
 const ApiResponse = require('../utils/response.util');
 const DateUtil = require('../utils/date.util');
 const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
 const emailService = require('../services/email.service');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const { isSensitiveKey } = require('../utils/querySanitizer.util');
@@ -184,13 +185,31 @@ module.exports.loginUser = asyncErrorHandler(async (req, res) => {
     await user.resetFailedLogins();
   }
 
+  // Real TOTP 2FA challenge before issuing full session token
+  if (user.twoFactorEnabled && user.twoFactorSecret) {
+    const tempToken = jwt.sign(
+      { _id: user._id, purpose: '2fa_challenge' },
+      process.env.JWT_SECRET,
+      { expiresIn: '5m' }
+    );
+    return ApiResponse.success(res, {
+      requires2FA: true,
+      tempToken,
+      email: user.email
+    }, 'Two-factor authentication code required');
+  }
+
+  if (typeof user.addLoginHistory === 'function') {
+    await user.addLoginHistory(req).catch(() => {});
+  }
+
   const token = user.generateAuthToken();
   const cookieOptions = {
     ...getCookieClearOptions(),
     maxAge: 7 * 24 * 60 * 60 * 1000
   };
   res.cookie('token', token, cookieOptions);
-  if (['admin', 'super_admin'].includes(user.role)) {
+  if (['admin', 'super_admin', 'content_editor', 'support_agent'].includes(user.role)) {
     res.cookie('adminToken', token, cookieOptions);
   }
 
@@ -276,6 +295,7 @@ module.exports.resetPassword = asyncErrorHandler(async (req, res) => {
   user.passwordResetExpires = undefined;
   user.failedLoginAttempts = 0;
   user.accountLockedUntil = undefined;
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
 
   await user.save();
 
@@ -302,6 +322,10 @@ module.exports.getUserProfile = asyncErrorHandler(async (req, res) => {
     dateOfBirth: user.dateOfBirth,
     googleId: user.googleId,
     hasPassword: !!user.password,
+    isEmailVerified: Boolean(user.isEmailVerified),
+    twoFactorEnabled: Boolean(user.twoFactorEnabled),
+    lastLogin: user.lastLoginAt ? DateUtil.formatDateTime(user.lastLoginAt) : null,
+    loginHistory: Array.isArray(user.loginHistory) ? user.loginHistory.slice(0, 10) : [],
     address: user.address || '',
     preferences: user.preferences || { emailNotifications: true, twoFactorAuth: false },
     role: user.role,
@@ -343,6 +367,13 @@ module.exports.updateUserProfile = asyncErrorHandler(async (req, res) => {
     const existingEmailUser = await userModel.findOne({ email: normalizedEmail, _id: { $ne: userId } });
     if (existingEmailUser) {
       return ApiResponse.badRequest(res, 'Email address is already in use by another account.');
+    }
+    const currentUser = await userModel.findById(userId).select('email').lean();
+    if (currentUser && normalizedEmail !== String(currentUser.email || '').toLowerCase()) {
+      updateData.isEmailVerified = false;
+      updateData.emailVerificationOtpHash = undefined;
+      updateData.emailVerificationOtpExpires = undefined;
+      updateData.emailVerificationOtpAttempts = 0;
     }
     updateData.email = normalizedEmail;
   }
@@ -514,8 +545,13 @@ module.exports.updateUserPreferences = asyncErrorHandler(async (req, res) => {
   if (emailNotifications !== undefined) {
     updateData['preferences.notifications.email'] = Boolean(emailNotifications);
   }
-  if (twoFactorAuth !== undefined) {
-    updateData.twoFactorEnabled = Boolean(twoFactorAuth);
+  // Security fix: never allow toggling twoFactorEnabled via preferences without verified TOTP setup
+  if (twoFactorAuth === false) {
+    // Allow disabling only via dedicated /users/2fa/disable endpoint
+    return ApiResponse.badRequest(res, 'Use the Two-Factor Authentication controls in Security to disable 2FA.');
+  }
+  if (twoFactorAuth === true) {
+    return ApiResponse.badRequest(res, 'Complete authenticator app setup in Security to enable 2FA.');
   }
 
   const updatedUser = await userModel.findByIdAndUpdate(
@@ -726,8 +762,160 @@ module.exports.changePassword = asyncErrorHandler(async (req, res) => {
   }
 
   user.password = newPassword;
+  user.tokenVersion = (user.tokenVersion || 0) + 1;
+  user.failedLoginAttempts = 0;
+  user.accountLockedUntil = undefined;
   await user.save();
 
-  const message = hasExistingPassword ? 'Password changed successfully' : 'Password set successfully';
-  return ApiResponse.success(res, null, message);
+  // Issue fresh token for current device so other devices are immediately revoked
+  const freshToken = user.generateAuthToken();
+  const cookieOptions = {
+    ...getCookieClearOptions(),
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  };
+  res.cookie('token', freshToken, cookieOptions);
+  if (['admin', 'super_admin', 'content_editor', 'support_agent'].includes(user.role)) {
+    res.cookie('adminToken', freshToken, cookieOptions);
+  }
+
+  const message = hasExistingPassword ? 'Password changed successfully. Other devices have been signed out.' : 'Password set successfully';
+  return ApiResponse.success(res, { token: freshToken }, message);
+});
+
+// Revoke all active sessions for current user
+module.exports.revokeAllSessions = asyncErrorHandler(async (req, res) => {
+  const userId = req.user._id || req.user.id;
+  await userModel.findByIdAndUpdate(userId, { $inc: { tokenVersion: 1 } });
+  await blacklistRequestTokens(req);
+  const clearOpts = getCookieClearOptions();
+  res.clearCookie('token', clearOpts);
+  res.clearCookie('adminToken', clearOpts);
+  return ApiResponse.success(res, null, 'All sessions have been signed out.');
+});
+
+// Setup TOTP 2FA (returns QR DataURL, secret, and one-time backup codes)
+module.exports.setup2FA = asyncErrorHandler(async (req, res) => {
+  const qrcode = require('qrcode');
+  const user = await userModel.findById(req.user._id || req.user.id);
+  if (!user) return ApiResponse.notFound(res, 'User not found');
+
+  const { secret, qrCode, backupCodes } = user.enable2FA();
+  // Store hashed backup codes so plaintext codes are never persisted
+  user.twoFactorBackupCodes = backupCodes.map((c) => crypto.createHash('sha256').update(c).digest('hex'));
+  user.twoFactorEnabled = false; // Enabled only after verifying a live 6-digit code
+  await user.save({ validateBeforeSave: false });
+
+  const qrCodeDataUrl = await qrcode.toDataURL(qrCode);
+  return ApiResponse.success(res, {
+    secret,
+    qrCodeDataUrl,
+    backupCodes
+  }, 'Scan the QR code with your authenticator app and enter a 6-digit code to activate 2FA.');
+});
+
+// Verify live 6-digit code and activate 2FA
+module.exports.enable2FA = asyncErrorHandler(async (req, res) => {
+  const code = String(req.body?.code || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(code)) {
+    return ApiResponse.badRequest(res, 'Please enter a valid 6-digit authenticator code.');
+  }
+  const user = await userModel.findById(req.user._id || req.user.id);
+  if (!user || !user.twoFactorSecret) {
+    return ApiResponse.badRequest(res, 'Please start 2FA setup first.');
+  }
+  if (!user.verify2FA(code)) {
+    return ApiResponse.unauthorized(res, 'Invalid verification code. Please check your authenticator app clock and try again.');
+  }
+  user.twoFactorEnabled = true;
+  await user.save({ validateBeforeSave: false });
+  return ApiResponse.success(res, { twoFactorEnabled: true }, 'Two-factor authentication is now enabled!');
+});
+
+// Disable 2FA (requires current password or valid TOTP code)
+module.exports.disable2FA = asyncErrorHandler(async (req, res) => {
+  const { password, code } = req.body || {};
+  const user = await userModel.findById(req.user._id || req.user.id).select('+password');
+  if (!user) return ApiResponse.notFound(res, 'User not found');
+
+  let authorized = false;
+  if (password && user.password) {
+    authorized = await user.comparePassword(password);
+  }
+  if (!authorized && code && user.twoFactorSecret) {
+    authorized = user.verify2FA(String(code).replace(/\s+/g, ''));
+  }
+  if (!authorized) {
+    return ApiResponse.unauthorized(res, 'Provide your current password or a valid 6-digit authenticator code to disable 2FA.');
+  }
+
+  user.twoFactorEnabled = false;
+  user.twoFactorSecret = undefined;
+  user.twoFactorBackupCodes = [];
+  await user.save({ validateBeforeSave: false });
+  return ApiResponse.success(res, { twoFactorEnabled: false }, 'Two-factor authentication disabled.');
+});
+
+// Complete login using 2FA TOTP code or one-time backup code
+module.exports.verify2FALogin = asyncErrorHandler(async (req, res) => {
+  const { tempToken, code } = req.body || {};
+  if (!tempToken || !code) {
+    return ApiResponse.badRequest(res, 'Verification token and code are required.');
+  }
+
+  let decoded;
+  try {
+    decoded = jwt.verify(tempToken, process.env.JWT_SECRET);
+  } catch {
+    return ApiResponse.unauthorized(res, '2FA challenge expired. Please sign in again.');
+  }
+  if (decoded?.purpose !== '2fa_challenge' || !decoded?._id) {
+    return ApiResponse.unauthorized(res, 'Invalid 2FA challenge token.');
+  }
+
+  const user = await userModel.findById(decoded._id);
+  if (!user || user.isDeleted || (user.status && user.status !== 'active')) {
+    return ApiResponse.forbidden(res, 'Account is not active');
+  }
+
+  const cleanCode = String(code).replace(/\s+/g, '').toUpperCase();
+  let valid = /^\d{6}$/.test(cleanCode) && user.verify2FA(cleanCode);
+
+  if (!valid && Array.isArray(user.twoFactorBackupCodes) && user.twoFactorBackupCodes.length > 0) {
+    const hashedInput = crypto.createHash('sha256').update(cleanCode).digest('hex');
+    const idx = user.twoFactorBackupCodes.indexOf(hashedInput);
+    if (idx !== -1) {
+      valid = true;
+      user.twoFactorBackupCodes.splice(idx, 1);
+      await user.save({ validateBeforeSave: false });
+    }
+  }
+
+  if (!valid) {
+    return ApiResponse.unauthorized(res, 'Invalid authentication or backup code.');
+  }
+
+  if (typeof user.addLoginHistory === 'function') {
+    await user.addLoginHistory(req).catch(() => {});
+  }
+
+  const token = user.generateAuthToken();
+  const cookieOptions = {
+    ...getCookieClearOptions(),
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  };
+  res.cookie('token', token, cookieOptions);
+  if (['admin', 'super_admin', 'content_editor', 'support_agent'].includes(user.role)) {
+    res.cookie('adminToken', token, cookieOptions);
+  }
+
+  const userResponse = user.toJSON ? user.toJSON() : { ...user };
+  delete userResponse.password;
+  return ApiResponse.success(res, {
+    token,
+    user: {
+      ...userResponse,
+      memberSince: DateUtil.formatDate(user.createdAt),
+      lastLogin: DateUtil.formatDateTime(new Date())
+    }
+  }, 'Login successful');
 });

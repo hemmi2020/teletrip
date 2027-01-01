@@ -780,19 +780,138 @@ router.patch('/bookings/:bookingId/assign-user',
 
 // ========== CREATE USER (CMS ONLY) ==========
 const AdminUserModel = require('../models/user.model');
+const cryptoModule = require('crypto');
+
+router.get('/users/export', ...requireAdmin, async (req, res) => {
+  try {
+    const q = { isDeleted: { $ne: true } };
+    if (req.query.role && req.query.role !== 'all') q.role = String(req.query.role).trim();
+    if (req.query.status === 'locked') q.accountLockedUntil = { $gt: new Date() };
+    else if (req.query.status === 'unverified') q.isEmailVerified = { $ne: true };
+    else if (req.query.status && req.query.status !== 'all') q.status = String(req.query.status).trim();
+
+    const users = await AdminUserModel.find(q)
+      .select('fullname email phone role status isEmailVerified twoFactorEnabled accountLockedUntil lastLoginAt createdAt')
+      .sort({ createdAt: -1 })
+      .limit(5000)
+      .lean();
+
+    const esc = (v) => {
+      const s = v === null || v === undefined ? '' : String(v);
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const now = Date.now();
+    const lines = [
+      'Name,Email,Phone,Role,Status,EmailVerified,2FA,Locked,LastLogin,Joined',
+      ...users.map((u) => [
+        `${u.fullname?.firstname || ''} ${u.fullname?.lastname || ''}`.trim(),
+        u.email || '',
+        u.phone || '',
+        u.role || 'user',
+        u.status || 'active',
+        u.isEmailVerified ? 'Yes' : 'No',
+        u.twoFactorEnabled ? 'Enabled' : 'Off',
+        u.accountLockedUntil && new Date(u.accountLockedUntil).getTime() > now ? 'Locked' : 'No',
+        u.lastLoginAt ? new Date(u.lastLoginAt).toISOString() : '',
+        u.createdAt ? new Date(u.createdAt).toISOString() : '',
+      ].map(esc).join(','))
+    ];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="telitrip-users-${Date.now()}.csv"`);
+    return res.send(lines.join('\n'));
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to export users' });
+  }
+});
+
+router.post('/users/:userId/unlock', ...requireAdmin, [param('userId').isMongoId()], validateRequest, async (req, res) => {
+  try {
+    const updated = await AdminUserModel.findByIdAndUpdate(
+      req.params.userId,
+      { $set: { failedLoginAttempts: 0 }, $unset: { accountLockedUntil: 1 } },
+      { new: true }
+    ).select('fullname email status failedLoginAttempts accountLockedUntil');
+    if (!updated) return res.status(404).json({ success: false, message: 'User not found' });
+    return res.json({ success: true, data: updated, message: 'Account unlocked and failed login counter reset.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to unlock account' });
+  }
+});
+
+router.post('/users/:userId/send-password-reset', ...requireAdmin, [param('userId').isMongoId()], validateRequest, async (req, res) => {
+  try {
+    const user = await AdminUserModel.findById(req.params.userId);
+    if (!user || user.isDeleted) return res.status(404).json({ success: false, message: 'User not found' });
+    if (user.role === 'super_admin' && req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Only a super admin can reset a super admin password.' });
+    }
+    const rawToken = cryptoModule.randomBytes(32).toString('hex');
+    user.passwordResetToken = cryptoModule.createHash('sha256').update(rawToken).digest('hex');
+    user.passwordResetExpires = Date.now() + 30 * 60 * 1000;
+    await user.save({ validateBeforeSave: false });
+    const emailService = require('../services/email.service');
+    await emailService.sendPasswordResetEmail(user, rawToken);
+    return res.json({ success: true, message: `Password reset link sent to ${user.email}` });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to send password reset email' });
+  }
+});
+
+router.post('/users/:userId/revoke-sessions', ...requireAdmin, [param('userId').isMongoId()], validateRequest, async (req, res) => {
+  try {
+    const target = await AdminUserModel.findById(req.params.userId).select('role');
+    if (!target) return res.status(404).json({ success: false, message: 'User not found' });
+    if (target.role === 'super_admin' && req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Only a super admin can revoke super admin sessions.' });
+    }
+    await AdminUserModel.findByIdAndUpdate(req.params.userId, { $inc: { tokenVersion: 1 } });
+    return res.json({ success: true, message: 'All active sessions for this user have been revoked.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to revoke sessions' });
+  }
+});
+
+router.post('/users/:userId/disable-2fa', ...requireAdmin, [param('userId').isMongoId()], validateRequest, async (req, res) => {
+  try {
+    const target = await AdminUserModel.findById(req.params.userId).select('role');
+    if (!target) return res.status(404).json({ success: false, message: 'User not found' });
+    if (target.role === 'super_admin' && req.user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Only a super admin can reset super admin 2FA.' });
+    }
+    await AdminUserModel.findByIdAndUpdate(req.params.userId, {
+      $set: { twoFactorEnabled: false, twoFactorBackupCodes: [] },
+      $unset: { twoFactorSecret: 1 }
+    });
+    return res.json({ success: true, message: '2FA has been reset for this user.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to disable 2FA' });
+  }
+});
 
 router.post('/users', ...requireAdmin, async (req, res) => {
   try {
-    const { firstname, lastname, email, password, phone, role } = req.body || {};
+    const { firstname, lastname, email, password, phone, role, sendInviteEmail } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanFirst = String(firstname || '').trim();
     const cleanLast = String(lastname || '').trim();
-    if (!cleanEmail || !cleanFirst || !password || String(password).length < 6) {
+    const allowedRoles = ['user', 'agent', 'partner', 'support_agent', 'content_editor', 'admin'];
+    if (req.user.role === 'super_admin') allowedRoles.push('super_admin');
+    const resolvedRole = allowedRoles.includes(role) ? role : 'user';
+
+    if (!cleanEmail || !cleanFirst) {
+      return res.status(400).json({ success: false, message: 'First name and valid email are required.' });
+    }
+    let finalPassword = password ? String(password).trim() : '';
+    if (!sendInviteEmail && !/^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(finalPassword)) {
       return res.status(400).json({
         success: false,
-        message: 'First name, valid email, and password (min 6 characters) are required.'
+        message: 'Password must be at least 8 characters and include a letter and a number (or check Send Welcome & Set-Password Email).'
       });
     }
+    if (!finalPassword) {
+      finalPassword = `Tt${cryptoModule.randomBytes(12).toString('hex')}9`;
+    }
+
     const existing = await AdminUserModel.findOne({ email: cleanEmail });
     if (existing && !existing.isDeleted) {
       return res.status(400).json({ success: false, message: 'A user with this email already exists.' });
@@ -801,32 +920,51 @@ router.post('/users', ...requireAdmin, async (req, res) => {
     let created;
     if (existing && existing.isDeleted) {
       existing.fullname = { firstname: cleanFirst, lastname: cleanLast || 'User' };
-      existing.password = String(password);
+      existing.password = finalPassword;
       existing.phone = phone ? String(phone).trim() : undefined;
-      existing.role = role === 'admin' ? 'admin' : 'user';
+      existing.role = resolvedRole;
       existing.status = 'active';
       existing.isActive = true;
-      existing.isEmailVerified = true;
+      existing.isEmailVerified = !sendInviteEmail;
       existing.isDeleted = false;
       existing.deletedAt = undefined;
       existing.deletedBy = undefined;
       existing.deletionReason = undefined;
+      existing.tokenVersion = (existing.tokenVersion || 0) + 1;
       created = await existing.save();
     } else {
       created = await AdminUserModel.create({
         fullname: { firstname: cleanFirst, lastname: cleanLast || 'User' },
         email: cleanEmail,
-        password: String(password),
+        password: finalPassword,
         phone: phone ? String(phone).trim() : undefined,
-        role: role === 'admin' ? 'admin' : 'user',
+        role: resolvedRole,
         status: 'active',
         isActive: true,
-        isEmailVerified: true
+        isEmailVerified: !sendInviteEmail
       });
     }
+
+    if (sendInviteEmail) {
+      const rawToken = cryptoModule.randomBytes(32).toString('hex');
+      created.passwordResetToken = cryptoModule.createHash('sha256').update(rawToken).digest('hex');
+      created.passwordResetExpires = Date.now() + 24 * 60 * 60 * 1000;
+      await created.save({ validateBeforeSave: false });
+      try {
+        const emailService = require('../services/email.service');
+        await emailService.sendPasswordResetEmail(created, rawToken);
+      } catch (mailErr) {
+        console.warn('[Admin] Invite email warning:', mailErr.message);
+      }
+    }
+
     const safeUser = created.toObject();
     delete safeUser.password;
-    return res.status(201).json({ success: true, data: safeUser, message: 'User created successfully' });
+    return res.status(201).json({
+      success: true,
+      data: safeUser,
+      message: sendInviteEmail ? 'User created and set-password invite email sent!' : 'User created successfully'
+    });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message || 'Failed to create user' });
   }

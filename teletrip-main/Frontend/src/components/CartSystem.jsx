@@ -562,6 +562,8 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
   
   // Form states
   const [loginData, setLoginData] = useState({ email: '', password: '' });
+  const [twoFaTempToken, setTwoFaTempToken] = useState('');
+  const [twoFaCode, setTwoFaCode] = useState('');
   const [signupData, setSignupData] = useState({ 
     firstName: '', 
     lastName: '',
@@ -670,6 +672,29 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
     };
 
     try {
+      if (twoFaTempToken) {
+        const res = await axios.post(`${getApiBaseUrl()}/users/2fa/verify-login`, {
+          tempToken: twoFaTempToken,
+          code: twoFaCode.trim(),
+        });
+        const responseData = res.data?.data || res.data;
+        const token = responseData?.token;
+        const user = responseData?.user;
+        if (!token || !user) {
+          setError('Invalid 2FA verification code.');
+          return;
+        }
+        setUser(user);
+        localStorage.setItem('token', token);
+        localStorage.setItem('userData', JSON.stringify(user));
+        window.dispatchEvent(new CustomEvent('authStateChanged', { detail: { user, token } }));
+        setTwoFaTempToken('');
+        setTwoFaCode('');
+        onClose();
+        if (returnUrl) Navigate(returnUrl);
+        return;
+      }
+
       const response = await axios.post(
         `${getApiBaseUrl()}/users/login`,
         userData
@@ -680,6 +705,11 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
       if (response.status === 200 || response.status === 201) {
         // Backend returns: { success: true, data: { token, user }, message }
         const responseData = response.data.data || response.data;
+        if (responseData?.requires2FA && responseData?.tempToken) {
+          setTwoFaTempToken(responseData.tempToken);
+          setTwoFaCode('');
+          return;
+        }
         const token = responseData.token;
         const user = responseData.user;
         
@@ -841,6 +871,33 @@ export const AuthModal = ({ isOpen, onClose, defaultTab = 'login', returnUrl }) 
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+              </div>
+              {twoFaTempToken && (
+                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 space-y-1.5">
+                  <label className="block text-xs font-bold text-blue-900">2FA Authenticator / Backup Code</label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={twoFaCode}
+                    onChange={(e) => setTwoFaCode(e.target.value)}
+                    placeholder="123456"
+                    className="w-full px-3 py-2 text-sm border border-blue-300 rounded-lg bg-white tracking-widest font-mono"
+                  />
+                </div>
+              )}
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    Navigate('/forgot-password');
+                  }}
+                  className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                  style={{ minHeight: 'unset' }}
+                >
+                  Forgot password?
+                </button>
               </div>
               <button type="submit" disabled={isLoading}
                 className="w-full py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-[#2563eb] to-[#042770] hover:from-[#1d4ed8] hover:to-[#031d56] transition-colors disabled:opacity-50" style={{minHeight:'unset'}}>

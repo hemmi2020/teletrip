@@ -47,6 +47,8 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
   const [saving, setSaving] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [otpFeedback, setOtpFeedback] = useState('');
+  const [secBusy, setSecBusy] = useState('');
+  const [secFeedback, setSecFeedback] = useState('');
   const [formData, setFormData] = useState({});
   const [userDetails, setUserDetails] = useState(null);
   const [userBookings, setUserBookings] = useState([]);
@@ -162,6 +164,24 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
     }
   };
 
+  const runSecurityAction = async (endpoint, confirmMsg) => {
+    if (confirmMsg && !window.confirm(confirmMsg)) return;
+    setSecBusy(endpoint);
+    setSecFeedback('');
+    try {
+      const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+      const res = await axios.post(`${getApiUrl()}/admin/users/${activeUser._id}/${endpoint}`, {}, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      setSecFeedback(res.data?.message || 'Action completed.');
+      await fetchUserDetailsAndBookings();
+    } catch (err) {
+      setSecFeedback(err.response?.data?.message || 'Security action failed.');
+    } finally {
+      setSecBusy('');
+    }
+  };
+
   return (
     <Modal isOpen={isOpen} onClose={onClose} title="User Profile & Management" size="xl">
       <div className="space-y-6">
@@ -251,6 +271,87 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
           </div>
         </div>
 
+        {/* Account Security & Login Activity Panel */}
+        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">Account Security & Sessions</h4>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+              {activeUser.isLocked && (
+                <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700">
+                  Locked ({activeUser.failedLoginAttempts || 0} fails)
+                </span>
+              )}
+              <span className={`px-2 py-0.5 rounded-full ${activeUser.twoFactorEnabled ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
+                2FA: {activeUser.twoFactorEnabled ? 'Enabled' : 'Off'}
+              </span>
+              {activeUser.lastLoginAt && (
+                <span className="text-slate-500 font-medium">
+                  Last login: {new Date(activeUser.lastLoginAt).toLocaleString()}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={Boolean(secBusy)}
+              onClick={() => runSecurityAction('send-password-reset')}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 cursor-pointer disabled:opacity-60"
+            >
+              Send Password Reset Link
+            </button>
+            {(activeUser.isLocked || (activeUser.failedLoginAttempts || 0) > 0) && (
+              <button
+                type="button"
+                disabled={Boolean(secBusy)}
+                onClick={() => runSecurityAction('unlock')}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 cursor-pointer disabled:opacity-60"
+              >
+                Unlock Account
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={Boolean(secBusy)}
+              onClick={() => runSecurityAction('revoke-sessions', 'Force logout this user from all devices?')}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-black cursor-pointer disabled:opacity-60"
+            >
+              Force Logout All Devices
+            </button>
+            {activeUser.twoFactorEnabled && (
+              <button
+                type="button"
+                disabled={Boolean(secBusy)}
+                onClick={() => runSecurityAction('disable-2fa', 'Reset/disable 2FA for this user?')}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 cursor-pointer disabled:opacity-60"
+              >
+                Reset 2FA
+              </button>
+            )}
+          </div>
+
+          {secFeedback && (
+            <div className="text-xs px-3 py-2 rounded-lg bg-blue-50 text-blue-800 border border-blue-200">
+              {secFeedback}
+            </div>
+          )}
+
+          {Array.isArray(activeUser.loginHistory) && activeUser.loginHistory.length > 0 && (
+            <div className="pt-2 border-t border-slate-200">
+              <div className="text-[11px] font-bold text-slate-600 mb-1.5">Recent Login History</div>
+              <div className="max-h-32 overflow-y-auto divide-y divide-slate-200/60 text-[11px]">
+                {activeUser.loginHistory.slice(0, 6).map((h, i) => (
+                  <div key={i} className="py-1 flex flex-wrap justify-between gap-2 text-slate-600">
+                    <span>{h.timestamp ? new Date(h.timestamp).toLocaleString() : '—'}</span>
+                    <span className="font-mono text-slate-500">{h.ip || '—'} {h.location ? `· ${h.location}` : ''}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Account & Personal Information */}
         {isEditing ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-gray-50 rounded-xl border border-gray-200">
@@ -274,6 +375,10 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
               <label className="block text-xs font-semibold text-gray-700 mb-1">Role</label>
               <select value={formData.role} onChange={(e) => setFormData({ ...formData, role: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white">
                 <option value="user">Customer (user)</option>
+                <option value="agent">Agent</option>
+                <option value="partner">Partner</option>
+                <option value="support_agent">Support Agent</option>
+                <option value="content_editor">Content Editor</option>
                 <option value="admin">Admin</option>
                 <option value="super_admin">Super Admin</option>
               </select>
@@ -303,8 +408,8 @@ export const UserProfileModal = ({ isOpen, onClose, user, onUpdate, onToggleStat
               <input type="number" min="0" value={formData.loyaltyPoints} onChange={(e) => setFormData({ ...formData, loyaltyPoints: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Reset Password (optional, min 6 chars)</label>
-              <input type="password" minLength={6} placeholder="Leave blank to keep current" value={formData.newPassword} onChange={(e) => setFormData({ ...formData, newPassword: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Reset Password (optional, min 8 chars w/ letter + number)</label>
+              <input type="password" minLength={8} placeholder="Leave blank to keep current" value={formData.newPassword} onChange={(e) => setFormData({ ...formData, newPassword: e.target.value })} className="w-full px-3 py-2 text-sm border rounded-lg bg-white" />
             </div>
             <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <input type="text" placeholder="Street Address" value={formData.address.street} onChange={(e) => setFormData({ ...formData, address: { ...formData.address, street: e.target.value } })} className="px-3 py-2 text-sm border rounded-lg bg-white" />

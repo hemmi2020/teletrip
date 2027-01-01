@@ -9,14 +9,31 @@ const userModel = require('../models/user.model');
 const { verifyGoogleIdToken } = require('../utils/googleAuth.util');
 const { issueAndSendEmailOtp, verifyEmailOtpForUser } = require('../utils/emailOtp.util');
 
+const getAuthClientIp = (req) => {
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (cfIp && typeof cfIp === 'string') return cfIp.trim();
+  const trueIp = req.headers['true-client-ip'];
+  if (trueIp && typeof trueIp === 'string') return trueIp.trim();
+  const xff = req.headers['x-forwarded-for'];
+  if (xff && typeof xff === 'string') {
+    const first = xff.split(',')[0].trim();
+    if (first) return first;
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+};
+
 // Strict brute-force protection on authentication & sensitive account endpoints
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 10,
+  max: 15,
+  keyGenerator: getAuthClientIp,
+  validate: { trustProxy: false, xForwardedForHeader: false },
   message: { success: false, message: 'Too many authentication attempts. Please try again after 15 minutes.' },
   standardHeaders: true,
   legacyHeaders: false
 });
+
+const STRONG_PASSWORD_RE = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
 
 router.post(
   '/register',
@@ -99,10 +116,11 @@ router.post('/google-auth', authLimiter, async (req, res) => {
         });
       }
 
-      if (['admin', 'super_admin'].includes(user.role) && !user.googleId) {
+      const ADMIN_TEAM_ROLES = ['admin', 'super_admin', 'content_editor', 'support_agent'];
+      if (ADMIN_TEAM_ROLES.includes(user.role) && !user.googleId) {
         return res.status(403).json({
           success: false,
-          message: 'Admin accounts cannot be auto-linked via Google OAuth'
+          message: 'Admin team accounts cannot be auto-linked via Google OAuth'
         });
       }
 
@@ -125,6 +143,10 @@ router.post('/google-auth', authLimiter, async (req, res) => {
       });
     }
 
+    if (typeof user.addLoginHistory === 'function') {
+      await user.addLoginHistory(req).catch(() => {});
+    }
+
     const token = user.generateAuthToken();
     const cookieOptions = {
       httpOnly: true,
@@ -133,7 +155,7 @@ router.post('/google-auth', authLimiter, async (req, res) => {
       maxAge: 7 * 24 * 60 * 60 * 1000
     };
     res.cookie('token', token, cookieOptions);
-    if (['admin', 'super_admin'].includes(user.role)) {
+    if (['admin', 'super_admin', 'content_editor', 'support_agent'].includes(user.role)) {
       res.cookie('adminToken', token, cookieOptions);
     }
 
@@ -240,11 +262,22 @@ router.post(
   authLimiter,
   authMiddleware.authUser,
   [
-    body('newPassword').isLength({ min: 6 }).withMessage('Password must be at least 6 characters long')
+    body('newPassword')
+      .matches(STRONG_PASSWORD_RE)
+      .withMessage('Password must be at least 8 characters and include a letter and a number')
   ],
   validateRequest,
   userController.changePassword
 );
+
+// Revoke all sessions (sign out every device)
+router.post('/revoke-all-sessions', authLimiter, authMiddleware.authUser, userController.revokeAllSessions);
+
+// Real TOTP 2FA endpoints
+router.post('/2fa/setup', authLimiter, authMiddleware.authUser, userController.setup2FA);
+router.post('/2fa/enable', authLimiter, authMiddleware.authUser, userController.enable2FA);
+router.post('/2fa/disable', authLimiter, authMiddleware.authUser, userController.disable2FA);
+router.post('/2fa/verify-login', authLimiter, userController.verify2FALogin);
 
 // Forgot password
 router.post(
@@ -262,7 +295,9 @@ router.post(
   '/reset-password/:token',
   authLimiter,
   [
-    body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters long'),
+    body('password')
+      .matches(STRONG_PASSWORD_RE)
+      .withMessage('Password must be at least 8 characters and include a letter and a number'),
     body('confirmPassword').custom((value, { req }) => {
       if (value !== req.body.password) {
         throw new Error('Passwords do not match');

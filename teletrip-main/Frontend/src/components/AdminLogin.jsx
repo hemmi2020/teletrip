@@ -64,14 +64,44 @@ const AdminLogin = () => {
       console.log('✅ Login response:', response.data);
 
       // ✅ FIXED: Check response structure correctly
+      const ALLOWED_ADMIN_ROLES = ['admin', 'super_admin', 'content_editor', 'support_agent'];
       if (response.data.success && response.data.data) {
-        const { token, user } = response.data.data;
+        const data = response.data.data;
+
+        if (data.requires2FA && data.tempToken) {
+          const code = window.prompt('Enter your 6-digit Authenticator App code (or backup code):');
+          if (!code) {
+            setError('2FA code is required to complete admin login.');
+            setLoading(false);
+            return;
+          }
+          const verifyRes = await axios.post(`${API_URL}/users/2fa/verify-login`, {
+            tempToken: data.tempToken,
+            code: code.trim()
+          });
+          const verifiedData = verifyRes.data?.data;
+          if (!verifiedData?.token || !verifiedData?.user) {
+            setError('Invalid 2FA verification code.');
+            setLoading(false);
+            return;
+          }
+          if (!ALLOWED_ADMIN_ROLES.includes(verifiedData.user.role)) {
+            setError('Access denied. Admin team privileges required.');
+            setLoading(false);
+            return;
+          }
+          localStorage.setItem('adminToken', verifiedData.token);
+          localStorage.setItem('adminData', JSON.stringify(verifiedData.user));
+          navigate('/admin/dashboard');
+          return;
+        }
+
+        const { token, user } = data;
         
         console.log('👤 User data:', user);
         console.log('🔑 User role:', user.role);
         
-        // Check if user has admin role
-        if (user.role === 'admin' || user.role === 'super_admin') {
+        if (ALLOWED_ADMIN_ROLES.includes(user.role)) {
           localStorage.setItem('adminToken', token);
           localStorage.setItem('adminData', JSON.stringify(user));
           console.log('✅ Admin login successful, navigating to dashboard');

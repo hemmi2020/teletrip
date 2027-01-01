@@ -44,6 +44,11 @@ const authUser = async (req, res, next) => {
             return res.status(401).json({ message: 'Token invalidated due to password change' });
         }
 
+        const currentTv = user.tokenVersion || 0;
+        if ((typeof decoded.tv === 'number' && decoded.tv !== currentTv) || (currentTv > 0 && decoded.tv === undefined)) {
+            return res.status(401).json({ message: 'Session revoked. Please sign in again.' });
+        }
+
         req.user = user;
         next();
 
@@ -104,7 +109,8 @@ const optionalAuth = async (req, res, next) => {
                     user &&
                     !user.isDeleted &&
                     (!user.status || user.status === 'active') &&
-                    !(typeof user.isPasswordChangedAfter === 'function' && user.isPasswordChangedAfter(decoded.iat))
+                    !(typeof user.isPasswordChangedAfter === 'function' && user.isPasswordChangedAfter(decoded.iat)) &&
+                    !((typeof decoded.tv === 'number' && decoded.tv !== (user.tokenVersion || 0)) || ((user.tokenVersion || 0) > 0 && decoded.tv === undefined))
                 ) {
                     req.user = user;
                 }
@@ -157,6 +163,11 @@ const authenticateAdmin = async (req, res, next) => {
             return res.status(401).json({ message: 'Token invalidated due to password change' });
         }
 
+        const currentTv = user.tokenVersion || 0;
+        if ((typeof decoded.tv === 'number' && decoded.tv !== currentTv) || (currentTv > 0 && decoded.tv === undefined)) {
+            return res.status(401).json({ message: 'Session revoked. Please sign in again.' });
+        }
+
         const ALLOWED_ADMIN_ROLES = ['admin', 'super_admin', 'content_editor', 'support_agent'];
         if (!ALLOWED_ADMIN_ROLES.includes(user.role)) {
             return res.status(403).json({ message: 'Access denied. Admin team role required.' });
@@ -177,5 +188,7 @@ const authenticateAdmin = async (req, res, next) => {
 
 // Standardized middleware array for admin routes
 const requireAdmin = [authUser, requireRole(['admin', 'super_admin', 'content_editor', 'support_agent'])];
+// Strict middleware for destructive / user-account-mutating admin routes
+const requireSuperOrAdmin = [authUser, requireRole(['admin', 'super_admin'])];
 
-module.exports = { authUser, requireRole, optionalAuth, authenticateAdmin, requireAdmin };
+module.exports = { authUser, requireRole, optionalAuth, authenticateAdmin, requireAdmin, requireSuperOrAdmin };

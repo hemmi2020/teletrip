@@ -18,6 +18,8 @@ import ProtectedAdminRoute from './components/ProtectedAdminRoute';
 // Lazy-loaded pages & heavy routes
 const Login = lazy(() => import('./Login'));
 const Signup = lazy(() => import('./Signup'));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const HotelSearchResults = lazy(() => import('./HotelSearchResults'));
 const HotelDetails = lazy(() => import('./HotelDetails'));
 const ActivitySearchResults = lazy(() => import('./ActivitySearchResults'));
@@ -107,6 +109,8 @@ const AppContent = () => {
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password/:token" element={<ResetPassword />} />
           <Route path="/home" element={<Navigate to="/" replace />} />
           <Route path="/hotel-search-results" element={<HotelSearchResults />} />
           <Route path="/hotels" element={<Navigate to="/hotel-search-results" replace />} />

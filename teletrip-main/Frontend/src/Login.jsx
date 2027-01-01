@@ -9,6 +9,8 @@ const Login = () => {
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [twoFaTempToken, setTwoFaTempToken] = useState('');
+  const [twoFaCode, setTwoFaCode] = useState('');
   const googleBtnRef = useRef(null);
 
   const Navigate = useNavigate();
@@ -75,21 +77,40 @@ const Login = () => {
     };
 
     try {
-      const response = await axios.post(`${getApiBaseUrl()}/users/login`, userData);
-      console.log("Login response:", response.data);
-
-      if (response.status === 200 || response.status === 201) {
-        const data = response.data;
-        setUser(data.user);
-        localStorage.setItem('token', data.token);
-        Navigate('/home');
+      if (twoFaTempToken) {
+        const res = await axios.post(`${getApiBaseUrl()}/users/2fa/verify-login`, {
+          tempToken: twoFaTempToken,
+          code: twoFaCode.trim(),
+        });
+        const payload = res.data?.data || res.data;
+        if (payload?.token && payload?.user) {
+          localStorage.setItem('token', payload.token);
+          localStorage.setItem('userData', JSON.stringify(payload.user));
+          setUser(payload.user);
+          Navigate('/home');
+          return;
+        }
+        setError('Invalid 2FA verification code.');
+        return;
       }
-      else if (response.data.token) {
-      localStorage.setItem("authToken", response.data.token);
-      console.log("Token stored:", localStorage.getItem("authToken"));
-    } else {
-      console.error("No token received from server");
-    }
+
+      const response = await axios.post(`${getApiBaseUrl()}/users/login`, userData);
+      const payload = response.data?.data || response.data;
+
+      if (payload?.requires2FA && payload?.tempToken) {
+        setTwoFaTempToken(payload.tempToken);
+        setTwoFaCode('');
+        return;
+      }
+
+      if (payload?.token && payload?.user) {
+        localStorage.setItem('token', payload.token);
+        localStorage.setItem('userData', JSON.stringify(payload.user));
+        setUser(payload.user);
+        Navigate('/home');
+        return;
+      }
+      setError('Unexpected login response from server.');
     } catch (error) {
       console.error("Login error:", error);
       setError(error.response?.data?.message || "Failed to login. Please try again.");
@@ -97,8 +118,9 @@ const Login = () => {
       setIsLoading(false);
     }
 
-    setEmail('');
-    setPassword('');
+    if (!twoFaTempToken) {
+      setPassword('');
+    }
   };
 
   return (
@@ -173,11 +195,28 @@ const Login = () => {
               </div>
 
               <div className="text-sm">
-                <a href="#" className="font-medium text-blue-600 hover:text-blue-500">
+                <Link to="/forgot-password" className="font-medium text-blue-600 hover:text-blue-500">
                   Forgot your password?
-                </a>
+                </Link>
               </div>
             </div>
+
+            {twoFaTempToken && (
+              <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 space-y-2">
+                <label className="block text-xs font-bold text-blue-900">
+                  Two-Factor Authentication Code (6-digit or backup code)
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={twoFaCode}
+                  onChange={(e) => setTwoFaCode(e.target.value)}
+                  placeholder="123456"
+                  className="w-full px-3 py-2 text-sm border border-blue-300 rounded-lg bg-white tracking-widest font-mono"
+                />
+              </div>
+            )}
 
             <div>
               <button

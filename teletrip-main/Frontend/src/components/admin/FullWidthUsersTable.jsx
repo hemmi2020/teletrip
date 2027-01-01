@@ -40,7 +40,7 @@ export const FullWidthUsersTable = ({
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
-  const [newUser, setNewUser] = useState({ firstname: '', lastname: '', email: '', password: '', phone: '', role: 'user' });
+  const [newUser, setNewUser] = useState({ firstname: '', lastname: '', email: '', password: '', phone: '', role: 'user', sendInviteEmail: true });
 
   const isServerPaginated = typeof onPageChange === 'function';
   const roleFilter = activeRoleFilter !== undefined ? activeRoleFilter : localRoleFilter;
@@ -66,7 +66,7 @@ export const FullWidthUsersTable = ({
       });
       if (res.data?.success) {
         setShowCreateModal(false);
-        setNewUser({ firstname: '', lastname: '', email: '', password: '', phone: '', role: 'user' });
+        setNewUser({ firstname: '', lastname: '', email: '', password: '', phone: '', role: 'user', sendInviteEmail: true });
         onRefresh?.();
       }
     } catch (err) {
@@ -123,10 +123,21 @@ export const FullWidthUsersTable = ({
               <label className="block text-xs font-semibold text-slate-700 mb-1">Email *</label>
               <input type="email" required value={newUser.email} onChange={(e) => setNewUser({ ...newUser, email: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none" />
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Password * (min 6 chars)</label>
-              <input type="password" required minLength={6} value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none" />
-            </div>
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
+              <input
+                type="checkbox"
+                checked={Boolean(newUser.sendInviteEmail)}
+                onChange={(e) => setNewUser({ ...newUser, sendInviteEmail: e.target.checked })}
+                className="w-4 h-4 text-blue-600 rounded"
+              />
+              Send welcome & set-password email (recommended)
+            </label>
+            {!newUser.sendInviteEmail && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Password * (min 8 chars, letter + number)</label>
+                <input type="password" required minLength={8} value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none" />
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
@@ -138,6 +149,8 @@ export const FullWidthUsersTable = ({
                   <option value="user">Customer</option>
                   <option value="agent">Agent</option>
                   <option value="partner">Partner</option>
+                  <option value="support_agent">Support Agent</option>
+                  <option value="content_editor">Content Editor</option>
                   <option value="admin">Admin</option>
                 </select>
               </div>
@@ -185,6 +198,31 @@ export const FullWidthUsersTable = ({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+                const res = await axios.get(`${getApiUrl()}/admin/users/export`, {
+                  headers: { Authorization: `Bearer ${token}` },
+                  responseType: 'blob'
+                });
+                const url = window.URL.createObjectURL(new Blob([res.data], { type: 'text/csv;charset=utf-8;' }));
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `telitrip-users-${Date.now()}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                window.URL.revokeObjectURL(url);
+              } catch {
+                // ignore
+              }
+            }}
+            className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer shrink-0"
+          >
+            Export CSV
+          </button>
           <button
             type="button"
             onClick={() => { setCreateError(''); setShowCreateModal(true); }}

@@ -228,6 +228,10 @@ profilePicture: {
     default: false
   },
   twoFactorBackupCodes: [String],
+  tokenVersion: {
+    type: Number,
+    default: 0
+  },
   
   // Social logins
   socialLogins: {
@@ -561,7 +565,7 @@ userSchema.methods.generateAuthToken = function (){
       throw new Error('JWT_SECRET is not configured');
     }
     const token = jwt.sign(
-      { _id: this._id },
+      { _id: this._id, tv: this.tokenVersion || 0 },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
     );

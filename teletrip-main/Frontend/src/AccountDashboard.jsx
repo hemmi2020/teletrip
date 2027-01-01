@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import PushOptInBanner from './components/PushOptInBanner';
 import EmailOtpVerificationCard from './components/EmailOtpVerificationCard';
 import SavedTravelersCard from './components/SavedTravelersCard';
+import AccountSecurityPanel from './components/AccountSecurityPanel';
 import {
   isPushSupported,
   getCurrentPushSubscription,
@@ -3888,6 +3889,13 @@ const AccountDashboard = () => {
                     </button>
                   </div>
                 </div>
+
+                <AccountSecurityPanel
+                  profile={profile}
+                  onProfileUpdated={() => loadTabData('security')}
+                  onShowSuccess={showToastSuccess}
+                  onShowError={(msg) => setError(msg)}
+                />
               </div>
             )}
           </main>
