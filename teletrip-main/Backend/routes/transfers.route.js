@@ -4,6 +4,8 @@ const { body } = require('express-validator');
 const rateLimit = require('express-rate-limit');
 const transfersController = require('../controllers/transfers.controller');
 const { authUser, optionalAuth } = require('../middlewares/auth.middleware');
+const { idempotencyGuard } = require('../middlewares/idempotency.middleware');
+const { bookingVelocityLimiter } = require('../middlewares/bookingRateLimit.middleware');
 
 const transfersLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -42,7 +44,7 @@ const bookingValidation = [
 router.post('/search', authUser, transfersLimiter, searchValidation, transfersController.searchTransfers);
 router.get('/:code/details', transfersLimiter, transfersController.getTransferDetails);
 router.post('/availability', authUser, transfersLimiter, availabilityValidation, transfersController.checkAvailability);
-router.post('/bookings', authUser, bookingValidation, transfersController.createBooking);
+router.post('/bookings', authUser, transfersLimiter, bookingVelocityLimiter, idempotencyGuard, bookingValidation, transfersController.createBooking);
 router.get('/bookings/hbx-list', authUser, transfersController.listHbxBookings);
 router.get('/bookings/:reference', authUser, transfersController.getBookingDetails);
 router.delete('/bookings/:reference', authUser, transfersController.cancelBooking);

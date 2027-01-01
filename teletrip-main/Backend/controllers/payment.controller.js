@@ -4,6 +4,8 @@ const fetch = require('node-fetch');
 const mongoose = require('mongoose');
 const paymentModel = require('../models/payment.model');
 const bookingModel = require('../models/booking.model');
+const userModel = require('../models/user.model');
+const { evaluateBookingRisk, notifyHighValueOrAdminBooking, sendAdminSecurityAlert, logRiskEvent } = require('../services/bookingRiskGuard.service');
 const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const notificationService = require('../services/notification.service');
@@ -167,6 +169,27 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
   // Hotelbeds hotel booking confirmation (only after payment completion)
   if (isHotelBooking && !booking.hotelBooking?.confirmationNumber) {
     if (lockedPayment.bookingDetails?.hotelbedsBookingRequest) {
+      const riskCheck = await evaluateBookingRisk({
+        bookingType: 'hotel',
+        userId: booking.user || booking.userId,
+        amountPkr: lockedPayment.amount,
+        supplierNetPkr: Number(lockedPayment.currencyConversion?.basePKR || booking.currencyConversion?.basePKR || 0),
+        paymentMethod: 'hblpay',
+        paymentAlreadyCaptured: true,
+        bookingReference: booking.bookingReference
+      });
+      if (!riskCheck.allowed) {
+        booking = await bookingModel.findByIdAndUpdate(booking._id, {
+          status: 'on_hold',
+          'backup.hotelbedsError': `Held by Risk Guard (${riskCheck.code}): ${riskCheck.reason}`,
+          'internal.notes': `Payment captured (${via}) but held by API Risk Guard (${riskCheck.code}) — review manually before confirming with Hotelbeds.`,
+          'internal.priority': 'urgent',
+          updatedAt: new Date()
+        }, { new: true });
+        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, 'metadata.hotelbedsError': riskCheck.code, updatedAt: new Date() });
+        return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: riskCheck.reason };
+      }
+
       console.log(`🏨 [HBLPAY-${via.toUpperCase()}] Confirming booking with Hotelbeds...`);
       try {
         const hotelbedsResult = await confirmBookingWithHotelbeds(
@@ -255,6 +278,9 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
             'metadata.pendingHotelbedsConfirmation': false,
             updatedAt: new Date()
           });
+          setImmediate(() => {
+            notifyHighValueOrAdminBooking({ booking, amountPkr: lockedPayment.amount, via: 'hblpay' }).catch(() => {});
+          });
           return { alreadyProcessed: false, bookingStatus: 'confirmed', booking, hotelbedsReference: hotelbedsResult.hotelbedsReference };
         }
 
@@ -329,6 +355,26 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
   // Transfer booking confirmation via Hotelbeds Transfers API
   if (booking && booking.bookingType === 'transfer' && !booking.transferBooking?.confirmationNumber) {
     if (booking.backup?.hotelbedsBookingRequest || lockedPayment.bookingDetails?.transferBookingRequest || booking.transferBooking?.rateKey) {
+      const trfRisk = await evaluateBookingRisk({
+        bookingType: 'transfer',
+        userId: booking.user || booking.userId,
+        amountPkr: lockedPayment.amount,
+        supplierNetPkr: Number(lockedPayment.currencyConversion?.basePKR || booking.currencyConversion?.basePKR || 0),
+        paymentMethod: 'hblpay',
+        paymentAlreadyCaptured: true,
+        bookingReference: booking.bookingReference
+      });
+      if (!trfRisk.allowed) {
+        booking = await bookingModel.findByIdAndUpdate(booking._id, {
+          status: 'on_hold',
+          'backup.hotelbedsError': `Held by Risk Guard (${trfRisk.code}): ${trfRisk.reason}`,
+          'internal.notes': `Payment captured (${via}) but held by API Risk Guard (${trfRisk.code}).`,
+          'internal.priority': 'urgent',
+          updatedAt: new Date()
+        }, { new: true });
+        await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+        return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: trfRisk.reason };
+      }
       try {
         const trfResult = await hotelbedsTransfersService.confirmBookingWithHotelbeds(booking, lockedPayment);
         if (trfResult && trfResult.success) {
@@ -376,6 +422,26 @@ async function executePaymentFinalization(payment, gatewayInfo = {}) {
 
   // Activity booking confirmation via Hotelbeds Activities API (if activityBookingRequest provided)
   if (booking && booking.bookingType === 'activity' && !booking.activityBooking?.confirmationNumber && lockedPayment.bookingDetails?.activityBookingRequest) {
+    const actRisk = await evaluateBookingRisk({
+      bookingType: 'activity',
+      userId: booking.user || booking.userId,
+      amountPkr: lockedPayment.amount,
+      supplierNetPkr: Number(lockedPayment.currencyConversion?.basePKR || booking.currencyConversion?.basePKR || 0),
+      paymentMethod: 'hblpay',
+      paymentAlreadyCaptured: true,
+      bookingReference: booking.bookingReference
+    });
+    if (!actRisk.allowed) {
+      booking = await bookingModel.findByIdAndUpdate(booking._id, {
+        status: 'on_hold',
+        'backup.hotelbedsError': `Held by Risk Guard (${actRisk.code}): ${actRisk.reason}`,
+        'internal.notes': `Payment captured (${via}) but held by API Risk Guard (${actRisk.code}).`,
+        'internal.priority': 'urgent',
+        updatedAt: new Date()
+      }, { new: true });
+      await lockedPayment.updateOne({ 'metadata.requiresManualConfirmation': true, updatedAt: new Date() });
+      return { alreadyProcessed: false, bookingStatus: 'on_hold', booking, hotelbedsError: actRisk.reason };
+    }
     try {
       const actResult = await activitiesService.createBooking(lockedPayment.bookingDetails.activityBookingRequest);
       const actSupplierRef = actResult?.booking?.reference || actResult?.reference || null;
@@ -485,6 +551,48 @@ module.exports.handlePaymentSuccess = asyncErrorHandler(async (req, res) => {
     }
 
     const isSuccess = ['0', '00', '100'].includes(String(responseCode || '').trim());
+
+    // Gateway amount integrity check (prevents tampered/mismatched payment amounts from confirming HBX)
+    if (isSuccess) {
+      const rawGatewayAmount = decryptedResponse.AMOUNT ?? decryptedResponse.TRANSACTION_AMOUNT ?? decryptedResponse.amount;
+      if (rawGatewayAmount !== undefined && rawGatewayAmount !== null && String(rawGatewayAmount).trim() !== '') {
+        const gwAmt = parseFloat(String(rawGatewayAmount).replace(/,/g, ''));
+        const expectedAmt = Number(payment.amount || 0);
+        const tolerance = Math.max(5, expectedAmt * 0.01);
+        if (Number.isFinite(gwAmt) && expectedAmt > 0 && Math.abs(gwAmt - expectedAmt) > tolerance) {
+          await payment.updateOne({
+            status: 'on_hold',
+            'metadata.requiresManualConfirmation': true,
+            'metadata.amountMismatch': { expectedAmt, gatewayAmt: gwAmt },
+            gatewayResponse: decryptedResponse,
+            updatedAt: new Date()
+          });
+          if (payment.bookingId) {
+            await bookingModel.findByIdAndUpdate(payment.bookingId, {
+              status: 'on_hold',
+              'internal.notes': `CRITICAL: HBLPay amount mismatch (expected PKR ${expectedAmt}, got PKR ${gwAmt}). Supplier booking halted.`,
+              'internal.priority': 'urgent',
+              updatedAt: new Date()
+            });
+          }
+          setImmediate(() => {
+            logRiskEvent('payment_amount_mismatch', {
+              targetId: payment.bookingId,
+              description: `HBLPay success callback amount mismatch: expected ${expectedAmt}, got ${gwAmt}`,
+              metadata: { paymentId: payment.paymentId, orderRefNumber, expectedAmt, gwAmt }
+            });
+            sendAdminSecurityAlert({
+              title: 'CRITICAL: HBLPay Amount Mismatch',
+              severity: 'critical',
+              summary: 'Supplier booking was halted because the paid gateway amount did not match the server payment amount.',
+              details: { OrderRef: orderRefNumber, PaymentId: payment.paymentId, ExpectedPKR: expectedAmt, GatewayPKR: gwAmt },
+              dedupeKey: `mismatch:${payment.paymentId}`
+            }).catch(() => {});
+          });
+          return res.redirect(`${frontendUrl}/payment/failed?reason=amount_mismatch&paymentId=${encodeURIComponent(payment.paymentId || '')}`);
+        }
+      }
+    }
 
     if (!isSuccess) {
       await payment.updateOne({
@@ -783,6 +891,20 @@ module.exports.initiateHBLPayPayment = asyncErrorHandler(async (req, res) => {
   const paymentAmount = serverVerified.amountPkr;
   const currency = serverVerified.currency || 'PKR';
 
+  // Pre-payment API risk check so blocked bookings never charge the customer's card
+  const prePayRisk = await evaluateBookingRisk({
+    bookingType: bookingRecord?.bookingType || bookingData?.bookingType || 'hotel',
+    userId,
+    amountPkr: paymentAmount,
+    supplierNetPkr: Number(req.body?.currencyConversion?.basePKR || bookingRecord?.currencyConversion?.basePKR || 0),
+    paymentMethod: 'hblpay',
+    bookingReference: bookingRecord?.bookingReference || '',
+    actorUser: req.user
+  });
+  if (!prePayRisk.allowed) {
+    return ApiResponse.error(res, prePayRisk.reason, prePayRisk.statusCode || 400);
+  }
+
   // Sync updated rateKeys & verified retail amount on existing reserved booking before payment
   // (Skip overwriting locked pricing/rateKeys for already-confirmed Hotelbeds reserved bookings)
   if (!serverVerified.lockedFromBooking) {
@@ -1059,6 +1181,45 @@ module.exports.handleWebhook = asyncErrorHandler(async (req, res) => {
     }
 
     if (isSuccess) {
+      const rawWebhookAmt = webhookData.AMOUNT ?? webhookData.TRANSACTION_AMOUNT ?? webhookData.amount;
+      if (rawWebhookAmt !== undefined && rawWebhookAmt !== null && String(rawWebhookAmt).trim() !== '') {
+        const gwAmt = parseFloat(String(rawWebhookAmt).replace(/,/g, ''));
+        const expectedAmt = Number(payment.amount || 0);
+        const tolerance = Math.max(5, expectedAmt * 0.01);
+        if (Number.isFinite(gwAmt) && expectedAmt > 0 && Math.abs(gwAmt - expectedAmt) > tolerance) {
+          await payment.updateOne({
+            status: 'on_hold',
+            'metadata.requiresManualConfirmation': true,
+            'metadata.amountMismatch': { expectedAmt, gatewayAmt: gwAmt },
+            gatewayResponse: webhookData,
+            updatedAt: new Date()
+          });
+          if (payment.bookingId) {
+            await bookingModel.findByIdAndUpdate(payment.bookingId, {
+              status: 'on_hold',
+              'internal.notes': `CRITICAL: HBLPay webhook amount mismatch (expected PKR ${expectedAmt}, got PKR ${gwAmt}). Supplier booking halted.`,
+              'internal.priority': 'urgent',
+              updatedAt: new Date()
+            });
+          }
+          setImmediate(() => {
+            logRiskEvent('payment_amount_mismatch', {
+              targetId: payment.bookingId,
+              description: `HBLPay webhook amount mismatch: expected ${expectedAmt}, got ${gwAmt}`,
+              metadata: { paymentId: payment.paymentId, orderRef, expectedAmt, gwAmt }
+            });
+            sendAdminSecurityAlert({
+              title: 'CRITICAL: HBLPay Webhook Amount Mismatch',
+              severity: 'critical',
+              summary: 'Supplier booking was halted because the webhook amount did not match the server payment amount.',
+              details: { OrderRef: orderRef, PaymentId: payment.paymentId, ExpectedPKR: expectedAmt, GatewayPKR: gwAmt },
+              dedupeKey: `mismatch:${payment.paymentId}`
+            }).catch(() => {});
+          });
+          return ApiResponse.error(res, 'Payment amount mismatch detected and held for manual review', 409);
+        }
+      }
+
       const finalization = await finalizeConfirmedPayment(payment, {
         transactionId: TRANSACTION_ID || TXN_ID || SESSION_ID,
         responseCode: normalizedCode || '0',

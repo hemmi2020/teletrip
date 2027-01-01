@@ -5,6 +5,7 @@ const { authUser } = require('../middlewares/auth.middleware');
 const { body } = require('express-validator');
 const { validateRequest, validateBookingDates } = require('../middlewares/validation.middleware');
 const { idempotencyGuard } = require('../middlewares/idempotency.middleware');
+const { bookingVelocityLimiter } = require('../middlewares/bookingRateLimit.middleware');
 
 // Create booking
 router.post('/create', [
@@ -15,7 +16,7 @@ router.post('/create', [
   body('checkOut').isISO8601().withMessage('Valid check-out date is required'),
   body('guests').isInt({ min: 1 }).withMessage('Guests must be at least 1'),
   body('totalAmount').optional().isNumeric().withMessage('Total amount must be a number'),
-], authUser, validateRequest, validateBookingDates, idempotencyGuard, bookingController.createBooking);
+], authUser, bookingVelocityLimiter, validateRequest, validateBookingDates, idempotencyGuard, bookingController.createBooking);
 
 // Get user bookings
 router.get('/', authUser, bookingController.getUserBookings);
@@ -48,7 +49,7 @@ router.post('/activity', [
   body('activities.*.code').notEmpty().withMessage('Activity code is required'),
   body('activities.*.date').isISO8601().withMessage('Valid activity date is required'),
   body('activities.*.paxes').isArray({ min: 1 }).withMessage('At least one pax is required for each activity'),
-], authUser, validateRequest, idempotencyGuard, bookingController.createActivityBooking);
+], authUser, bookingVelocityLimiter, validateRequest, idempotencyGuard, bookingController.createActivityBooking);
 
 // Generate voucher
 router.get('/:bookingId/voucher', authUser, bookingController.generateVoucher);

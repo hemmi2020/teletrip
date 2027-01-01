@@ -9,9 +9,18 @@ import NotFound from './NotFound';
 import { useCmsPage } from '../hooks/useCmsPage';
 import { resolveAssetUrl } from '../context/SiteSettingsContext';
 
+function toSafeCssUrl(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (/^(javascript|vbscript|data):/i.test(s)) return '';
+  if (!(s.startsWith('/') || /^https?:\/\//i.test(s))) return '';
+  return s.replace(/["'()\\\r\n;]/g, '');
+}
+
 export const CmsPageContent = ({ page }) => {
   const [openFaq, setOpenFaq] = useState(0);
   const safeHtml = DOMPurify.sanitize(page?.contentHtml || '');
+  const safeHeroUrl = page?.heroImage ? toSafeCssUrl(resolveAssetUrl(page.heroImage)) : '';
 
   return (
     <div className="min-h-screen flex flex-col bg-white">
@@ -28,8 +37,8 @@ export const CmsPageContent = ({ page }) => {
         <section
           className="relative py-16 sm:py-20 px-4 sm:px-6 text-white overflow-hidden"
           style={{
-            background: page?.heroImage
-              ? `linear-gradient(135deg, rgba(15,23,42,0.82), rgba(4,39,112,0.72)), url("${resolveAssetUrl(page.heroImage)}") center/cover`
+            background: safeHeroUrl
+              ? `linear-gradient(135deg, rgba(15,23,42,0.82), rgba(4,39,112,0.72)), url("${safeHeroUrl}") center/cover`
               : 'linear-gradient(135deg, #0f172a 0%, #042770 100%)',
           }}
         >

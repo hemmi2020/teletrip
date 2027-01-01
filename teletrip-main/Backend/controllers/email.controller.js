@@ -10,6 +10,10 @@ const { seedEmailTemplates } = require('../scripts/seedEmailTemplates');
 // Maximum allowed htmlContent size: 500KB
 const MAX_HTML_CONTENT_SIZE = 500 * 1024;
 
+function escapeRegex(str) {
+  return String(str || '').trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // ========== RATE LIMITING FOR BULK EMAIL (Task 8.3) ==========
 // In-memory Map tracking admin bulk operations per hour
 // Key: admin user ID, Value: array of timestamps
@@ -40,10 +44,11 @@ const listTemplates = asyncErrorHandler(async (req, res) => {
   }
 
   if (search && search.trim()) {
+    const safeSearch = escapeRegex(search);
     query.$or = [
-      { name: { $regex: search, $options: 'i' } },
-      { slug: { $regex: search, $options: 'i' } },
-      { subject: { $regex: search, $options: 'i' } }
+      { name: { $regex: safeSearch, $options: 'i' } },
+      { slug: { $regex: safeSearch, $options: 'i' } },
+      { subject: { $regex: safeSearch, $options: 'i' } }
     ];
   }
 
@@ -402,7 +407,7 @@ const getEmailLogs = asyncErrorHandler(async (req, res) => {
   }
 
   if (recipient && recipient.trim()) {
-    query.recipient = { $regex: recipient.trim(), $options: 'i' };
+    query.recipient = { $regex: escapeRegex(recipient), $options: 'i' };
   }
 
   if (type && type.trim()) {

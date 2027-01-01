@@ -1,6 +1,15 @@
 const express = require('express');
 const StaticPage = require('../models/staticPage.model');
 const { requireAdmin } = require('../middlewares/auth.middleware');
+const sanitizeHtml = require('../utils/htmlSanitizer.util');
+
+function sanitizeAssetUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('/') && !s.startsWith('//')) return s.replace(/["'()\r\n;]/g, '');
+  if (/^https?:\/\//i.test(s)) return s.replace(/["'()\r\n;]/g, '');
+  return '';
+}
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
@@ -164,8 +173,8 @@ adminRouter.post('/', async (req, res) => {
       slug,
       title,
       subtitle: String(req.body?.subtitle || '').trim(),
-      heroImage: String(req.body?.heroImage || '').trim(),
-      contentHtml: String(req.body?.contentHtml || ''),
+      heroImage: sanitizeAssetUrl(req.body?.heroImage),
+      contentHtml: sanitizeHtml(String(req.body?.contentHtml || '')),
       faqItems: Array.isArray(req.body?.faqItems)
         ? req.body.faqItems.filter((f) => f?.question?.trim() && f?.answer?.trim())
         : [],
@@ -174,7 +183,7 @@ adminRouter.post('/', async (req, res) => {
       seo: {
         metaTitle: String(req.body?.seo?.metaTitle || title).trim(),
         metaDescription: String(req.body?.seo?.metaDescription || '').trim(),
-        ogImage: String(req.body?.seo?.ogImage || '').trim(),
+        ogImage: sanitizeAssetUrl(req.body?.seo?.ogImage),
         noindex: Boolean(req.body?.seo?.noindex),
       },
       showInHeader: Boolean(req.body?.showInHeader),
@@ -209,8 +218,8 @@ adminRouter.put('/:id', async (req, res) => {
 
     if (req.body?.title !== undefined) page.title = String(req.body.title).trim() || page.title;
     if (req.body?.subtitle !== undefined) page.subtitle = String(req.body.subtitle).trim();
-    if (req.body?.heroImage !== undefined) page.heroImage = String(req.body.heroImage).trim();
-    if (req.body?.contentHtml !== undefined) page.contentHtml = String(req.body.contentHtml);
+    if (req.body?.heroImage !== undefined) page.heroImage = sanitizeAssetUrl(req.body.heroImage);
+    if (req.body?.contentHtml !== undefined) page.contentHtml = sanitizeHtml(String(req.body.contentHtml));
     if (Array.isArray(req.body?.faqItems)) {
       page.faqItems = req.body.faqItems.filter((f) => f?.question?.trim() && f?.answer?.trim());
     }
@@ -221,7 +230,7 @@ adminRouter.put('/:id', async (req, res) => {
       page.seo = {
         metaTitle: String(req.body.seo.metaTitle ?? page.seo?.metaTitle ?? '').trim(),
         metaDescription: String(req.body.seo.metaDescription ?? page.seo?.metaDescription ?? '').trim(),
-        ogImage: String(req.body.seo.ogImage ?? page.seo?.ogImage ?? '').trim(),
+        ogImage: req.body.seo.ogImage !== undefined ? sanitizeAssetUrl(req.body.seo.ogImage) : String(page.seo?.ogImage ?? '').trim(),
         noindex: Boolean(req.body.seo.noindex ?? page.seo?.noindex),
       };
     }

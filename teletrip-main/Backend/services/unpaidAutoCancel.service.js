@@ -1,12 +1,16 @@
 const Booking = require('../models/booking.model');
 const Payment = require('../models/payment.model');
 const { cancelBookingWithHotelbeds } = require('./hotelbeds.booking.service');
+const hotelbedsTransfersService = require('./hotelbedsTransfersService');
+const activitiesService = require('./activities.service');
 const emailService = require('./email.service');
 const pushService = require('./push.service');
+const { sendAdminSecurityAlert, getBookingPkrValue, formatPkr } = require('./bookingRiskGuard.service');
 const { registerJob, recordJobRun } = require('../utils/jobTracker.util');
 const { isNotificationEnabled } = require('../utils/notificationSettings.util');
 
 const CHECK_INTERVAL_MS = 15 * 60 * 1000; // Check every 15 minutes
+const MAX_AUTO_CANCEL_RETRIES = 8;
 const WARNING_WINDOW_MS = 24 * 60 * 60 * 1000; // Warn 24 hours before auto-cancel
 const URGENT_WARNING_WINDOW_MS = 2 * 60 * 60 * 1000; // Final urgent reminder 2 hours before auto-cancel
 let isRunning = false;
@@ -125,6 +129,7 @@ async function processExpiredUnpaidBookings() {
   let warningsSent = 0;
   let urgentWarningsSent = 0;
   let cancelled = 0;
+  let failed = 0;
   try {
     // First send 24h warnings and 2h urgent reminders
     warningsSent = await sendUpcomingAutoCancelWarnings({ windowMs: WARNING_WINDOW_MS, urgent: false });
@@ -133,42 +138,108 @@ async function processExpiredUnpaidBookings() {
     const now = new Date();
     const expiredBookings = await Booking.find({
       autoCancelAt: { $lte: now },
-      status: { $in: ['pending', 'confirmed', 'on_hold', 'cancellation_requested'] },
-      'payment.status': { $nin: ['completed', 'paid'] }
+      status: { $in: ['pending', 'confirmed', 'on_hold', 'cancellation_requested', 'cancellation_failed'] },
+      'payment.status': { $nin: ['completed', 'paid'] },
+      $or: [{ autoCancelRetryCount: { $exists: false } }, { autoCancelRetryCount: { $lt: MAX_AUTO_CANCEL_RETRIES } }]
     }).limit(50);
 
-    if (expiredBookings.length === 0) return { warningsSent, urgentWarningsSent, cancelled };
+    if (expiredBookings.length === 0) return { warningsSent, urgentWarningsSent, cancelled, failed };
 
     console.log(`[AutoCancel] Found ${expiredBookings.length} unpaid booking(s) past auto-cancel deadline.`);
 
     for (const booking of expiredBookings) {
-      const hbRef =
-        booking.hotelBooking?.confirmationNumber ||
-        booking.backup?.hotelbedsBookingData?.booking?.reference ||
-        booking.backup?.hotelbedsBookingData?.reference ||
-        null;
+      let supplierCancelFailed = false;
+      let supplierCancelError = null;
+      let supplierRef = null;
 
-      if (hbRef && booking.bookingType === 'hotel') {
-        try {
-          const cancelRes = await cancelBookingWithHotelbeds(hbRef, 'CANCELLATION');
-          if (cancelRes?.success) {
-            booking.backup = booking.backup || {};
-            booking.backup.hotelbedsCancellationData = cancelRes.cancellationData;
-            booking.backup.cancellationReference = cancelRes.cancellationReference;
-          } else {
-            console.warn(`[AutoCancel] Hotelbeds cancellation failed for ${hbRef}:`, cancelRes?.error);
-            booking.backup = booking.backup || {};
-            booking.backup.hotelbedsCancellationError = cancelRes?.error || 'Auto-cancel failed at Hotelbeds';
+      if (booking.bookingType === 'hotel') {
+        supplierRef =
+          booking.hotelBooking?.confirmationNumber ||
+          booking.backup?.hotelbedsBookingData?.booking?.reference ||
+          booking.backup?.hotelbedsBookingData?.reference ||
+          null;
+
+        if (supplierRef) {
+          try {
+            const cancelRes = await cancelBookingWithHotelbeds(supplierRef, 'CANCELLATION');
+            if (cancelRes?.success) {
+              booking.backup = booking.backup || {};
+              booking.backup.hotelbedsCancellationData = cancelRes.cancellationData;
+              booking.backup.cancellationReference = cancelRes.cancellationReference;
+            } else {
+              supplierCancelFailed = true;
+              supplierCancelError = cancelRes?.error || 'Auto-cancel failed at Hotelbeds';
+            }
+          } catch (hbErr) {
+            supplierCancelFailed = true;
+            supplierCancelError = hbErr.message || 'Hotelbeds cancellation exception';
           }
-        } catch (hbErr) {
-          console.error(`[AutoCancel] Exception cancelling ${hbRef}:`, hbErr.message);
-          booking.backup = booking.backup || {};
-          booking.backup.hotelbedsCancellationError = hbErr.message;
         }
+      } else if (booking.bookingType === 'transfer') {
+        supplierRef = booking.transferBooking?.confirmationNumber || null;
+        if (supplierRef && !String(supplierRef).startsWith('MOCK-') && !String(supplierRef).startsWith('TRF_')) {
+          try {
+            await hotelbedsTransfersService.cancelBooking(booking.bookingReference, null, 'Auto-cancelled unpaid reservation', true);
+          } catch (trfErr) {
+            supplierCancelFailed = true;
+            supplierCancelError = trfErr.message || 'Transfer cancellation failed at Hotelbeds';
+          }
+        }
+      } else if (booking.bookingType === 'activity') {
+        supplierRef = booking.activityBooking?.confirmationNumber || null;
+        if (supplierRef && !String(supplierRef).startsWith('ACT_')) {
+          try {
+            await activitiesService.cancelBooking(supplierRef);
+          } catch (actErr) {
+            supplierCancelFailed = true;
+            supplierCancelError = actErr.message || 'Activity cancellation failed at Hotelbeds';
+          }
+        }
+      }
+
+      if (supplierCancelFailed) {
+        const nextRetry = (booking.autoCancelRetryCount || 0) + 1;
+        booking.status = 'cancellation_failed';
+        booking.autoCancelRetryCount = nextRetry;
+        booking.lastAutoCancelAttemptAt = now;
+        booking.backup = booking.backup || {};
+        booking.backup.hotelbedsCancellationError = supplierCancelError;
+        booking.timeline = Array.isArray(booking.timeline) ? booking.timeline : [];
+        booking.timeline.push({
+          id: Date.now(),
+          event: `Auto-Cancel Failed (Retry ${nextRetry}/${MAX_AUTO_CANCEL_RETRIES})`,
+          description: `Supplier cancellation failed for ${supplierRef}: ${supplierCancelError}. Will retry automatically — manual HBX cancellation recommended immediately.`,
+          timestamp: now,
+          type: 'system',
+          icon: 'alert-triangle'
+        });
+        await booking.save();
+        failed += 1;
+
+        await sendAdminSecurityAlert({
+          title: `CRITICAL: Auto-Cancel Failed at Hotelbeds (${booking.bookingReference})`,
+          severity: 'critical',
+          summary: `Unpaid ${booking.bookingType} booking could NOT be auto-cancelled at Hotelbeds. The room/service may still be LIVE and accruing penalty charges. Please cancel manually in the HBX portal immediately.`,
+          details: {
+            BookingRef: booking.bookingReference,
+            SupplierRef: supplierRef,
+            Service: booking.bookingType.toUpperCase(),
+            Name: booking.hotelBooking?.hotelName || booking.activityBooking?.activityName || 'Transfer Booking',
+            Amount: formatPkr(getBookingPkrValue(booking)),
+            SupplierDeadline: formatDateTime(booking.hotelbedsCancellationDeadline),
+            RetryAttempt: `${nextRetry} / ${MAX_AUTO_CANCEL_RETRIES}`,
+            Error: supplierCancelError
+          },
+          dedupeKey: `autocancel-fail:${booking._id}:${nextRetry}`,
+          actionUrl: `/admin/dashboard?tab=bookings&bookingId=${booking._id}`
+        }).catch(() => {});
+        console.error(`[AutoCancel] CRITICAL: Failed cancelling ${supplierRef} (${booking.bookingReference}) — kept as cancellation_failed (retry ${nextRetry}).`);
+        continue;
       }
 
       booking.status = 'cancelled';
       booking.autoCancelledAt = now;
+      booking.lastAutoCancelAttemptAt = now;
       booking.autoCancelReason = 'Auto-cancelled: payment was not completed before the deadline.';
       booking.timeline = Array.isArray(booking.timeline) ? booking.timeline : [];
       booking.timeline.push({
@@ -189,13 +260,13 @@ async function processExpiredUnpaidBookings() {
       cancelled += 1;
       console.log(`[AutoCancel] Cancelled unpaid booking ${booking.bookingReference}`);
     }
-    const summary = `warnings:${warningsSent}, urgent:${urgentWarningsSent}, cancelled:${cancelled}`;
-    recordJobRun('unpaidAutoCancel', { status: 'ok', summary });
-    return { warningsSent, urgentWarningsSent, cancelled };
+    const summary = `warnings:${warningsSent}, urgent:${urgentWarningsSent}, cancelled:${cancelled}, failed:${failed}`;
+    recordJobRun('unpaidAutoCancel', { status: failed > 0 ? 'warning' : 'ok', summary });
+    return { warningsSent, urgentWarningsSent, cancelled, failed };
   } catch (err) {
     console.error('[AutoCancel] Scheduler error:', err.message);
     recordJobRun('unpaidAutoCancel', { status: 'error', error: err.message });
-    return { warningsSent, urgentWarningsSent, cancelled, error: err.message };
+    return { warningsSent, urgentWarningsSent, cancelled, failed, error: err.message };
   } finally {
     isRunning = false;
   }

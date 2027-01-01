@@ -1,8 +1,28 @@
 const express = require('express');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const { authUser, requireAdmin } = require('../middlewares/auth.middleware');
+const rateLimit = require('express-rate-limit');
+const { authUser, requireAdmin, requireRole } = require('../middlewares/auth.middleware');
 const router = express.Router();
+
+const VALID_HOTEL_CODE_RE = /^[A-Za-z0-9_-]{1,32}$/;
+const VALID_BOOKING_REF_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+const contentProxyLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 60,
+    keyGenerator: (req) => {
+        const cfIp = req.headers?.['cf-connecting-ip'];
+        if (cfIp && typeof cfIp === 'string') return cfIp.trim();
+        const xff = req.headers?.['x-forwarded-for'];
+        if (xff && typeof xff === 'string') return xff.split(',')[0].trim();
+        return req.ip || req.socket?.remoteAddress || 'unknown';
+    },
+    validate: { trustProxy: false, xForwardedForHeader: false },
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, error: 'Too many content requests. Please slow down.' }
+});
 const fetch = require('node-fetch');
 const { addLog } = require('../services/certificationLogger');
 const { getHotelContent } = require('../services/hotelbeds.content.service');
@@ -269,10 +289,11 @@ router.get('/hotels/search-by-name', async (req, res) => {
         if (destination) {
             query.destinationCode = destination.toUpperCase();
         } else if (city) {
+            const safeCity = String(city).trim().slice(0, 80).replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
             query.$or = [
-                { destinationCode: { $regex: city, $options: 'i' } },
-                { destinationName: { $regex: city, $options: 'i' } },
-                { zoneName: { $regex: city, $options: 'i' } }
+                { destinationCode: { $regex: safeCity, $options: 'i' } },
+                { destinationName: { $regex: safeCity, $options: 'i' } },
+                { zoneName: { $regex: safeCity, $options: 'i' } }
             ];
         }
 
@@ -326,7 +347,7 @@ router.get('/hotels/search-by-name', async (req, res) => {
 
 // NEW: Hotel search suggestions endpoint for autocomplete 
 // === NEW UNIFIED SEARCH ENDPOINT ===
-router.post('/search-suggestions', async (req, res) => {
+router.post('/search-suggestions', contentProxyLimiter, async (req, res) => {
     const { query } = req.body;
 
     if (!query || query.length < 2) {
@@ -618,9 +639,12 @@ async function enhanceHotelsWithContent(hotels) {
 }
 
 // Get hotel content details (phone, address, facilities) from Content API
-router.get('/hotels/content/:hotelCode', async (req, res) => {
+router.get('/hotels/content/:hotelCode', contentProxyLimiter, async (req, res) => {
     try {
         const { hotelCode } = req.params;
+        if (!VALID_HOTEL_CODE_RE.test(String(hotelCode || ''))) {
+            return res.status(400).json({ success: false, error: 'Invalid hotel code format' });
+        }
         const content = await getHotelContent(hotelCode);
 
         if (!content) {
@@ -955,9 +979,12 @@ router.post('/hotels/search-auth', authUser, async (req, res) => {
 });
 
 // Hotel details route
-router.get('/hotels/details/:hotelCode', async (req, res) => {
+router.get('/hotels/details/:hotelCode', contentProxyLimiter, async (req, res) => {
     try {
         const { hotelCode } = req.params;
+        if (!VALID_HOTEL_CODE_RE.test(String(hotelCode || ''))) {
+            return res.status(400).json({ success: false, error: 'Invalid hotel code format' });
+        }
         const details = await fetchHotelDetails(hotelCode);
 
         if (!details) {
@@ -977,9 +1004,36 @@ router.get('/hotels/details/:hotelCode', async (req, res) => {
     }
 });
 
-// Hotelbeds Booking Confirmation endpoint (Admin only — users must pay via Checkout / HBLPay or Pay-on-Site)
-router.post('/hotels/book', ...requireAdmin, async (req, res) => {
+// Hotelbeds Booking Confirmation endpoint (Super Admin ONLY — direct raw supplier passthrough)
+router.post('/hotels/book', authUser, requireRole(['super_admin']), async (req, res) => {
     try {
+        const { evaluateBookingRisk, sendAdminSecurityAlert, logRiskEvent } = require('../services/bookingRiskGuard.service');
+        const risk = await evaluateBookingRisk({
+            bookingType: 'hotel',
+            userId: req.user._id,
+            amountPkr: 0,
+            paymentMethod: 'super_admin_raw',
+            isAdminOnBehalf: true,
+            actorUser: req.user
+        });
+        if (!risk.allowed) {
+            return res.status(risk.statusCode || 503).json({ success: false, code: risk.code, error: risk.reason });
+        }
+        setImmediate(() => {
+            logRiskEvent('raw_hotelbeds_booking', {
+                userId: req.user._id,
+                description: `Super admin called raw POST /api/hotels/book`,
+                metadata: { clientReference: req.body?.clientReference || null, email: req.user?.email }
+            });
+            sendAdminSecurityAlert({
+                title: 'Raw Hotelbeds Booking API Called',
+                severity: 'warning',
+                summary: `Super Admin ${req.user?.email} invoked direct POST /api/hotels/book.`,
+                details: { Admin: req.user?.email, ClientReference: req.body?.clientReference || 'N/A' },
+                dedupeKey: `raw-hb:${req.user?._id}`
+            }).catch(() => {});
+        });
+
         const creds = getHotelbedsCredentials();
         if (!creds) {
             return res.status(503).json({ success: false, error: 'Hotelbeds credentials not configured' });
@@ -1303,9 +1357,12 @@ function generateFallbackReviews(hotelName, city, hotelCode) {
 }
 
 // ROUTE: Get hotel reviews from TripAdvisor (with resilient fallback when key is expired/denied)
-router.get('/hotels/:hotelCode/reviews', async (req, res) => {
+router.get('/hotels/:hotelCode/reviews', contentProxyLimiter, async (req, res) => {
     try {
         const { hotelCode } = req.params;
+        if (!VALID_HOTEL_CODE_RE.test(String(hotelCode || ''))) {
+            return res.status(400).json({ success: false, error: 'Invalid hotel code format' });
+        }
         const hotelName = req.query.name || 'Hotel';
         const city = req.query.city || 'Dubai';
 
@@ -1604,6 +1661,9 @@ router.get('/hotels/bookings/reconfirmations', ...requireAdmin, async (req, res)
 router.get('/hotels/bookings/:bookingId', authUser, async (req, res) => {
     try {
         const { bookingId } = req.params;
+        if (!VALID_BOOKING_REF_RE.test(String(bookingId || ''))) {
+            return res.status(400).json({ success: false, error: 'Invalid booking reference format' });
+        }
         // RBAC & IDOR Verification: Ensure user is admin OR owns this booking in MongoDB
         const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
         if (!isAdmin) {
@@ -1664,6 +1724,9 @@ router.get('/hotels/bookings/:bookingId', authUser, async (req, res) => {
 router.put('/hotels/bookings/:bookingId', authUser, async (req, res) => {
     try {
         const { bookingId } = req.params;
+        if (!VALID_BOOKING_REF_RE.test(String(bookingId || ''))) {
+            return res.status(400).json({ success: false, error: 'Invalid booking reference format' });
+        }
         const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
         if (!isAdmin) {
             const userBooking = await bookingModel.findOne({
@@ -1722,6 +1785,9 @@ router.put('/hotels/bookings/:bookingId', authUser, async (req, res) => {
 router.delete('/hotels/bookings/:bookingId', authUser, async (req, res) => {
     try {
         const { bookingId } = req.params;
+        if (!VALID_BOOKING_REF_RE.test(String(bookingId || ''))) {
+            return res.status(400).json({ success: false, error: 'Invalid booking reference format' });
+        }
         const isAdmin = req.user.role === 'admin' || req.user.role === 'super_admin';
         if (!isAdmin) {
             const userBooking = await bookingModel.findOne({

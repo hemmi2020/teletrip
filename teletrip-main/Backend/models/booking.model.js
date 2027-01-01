@@ -105,7 +105,7 @@ const bookingSchema = new mongoose.Schema({
   
   status: {
     type: String,
-    enum: ['pending', 'confirmed', 'modified', 'cancellation_requested', 'cancelled', 'refund_pending', 'completed', 'refunded', 'expired', 'on_hold'],
+    enum: ['pending', 'confirmed', 'modified', 'cancellation_requested', 'cancellation_failed', 'cancelled', 'refund_pending', 'completed', 'refunded', 'expired', 'on_hold'],
     default: 'pending',
     index: true // Index for status-based queries
   },
@@ -628,6 +628,8 @@ const bookingSchema = new mongoose.Schema({
   autoCancelledAt: Date,
   autoCancelWarningSentAt: Date,
   autoCancelUrgentWarningSentAt: Date,
+  autoCancelRetryCount: { type: Number, default: 0 },
+  lastAutoCancelAttemptAt: { type: Date, default: null },
   hotelbedsCancellationDeadline: Date,
   customerCancellationDeadline: { type: Date, index: true },
   cancellationBracket: { type: String, default: null },

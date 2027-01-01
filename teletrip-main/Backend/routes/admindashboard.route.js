@@ -30,7 +30,7 @@ const userDeleteValidation = [
 
 const bookingStatusValidation = [
   param('bookingId').isMongoId().withMessage('Valid booking ID is required'),
-  body('status').isIn(['pending', 'confirmed', 'modified', 'cancellation_requested', 'cancelled', 'refund_pending', 'completed', 'refunded', 'expired', 'on_hold']).withMessage('Invalid status'),
+  body('status').isIn(['pending', 'confirmed', 'modified', 'cancellation_requested', 'cancellation_failed', 'cancelled', 'refund_pending', 'completed', 'refunded', 'expired', 'on_hold']).withMessage('Invalid status'),
   body('notes').optional().trim().isLength({ max: 1000 }).withMessage('Notes cannot exceed 1000 characters')
 ];
 
@@ -345,6 +345,167 @@ router.put('/settings/site', ...requireAdmin, async (req, res) => {
     return res.json({ success: true, data, message: 'Site settings saved' });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message || 'Failed to save site settings' });
+  }
+});
+
+/**
+ * @route   GET /api/admin/system/health
+ * @desc    Detailed server health & diagnostics (Admin only)
+ * @access  Private (Admin / Super Admin)
+ */
+router.get('/system/health', ...requireAdmin, (req, res) => {
+  const mongoose = require('mongoose');
+  const { getLatencyStats } = require('../middlewares/requestMetrics.middleware');
+  const { isRedisReady } = require('../config/redis.config');
+  const dbReady = mongoose.connection.readyState === 1;
+  return res.status(dbReady ? 200 : 503).json({
+    success: true,
+    data: {
+      status: dbReady ? 'OK' : 'DEGRADED',
+      database: dbReady ? 'connected' : 'disconnected',
+      uptime: process.uptime(),
+      environment: process.env.NODE_ENV || 'development',
+      latency: getLatencyStats(),
+      redis: !process.env.REDIS_URL ? 'not_configured' : (isRedisReady() ? 'connected' : 'disconnected'),
+      sentry: Boolean(process.env.SENTRY_DSN),
+      timestamp: new Date().toISOString()
+    }
+  });
+});
+
+/**
+ * @route   GET /api/admin/settings/risk-guard
+ * @desc    Get high-limit supplier API risk guard settings, live spend/exposure metrics, 2FA status & dynamic recipients
+ * @access  Private (Admin / Super Admin)
+ */
+router.get('/settings/risk-guard', ...requireAdmin, async (req, res) => {
+  try {
+    if (!['admin', 'super_admin'].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Only Admin or Super Admin can view API security settings' });
+    }
+    const { getRiskGuardSettings, resolveDynamicAdminEmails } = require('../utils/riskGuard.util');
+    const { getLiveRiskMetrics } = require('../services/bookingRiskGuard.service');
+    const settings = await getRiskGuardSettings({ forceRefresh: true });
+    const [liveMetrics, dailyRecipients, alertRecipients] = await Promise.all([
+      getLiveRiskMetrics(),
+      resolveDynamicAdminEmails(settings.dailySummaryRecipientRoles, settings.dailySummaryExtraEmails),
+      resolveDynamicAdminEmails(settings.alertRecipientRoles, settings.alertExtraEmails),
+    ]);
+    return res.json({
+      success: true,
+      data: {
+        settings,
+        liveMetrics,
+        resolvedDailyRecipients: dailyRecipients.emails,
+        resolvedAlertRecipients: alertRecipients.emails,
+        currentUserTwoFactorEnabled: Boolean(req.user?.twoFactorEnabled),
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to load API risk guard settings' });
+  }
+});
+
+/**
+ * @route   PUT /api/admin/settings/risk-guard
+ * @desc    Update supplier API risk guard settings (kill-switch, caps, margin guard, mandatory 2FA, daily summary)
+ * @access  Private (Admin / Super Admin)
+ */
+router.put('/settings/risk-guard', ...requireAdmin, async (req, res) => {
+  try {
+    if (!['admin', 'super_admin'].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Only Admin or Super Admin can update API security settings' });
+    }
+    const { getRiskGuardSettings, saveRiskGuardSettings, resolveDynamicAdminEmails } = require('../utils/riskGuard.util');
+    const { sendAdminSecurityAlert, getLiveRiskMetrics } = require('../services/bookingRiskGuard.service');
+    const AdminActivity = require('../models/adminactivity.model');
+
+    const prev = await getRiskGuardSettings({ forceRefresh: true });
+    const incoming = req.body || {};
+
+    // Prevent self-lockout when enabling mandatory Admin 2FA
+    if (incoming.requireAdmin2FA === true && !req.user?.twoFactorEnabled) {
+      return res.status(400).json({
+        success: false,
+        message: 'Enable 2FA on your own account first before requiring 2FA for all admins.',
+      });
+    }
+
+    const updated = await saveRiskGuardSettings(incoming, req.user._id || req.user.id);
+
+    setImmediate(() => {
+      AdminActivity.create({
+        actorType: 'admin',
+        adminId: req.user._id || req.user.id,
+        action: 'risk_guard_updated',
+        targetType: 'settings',
+        description: `Updated API Security & Risk Guard settings (${req.user.email})`,
+        metadata: {
+          freezeAllChanged: prev.freezeAllSupplierBookings !== updated.freezeAllSupplierBookings,
+          freezeAllSupplierBookings: updated.freezeAllSupplierBookings,
+          requireAdmin2FA: updated.requireAdmin2FA,
+          globalDailySpendCapPkr: updated.globalDailySpendCapPkr,
+          payOnSiteMaxSingleBookingPkr: updated.payOnSiteMaxSingleBookingPkr,
+        },
+      }).catch(() => {});
+
+      if (prev.freezeAllSupplierBookings !== updated.freezeAllSupplierBookings) {
+        sendAdminSecurityAlert({
+          title: updated.freezeAllSupplierBookings
+            ? 'EMERGENCY KILL-SWITCH ACTIVATED (All Bookings Frozen)'
+            : 'Emergency Kill-Switch Lifted (Bookings Resumed)',
+          severity: updated.freezeAllSupplierBookings ? 'critical' : 'info',
+          summary: `${req.user.email} ${updated.freezeAllSupplierBookings ? 'froze' : 'resumed'} all outbound supplier booking confirmations.`,
+          details: {
+            Actor: req.user.email,
+            Reason: updated.freezeReason || 'None provided',
+          },
+          dedupeKey: `killswitch:${updated.freezeAllSupplierBookings}`,
+        }).catch(() => {});
+      }
+    });
+
+    const [liveMetrics, dailyRecipients, alertRecipients] = await Promise.all([
+      getLiveRiskMetrics(),
+      resolveDynamicAdminEmails(updated.dailySummaryRecipientRoles, updated.dailySummaryExtraEmails),
+      resolveDynamicAdminEmails(updated.alertRecipientRoles, updated.alertExtraEmails),
+    ]);
+
+    return res.json({
+      success: true,
+      data: {
+        settings: updated,
+        liveMetrics,
+        resolvedDailyRecipients: dailyRecipients.emails,
+        resolvedAlertRecipients: alertRecipients.emails,
+        currentUserTwoFactorEnabled: Boolean(req.user?.twoFactorEnabled),
+      },
+      message: 'API Security & Risk settings saved',
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to save API risk guard settings' });
+  }
+});
+
+/**
+ * @route   POST /api/admin/settings/risk-guard/run-daily-summary
+ * @desc    Manually trigger and email the dynamic daily risk & HBX reconciliation summary
+ * @access  Private (Admin / Super Admin)
+ */
+router.post('/settings/risk-guard/run-daily-summary', ...requireAdmin, async (req, res) => {
+  try {
+    if (!['admin', 'super_admin'].includes(req.user?.role)) {
+      return res.status(403).json({ success: false, message: 'Only Admin or Super Admin can send daily risk summaries' });
+    }
+    const { runDailyRiskSummary } = require('../services/dailyRiskSummary.service');
+    const result = await runDailyRiskSummary({ trigger: 'manual', triggeredBy: req.user.email });
+    return res.json({
+      success: true,
+      data: result,
+      message: `Daily summary sent to ${result.sentTo.length} admin recipient(s)`,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to send daily summary' });
   }
 });
 

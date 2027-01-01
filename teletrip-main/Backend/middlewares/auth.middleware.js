@@ -1,6 +1,22 @@
 const userModel = require('../models/user.model');
 const jwt = require('jsonwebtoken');
 const blacklistTokenModel = require('../models/blacklistToken.model');
+const { getCachedRiskGuardSettingsSync } = require('../utils/riskGuard.util');
+
+function checkMandatoryAdmin2FA(req, res, isAdminOnlyGuard = false) {
+    if (!isAdminOnlyGuard || !req.user) return false;
+    if (!['admin', 'super_admin'].includes(req.user.role)) return false;
+    const riskSettings = getCachedRiskGuardSettingsSync();
+    if (riskSettings?.requireAdmin2FA === true && !req.user.twoFactorEnabled) {
+        res.status(403).json({
+            success: false,
+            code: 'ADMIN_2FA_REQUIRED',
+            message: 'Two-Factor Authentication (2FA) is required for Admin accounts. Please enable 2FA in your Account Security settings.'
+        });
+        return true;
+    }
+    return false;
+}
 
 const authUser = async (req, res, next) => {
     try {
@@ -81,6 +97,9 @@ const requireRole = (roles) => {
                 current: userRole
             });
         }
+
+        const isAdminOnly = roles.some(r => ['admin', 'super_admin'].includes(r)) && !roles.includes('user');
+        if (checkMandatoryAdmin2FA(req, res, isAdminOnly)) return;
 
         next();
     };
@@ -174,6 +193,7 @@ const authenticateAdmin = async (req, res, next) => {
         }
 
         req.user = user;
+        if (checkMandatoryAdmin2FA(req, res, true)) return;
         next();
     } catch (err) {
         console.error('Admin auth error:', err.message);

@@ -131,6 +131,8 @@ async function streamHeroMedia(req, res, id) {
     const contentType = fileDoc.contentType || fileDoc.metadata?.contentType || 'application/octet-stream';
 
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('Content-Type', contentType);

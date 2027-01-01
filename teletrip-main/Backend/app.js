@@ -43,6 +43,7 @@ const { siteAccessGuard } = require('./middlewares/siteAccess.middleware');
 const { corsOriginValidator } = require('./config/cors.config');
 const { requestMetricsMiddleware, getLatencyStats } = require('./middlewares/requestMetrics.middleware');
 const { autoAuditMiddleware } = require('./middlewares/audit.middleware');
+const { csrfOriginGuard } = require('./middlewares/csrfOrigin.middleware');
 const { streamHeroMedia } = require('./services/heroMedia.service');
 const { initSentry } = require('./config/sentry.config');
 const { getRedisClient, isRedisReady, redisGetJson, redisSetJson } = require('./config/redis.config');
@@ -89,12 +90,13 @@ app.use(cors({
     ]
 }));
 
-// Body parsing middleware
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+// Body parsing middleware (tightened global limit; file uploads use multer multipart streams)
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
-// Cookie parser
+// Cookie parser + Cookie-CSRF Origin guard
 app.use(cookieParser());
+app.use(csrfOriginGuard);
 
 // Data sanitization
 app.use(mongoSanitize());
@@ -190,20 +192,13 @@ app.get('/', (req, res) => {
     });
 });
 
-// Health check route (no rate limit)
+// Health check route (minimal public payload — full diagnostics available via admin endpoint)
 app.get('/health', (req, res) => {
     const dbReady = mongoose.connection.readyState === 1;
     res.status(dbReady ? 200 : 503).json({
         status: dbReady ? 'OK' : 'DEGRADED',
-        message: dbReady ? 'Server is running' : 'Database connection unavailable',
         database: dbReady ? 'connected' : 'disconnected',
-        timestamp: new Date().toISOString(),
-        uptime: process.uptime(),
-        environment: process.env.NODE_ENV || 'development',
-        latency: getLatencyStats(),
-        redis: !process.env.REDIS_URL ? 'not_configured' : (isRedisReady() ? 'connected' : 'disconnected'),
-        sentry: Boolean(process.env.SENTRY_DSN),
-        version: '2026-12-26-v7'
+        timestamp: new Date().toISOString()
     });
 });
 

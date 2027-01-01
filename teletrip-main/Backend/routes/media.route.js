@@ -16,13 +16,49 @@ function getBucket() {
   return new mongoose.mongo.GridFSBucket(db, { bucketName: BUCKET_NAME });
 }
 
+function escapeRegex(str) {
+  return String(str || '').slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasValidMagicBytes(buffer, mimetype = '') {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
+  const mt = String(mimetype || '').toLowerCase();
+  if (mt === 'image/jpeg' || mt === 'image/jpg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (mt === 'image/png') {
+    return (
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
+      buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a
+    );
+  }
+  if (mt === 'image/gif') {
+    return buffer.slice(0, 4).toString('ascii') === 'GIF8';
+  }
+  if (mt === 'image/webp') {
+    return (
+      buffer.length >= 12 &&
+      buffer.slice(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.slice(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  if (mt === 'image/x-icon' || mt === 'image/vnd.microsoft.icon') {
+    return buffer[0] === 0x00 && buffer[1] === 0x00 && buffer[2] === 0x01 && buffer[3] === 0x00;
+  }
+  if (mt === 'video/mp4') {
+    return buffer.length >= 12 && buffer.slice(4, 8).toString('ascii') === 'ftyp';
+  }
+  return false;
+}
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 15 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
-    const allowed = /^(image\/(jpeg|jpg|png|webp|gif|svg\+xml|x-icon|vnd\.microsoft\.icon)|video\/mp4)$/i;
+    const allowed = /^(image\/(jpeg|jpg|png|webp|gif|x-icon|vnd\.microsoft\.icon)|video\/mp4)$/i;
     if (allowed.test(file.mimetype)) cb(null, true);
-    else cb(new Error('Unsupported file type. Upload PNG, JPG, WebP, GIF, SVG, ICO, or MP4.'));
+    else cb(new Error('Unsupported file type. Upload PNG, JPG, WebP, GIF, ICO, or MP4 (SVG disabled for security).'));
   },
 });
 
@@ -40,7 +76,13 @@ publicRouter.get('/:id', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Media not found' });
     }
     const fileDoc = files[0];
-    res.setHeader('Content-Type', fileDoc.contentType || 'application/octet-stream');
+    const ct = fileDoc.contentType || 'application/octet-stream';
+    res.setHeader('Content-Type', ct);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    if (/svg/i.test(ct)) {
+      res.setHeader('Content-Disposition', 'attachment');
+    }
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     const stream = bucket.openDownloadStream(objectId);
@@ -63,9 +105,10 @@ adminRouter.get('/', async (req, res) => {
     const search = String(req.query.search || '').trim();
     if (folder && folder !== 'all') query.folder = folder;
     if (search) {
+      const safeSearch = escapeRegex(search);
       query.$or = [
-        { originalName: { $regex: search, $options: 'i' } },
-        { altText: { $regex: search, $options: 'i' } },
+        { originalName: { $regex: safeSearch, $options: 'i' } },
+        { altText: { $regex: safeSearch, $options: 'i' } },
       ];
     }
     const assets = await MediaAsset.find(query).sort({ createdAt: -1 }).limit(120).lean();
@@ -79,6 +122,9 @@ adminRouter.post('/upload', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No file provided' });
+    }
+    if (!hasValidMagicBytes(req.file.buffer, req.file.mimetype)) {
+      return res.status(400).json({ success: false, message: 'Unsupported or mismatched file binary signature' });
     }
     const folder = ['general', 'logos', 'hero', 'promos', 'pages'].includes(req.body?.folder)
       ? req.body.folder
@@ -136,4 +182,4 @@ adminRouter.delete('/:id', async (req, res) => {
   }
 });
 
-module.exports = { publicRouter, adminRouter };
+module.exports = { publicRouter, adminRouter, hasValidMagicBytes };

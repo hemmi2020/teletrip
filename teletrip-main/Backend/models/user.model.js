@@ -564,10 +564,14 @@ userSchema.methods.generateAuthToken = function (){
     if (!process.env.JWT_SECRET) {
       throw new Error('JWT_SECRET is not configured');
     }
+    const isAdminTeam = ['admin', 'super_admin', 'content_editor', 'support_agent'].includes(this.role);
+    const expiresIn = isAdminTeam
+      ? (process.env.ADMIN_JWT_EXPIRES_IN || '12h')
+      : (process.env.JWT_EXPIRES_IN || '7d');
     const token = jwt.sign(
       { _id: this._id, tv: this.tokenVersion || 0 },
       process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
+      { expiresIn }
     );
     return token;
   }

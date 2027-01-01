@@ -221,9 +221,10 @@ class HotelbedsTransfersService {
     const Payment = require('../models/payment.model');
     const hbxPayload = this.buildHbxBookingPayload(bookingData);
 
-    // If paymentId is provided, verify completed Payment before calling HBX POST /bookings
+    // If paymentId is provided, verify completed Payment, lock atomically, verify amount & risk guard before calling HBX POST /bookings
     let verifiedPayment = null;
     if (bookingData.paymentId) {
+      const { evaluateBookingRisk, notifyHighValueOrAdminBooking } = require('./bookingRiskGuard.service');
       verifiedPayment = await Payment.findOne({ paymentId: bookingData.paymentId, userId: bookingData.userId });
       if (!verifiedPayment) {
         const other = await Payment.findOne({ paymentId: bookingData.paymentId });
@@ -236,9 +237,85 @@ class HotelbedsTransfersService {
         err.status = 402;
         throw err;
       }
+      const paidType = String(verifiedPayment.bookingDetails?.bookingType || '').toLowerCase();
+      if (paidType && paidType !== 'transfer') {
+        const err = new Error('This payment belongs to a different service type');
+        err.status = 403;
+        throw err;
+      }
       if (verifiedPayment.metadata?.hotelbedsReference) {
         const err = new Error('Transfer booking already confirmed for this payment');
         err.status = 409;
+        throw err;
+      }
+
+      // Atomic lock to prevent concurrent payment reuse / double-booking race
+      const claimed = await Payment.findOneAndUpdate(
+        {
+          _id: verifiedPayment._id,
+          status: 'completed',
+          'metadata.hotelbedsReference': { $exists: false },
+          'metadata.supplierConfirmLock': { $ne: true }
+        },
+        { $set: { 'metadata.supplierConfirmLock': true, updatedAt: new Date() } },
+        { new: true }
+      );
+      if (!claimed) {
+        const err = new Error('Transfer booking confirmation already in progress or completed for this payment');
+        err.status = 409;
+        throw err;
+      }
+      verifiedPayment = claimed;
+      const releaseLock = async () => {
+        await Payment.updateOne(
+          { _id: verifiedPayment._id, 'metadata.hotelbedsReference': { $exists: false } },
+          { $set: { 'metadata.supplierConfirmLock': false, updatedAt: new Date() } }
+        ).catch(() => {});
+      };
+
+      // Verify authoritative transfer price covers the paid amount
+      let expectedPkr = 0;
+      let expectedBasePkr = 0;
+      try {
+        const availCheck = await this.checkAvailability({
+          rateKey: bookingData.transfers?.[0]?.rateKey,
+          transfers: bookingData.transfers
+        });
+        const sAmt = Number(availCheck?.price?.amount ?? availCheck?.services?.[0]?.price?.totalAmount ?? 0);
+        const sCur = (availCheck?.price?.currency || availCheck?.services?.[0]?.price?.currencyId || 'EUR').toUpperCase();
+        if (Number.isFinite(sAmt) && sAmt > 0) {
+          if (sCur === 'PKR') {
+            expectedPkr = Math.ceil(sAmt);
+            expectedBasePkr = expectedPkr;
+          } else {
+            const convCheck = await currencyService.convertCurrency(sAmt, sCur);
+            if (convCheck?.totalPKR > 0) {
+              expectedPkr = Number(convCheck.totalPKR);
+              expectedBasePkr = Number(convCheck.basePKR || convCheck.totalPKR);
+            }
+          }
+        }
+      } catch { /* rely on risk check if transient */ }
+
+      if (expectedPkr > 0 && Number(verifiedPayment.amount) < expectedPkr * 0.97) {
+        await releaseLock();
+        const err = new Error('Payment amount does not cover the requested transfer price');
+        err.status = 402;
+        throw err;
+      }
+
+      const risk = await evaluateBookingRisk({
+        bookingType: 'transfer',
+        userId: bookingData.userId,
+        amountPkr: verifiedPayment.amount,
+        supplierNetPkr: expectedBasePkr,
+        paymentMethod: verifiedPayment.paymentMethod || 'hblpay',
+        paymentAlreadyCaptured: true
+      });
+      if (!risk.allowed) {
+        await releaseLock();
+        const err = new Error(risk.reason);
+        err.status = risk.statusCode || 503;
         throw err;
       }
 
@@ -247,6 +324,7 @@ class HotelbedsTransfersService {
         const resp = await this.client.post('/bookings', hbxPayload);
         hbxData = resp.data;
       } catch (error) {
+        await releaseLock();
         error.status = error.response?.status || 502;
         throw error;
       }
@@ -329,7 +407,16 @@ class HotelbedsTransfersService {
       await verifiedPayment.updateOne({
         'metadata.hotelbedsReference': hbxRef,
         'metadata.hotelbedsBookingData': hbxData,
+        'metadata.supplierConfirmLock': false,
         updatedAt: new Date()
+      });
+
+      setImmediate(() => {
+        notifyHighValueOrAdminBooking({
+          booking,
+          amountPkr: totalPkr,
+          via: 'transfers_api'
+        }).catch(() => {});
       });
 
       return {

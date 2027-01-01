@@ -3,6 +3,15 @@ const Destination = require('../models/destination.model');
 const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const { generateSlug } = require('../utils/slug.util');
+const { pickAllowedFields } = require('../utils/querySanitizer.util');
+
+const DESTINATION_ALLOWED_FIELDS = [
+  'name', 'country', 'image', 'tag', 'description', 'isActive', 'order',
+  'heroImage', 'gallery', 'longDescription', 'highlights', 'seo', 'isFeatured', 'continent',
+  'promoType', 'promoTitle', 'promoSubtitle', 'promoBadge', 'ctaText', 'isSpotlight',
+  'startingPrice', 'originalPrice', 'currency', 'couponCode', 'promoStartDate', 'promoEndDate',
+  'showCountdown', 'bookingConfig'
+];
 
 // Build public schedule filter so scheduled future or expired promos auto-hide
 const buildLiveFilter = (base = {}, includeExpired = false) => {
@@ -125,7 +134,7 @@ const updateDestination = asyncErrorHandler(async (req, res) => {
     return ApiResponse.error(res, 'Destination not found', 404);
   }
 
-  const updateData = { ...req.body };
+  const updateData = pickAllowedFields(req.body, DESTINATION_ALLOWED_FIELDS);
   if ('couponCode' in updateData) updateData.couponCode = String(updateData.couponCode || '').trim().toUpperCase();
   if ('startingPrice' in updateData) updateData.startingPrice = updateData.startingPrice !== '' && updateData.startingPrice != null ? Number(updateData.startingPrice) : null;
   if ('originalPrice' in updateData) updateData.originalPrice = updateData.originalPrice !== '' && updateData.originalPrice != null ? Number(updateData.originalPrice) : null;

@@ -104,6 +104,24 @@ const AdminLogin = () => {
         if (ALLOWED_ADMIN_ROLES.includes(user.role)) {
           localStorage.setItem('adminToken', token);
           localStorage.setItem('adminData', JSON.stringify(user));
+
+          // Check if mandatory Admin 2FA policy blocks dashboard access before navigating
+          if (['admin', 'super_admin'].includes(user.role) && !user.twoFactorEnabled) {
+            try {
+              await axios.get(`${API_URL}/admin/settings/risk-guard`, {
+                headers: { Authorization: `Bearer ${token}` }
+              });
+            } catch (checkErr) {
+              if (checkErr.response?.data?.code === 'ADMIN_2FA_REQUIRED') {
+                localStorage.setItem('token', token);
+                localStorage.setItem('userData', JSON.stringify(user));
+                setError('Mandatory 2FA is enabled for Admin accounts. Please enable Two-Factor Authentication in Account Security (/account) first.');
+                setLoading(false);
+                return;
+              }
+            }
+          }
+
           console.log('✅ Admin login successful, navigating to dashboard');
           navigate('/admin/dashboard');
         } else {

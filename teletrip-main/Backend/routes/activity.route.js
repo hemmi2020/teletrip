@@ -6,6 +6,11 @@ const paymentModel = require('../models/payment.model');
 const bookingModel = require('../models/booking.model');
 const { cacheMiddleware } = require('../utils/cache');
 const { authUser } = require('../middlewares/auth.middleware');
+const { idempotencyGuard } = require('../middlewares/idempotency.middleware');
+const { bookingVelocityLimiter } = require('../middlewares/bookingRateLimit.middleware');
+const PricingEngine = require('../services/pricingEngine.service');
+const currencyService = require('../services/currency.service');
+const { evaluateBookingRisk, notifyHighValueOrAdminBooking, logRiskEvent } = require('../services/bookingRiskGuard.service');
 const { getBookingPolicySettings, computeCustomerCancellationBracket } = require('../utils/bookingRules.util');
 
 function applyActivityCancellationPolicy(rawPolicies = [], rateClass = '', bookingPolicy = null) {
@@ -565,9 +570,10 @@ router.post('/availability', authUser, async (req, res) => {
 });
 
 // Create booking (requires verified payment for non-admin users, persists Booking in MongoDB)
-router.post('/booking', authUser, async (req, res) => {
+router.post('/booking', authUser, bookingVelocityLimiter, idempotencyGuard, async (req, res) => {
+  let lockedPaymentId = null;
   try {
-    const { activityCode, modalityCode, rateKey, from, to, paxes, holder, answers, activities, language = 'en', clientReference, paymentId, bookingId } = req.body;
+    const { activityCode, modalityCode, rateKey, from, to, paxes, holder, answers, activities, language = 'en', clientReference, paymentId, bookingId, quoteId } = req.body;
 
     if ((!rateKey && (!activityCode || !modalityCode)) || !from || !to || !holder || !holder.name || !holder.surname) {
       return res.status(400).json({ success: false, error: 'Missing required activity booking (rateKey or activityCode+modalityCode), dates, or holder fields' });
@@ -597,6 +603,10 @@ router.post('/booking', authUser, async (req, res) => {
         if (verifiedPayment.status !== 'completed') {
           return res.status(402).json({ success: false, error: 'Payment must be completed before activity booking' });
         }
+        const paidType = String(verifiedPayment.bookingDetails?.bookingType || '').toLowerCase();
+        if (paidType && paidType !== 'activity') {
+          return res.status(403).json({ success: false, error: 'This payment belongs to a different service type' });
+        }
         if (verifiedPayment.metadata?.hotelbedsReference) {
           return res.status(409).json({ success: false, error: 'Activity booking already confirmed for this payment' });
         }
@@ -624,6 +634,91 @@ router.post('/booking', authUser, async (req, res) => {
         if (existingBooking.payment?.status !== 'completed' && (!verifiedPayment || verifiedPayment.status !== 'completed')) {
           return res.status(402).json({ success: false, error: 'Payment must be completed before activity booking' });
         }
+      }
+
+      // Atomic lock to prevent concurrent payment reuse / double-booking race
+      if (verifiedPayment) {
+        const claimed = await paymentModel.findOneAndUpdate(
+          {
+            _id: verifiedPayment._id,
+            status: 'completed',
+            'metadata.hotelbedsReference': { $exists: false },
+            'metadata.supplierConfirmLock': { $ne: true }
+          },
+          { $set: { 'metadata.supplierConfirmLock': true, updatedAt: new Date() } },
+          { new: true }
+        );
+        if (!claimed) {
+          return res.status(409).json({ success: false, error: 'Activity booking confirmation already in progress or completed for this payment' });
+        }
+        verifiedPayment = claimed;
+        lockedPaymentId = claimed._id;
+      }
+
+      // Verify authoritative activity price covers the paid amount (prevents cheap-payment reuse)
+      let expectedPkr = 0;
+      let supplierNetPkr = 0;
+      if (quoteId || rateKey) {
+        const qv = await PricingEngine.getVerifiedAmount(quoteId || null, rateKey);
+        if (qv?.valid && qv.amountPkr > 0) {
+          expectedPkr = Number(qv.amountPkr);
+          supplierNetPkr = Number(qv.quote?.supplierNetPkr || 0);
+        }
+      }
+      if (!expectedPkr && activityCode) {
+        try {
+          const avail = await activitiesService.checkAvailability({ activityCode, modalityCode, from, to, paxes });
+          const firstMod = avail?.activities?.[0]?.modalities?.find(m => !modalityCode || m.code === modalityCode) || avail?.activities?.[0]?.modalities?.[0];
+          const rawAmt = Number(firstMod?.operationDates?.[0]?.sessions?.[0]?.totalAmount?.amount ?? firstMod?.rates?.[0]?.totalAmount?.amount ?? 0);
+          const rawCur = String(firstMod?.operationDates?.[0]?.sessions?.[0]?.totalAmount?.currency || firstMod?.rates?.[0]?.totalAmount?.currency || 'EUR').toUpperCase();
+          if (rawAmt > 0) {
+            if (rawCur === 'PKR') {
+              expectedPkr = rawAmt;
+              supplierNetPkr = rawAmt;
+            } else {
+              const conv = await currencyService.convertCurrency(rawAmt, rawCur);
+              if (conv?.totalPKR > 0) {
+                expectedPkr = Number(conv.totalPKR);
+                supplierNetPkr = Number(conv.basePKR || conv.totalPKR);
+              }
+            }
+          }
+        } catch { /* ignore transient lookup */ }
+      }
+      if (verifiedPayment && expectedPkr > 0 && Number(verifiedPayment.amount) < expectedPkr * 0.97) {
+        await paymentModel.updateOne({ _id: lockedPaymentId }, { $set: { 'metadata.supplierConfirmLock': false, updatedAt: new Date() } }).catch(() => {});
+        lockedPaymentId = null;
+        return res.status(402).json({ success: false, error: 'Payment amount does not cover the requested activity price' });
+      }
+
+      const risk = await evaluateBookingRisk({
+        bookingType: 'activity',
+        userId: req.user._id,
+        amountPkr: verifiedPayment?.amount || expectedPkr || 0,
+        supplierNetPkr,
+        paymentMethod: verifiedPayment?.paymentMethod || 'hblpay',
+        paymentAlreadyCaptured: true,
+        actorUser: req.user
+      });
+      if (!risk.allowed) {
+        if (lockedPaymentId) {
+          await paymentModel.updateOne({ _id: lockedPaymentId }, { $set: { 'metadata.supplierConfirmLock': false, updatedAt: new Date() } }).catch(() => {});
+          lockedPaymentId = null;
+        }
+        return res.status(risk.statusCode || 503).json({ success: false, code: risk.code, error: risk.reason });
+      }
+    } else {
+      // Admin direct call: still enforce kill-switch and audit log
+      const adminRisk = await evaluateBookingRisk({
+        bookingType: 'activity',
+        userId: req.user._id,
+        amountPkr: 0,
+        paymentMethod: 'admin_direct',
+        isAdminOnBehalf: true,
+        actorUser: req.user
+      });
+      if (!adminRisk.allowed) {
+        return res.status(adminRisk.statusCode || 503).json({ success: false, code: adminRisk.code, error: adminRisk.reason });
       }
     }
 
@@ -742,12 +837,38 @@ router.post('/booking', authUser, async (req, res) => {
       await verifiedPayment.updateOne({
         'metadata.hotelbedsReference': hbxRef,
         'metadata.hotelbedsBookingData': data,
+        'metadata.supplierConfirmLock': false,
         updatedAt: confirmedAt
       });
+      lockedPaymentId = null;
     }
+
+    setImmediate(() => {
+      if (isAdmin) {
+        logRiskEvent('admin_direct_activity_booking', {
+          userId: req.user._id,
+          targetId: savedBooking?._id,
+          description: `Admin direct activity booking ${hbxRef}`,
+          metadata: { hbxRef, activityCode, modalityCode }
+        });
+      }
+      notifyHighValueOrAdminBooking({
+        booking: savedBooking,
+        amountPkr: verifiedPayment?.amount || 0,
+        isAdminOnBehalf: isAdmin,
+        actorUser: req.user,
+        via: 'activities_api'
+      }).catch(() => {});
+    });
 
     res.json({ success: true, data: { ...data, bookingId: savedBooking?._id, bookingReference: hbxRef } });
   } catch (error) {
+    if (lockedPaymentId) {
+      await paymentModel.updateOne(
+        { _id: lockedPaymentId, 'metadata.hotelbedsReference': { $exists: false } },
+        { $set: { 'metadata.supplierConfirmLock': false, updatedAt: new Date() } }
+      ).catch(() => {});
+    }
     const status = error.statusCode || error.status || (error.name === 'AbortError' ? 504 : 500);
     res.status(status).json({ success: false, error: error.message });
   }

@@ -8,6 +8,7 @@ const { corsOriginValidator } = require('./config/cors.config');
 const { startEmailLifecycleScheduler } = require('./services/emailScheduler.service');
 const { startScheduledReportRunner } = require('./services/scheduledReportRunner.service');
 const { startUnpaidAutoCancelScheduler } = require('./services/unpaidAutoCancel.service');
+const { startDailyRiskSummaryScheduler } = require('./services/dailyRiskSummary.service');
 
 const port = process.env.PORT || 3000;
 
@@ -121,4 +122,5 @@ server.listen(port, () => {
   startEmailLifecycleScheduler();
   startScheduledReportRunner();
   startUnpaidAutoCancelScheduler();
+  startDailyRiskSummaryScheduler();
 });

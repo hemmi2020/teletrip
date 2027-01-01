@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const paymentModel = require('../models/payment.model');
 const bookingModel = require('../models/booking.model');
+const userModel = require('../models/user.model');
+const PricingEngine = require('../services/pricingEngine.service');
 const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const notificationService = require('../services/notification.service');
@@ -13,6 +15,7 @@ const activitiesService = require('../services/activities.service');
 const currencyService = require('../services/currency.service');
 const { getBookingPolicySettings, getEffectiveUserBookingPolicy, computeCustomerCancellationBracket, analyzeCancellationPolicy, computeAutoCancelAt } = require('../utils/bookingRules.util');
 const { extractHbConfirmationFields, resolveVerifiedPaymentAmount } = require('../services/paymentHelpers.service');
+const { evaluateBookingRisk, notifyHighValueOrAdminBooking } = require('../services/bookingRiskGuard.service');
 const { generatePaymentId, generateOrderId } = require('../services/hblpayCrypto.service');
 
 module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
@@ -234,6 +237,26 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
 
     paymentAmount = serverVerified.amountPkr;
     currency = serverVerified.currency || 'PKR';
+  }
+
+  // Centralized API risk & exposure guard (kill-switch, margin, Pay-on-Site PKR caps, velocity, global caps)
+  const estimatedSupplierNetPkr = Number(
+    preloadedQuote?.supplierNetPkr ||
+    resolvedConversion?.basePKR ||
+    0
+  );
+  const riskCheck = await evaluateBookingRisk({
+    bookingType: isTransfer ? 'transfer' : (isActivity ? 'activity' : 'hotel'),
+    userId,
+    amountPkr: paymentAmount,
+    supplierNetPkr: estimatedSupplierNetPkr,
+    paymentMethod: 'pay_on_site',
+    isAdminOnBehalf,
+    bookingReference: bookingRecord?.bookingReference || '',
+    actorUser: req.user
+  });
+  if (!riskCheck.allowed) {
+    return ApiResponse.error(res, riskCheck.reason, riskCheck.statusCode || 400);
   }
 
   console.log('🏨 Creating Pay on Site booking:', {
@@ -772,6 +795,13 @@ module.exports.createPayOnSiteBooking = asyncErrorHandler(async (req, res) => {
       if (shouldEmailCustomer) {
         tasks.push(notificationService.sendReservedBookingNotification(userData.email, newBooking, payment));
       }
+      tasks.push(notifyHighValueOrAdminBooking({
+        booking: newBooking,
+        amountPkr: paymentAmount,
+        isAdminOnBehalf,
+        actorUser: req.user,
+        via: 'pay_on_site'
+      }));
       Promise.all(tasks).catch(err => console.warn('⚠️ Pay-later reservation email warning:', err.message));
     });
 

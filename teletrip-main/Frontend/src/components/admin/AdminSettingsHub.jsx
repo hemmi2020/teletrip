@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ShieldCheck,
+  ShieldAlert,
   Sliders,
   Bell,
   Mail,
@@ -11,6 +12,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import BookingPolicySettings from '../BookingPolicySettings';
+import ApiRiskGuardSettings from '../ApiRiskGuardSettings';
 import CurrencySettings from '../CurrencySettings';
 import NotificationSettings from '../NotificationSettings';
 import EmailSettings from '../EmailSettings';
@@ -31,6 +33,15 @@ const SETTINGS_GROUPS = [
         iconBg: 'bg-blue-50 text-blue-600',
         keywords: ['auto cancel', 'free booking', 'otp', 'brackets', 'nrf', 'hotelbeds', 'policy', 'pay on site'],
         Component: BookingPolicySettings,
+      },
+      {
+        id: 'api-risk-guard',
+        label: 'API Security & Risk',
+        description: 'Kill-switch, spend caps, 2FA policy & daily HBX summary',
+        icon: ShieldAlert,
+        iconBg: 'bg-rose-50 text-rose-600',
+        keywords: ['security', 'risk', 'kill switch', 'freeze', 'spend', 'cap', 'limit', 'margin', '2fa', 'daily summary', 'reconciliation', 'hotelbeds', 'credit'],
+        Component: ApiRiskGuardSettings,
       },
       {
         id: 'currency',

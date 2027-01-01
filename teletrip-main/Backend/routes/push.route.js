@@ -1,5 +1,6 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const pushService = require('../services/push.service');
 const PushCampaign = require('../models/pushCampaign.model');
@@ -7,6 +8,41 @@ const User = require('../models/user.model');
 const { authUser, requireRole } = require('../middlewares/auth.middleware');
 
 const requireAdmin = [authUser, requireRole(['admin', 'super_admin'])];
+
+const getClientIp = (req) => {
+  const cfIp = req.headers?.['cf-connecting-ip'];
+  if (cfIp && typeof cfIp === 'string') return cfIp.trim();
+  const xff = req.headers?.['x-forwarded-for'];
+  if (xff && typeof xff === 'string') return xff.split(',')[0].trim();
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+};
+
+const pushLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  keyGenerator: getClientIp,
+  validate: { trustProxy: false, xForwardedForHeader: false },
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many push subscription requests. Please try again later.' }
+});
+
+function isAllowedPushEndpoint(urlStr) {
+  if (typeof urlStr !== 'string' || !urlStr.trim() || urlStr.length > 1000) return false;
+  let parsed;
+  try {
+    parsed = new URL(urlStr.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || (parsed.port && parsed.port !== '443')) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'fcm.googleapis.com' || host === 'android.googleapis.com') return true;
+  if (host === 'updates.push.services.mozilla.com' || host.endsWith('.push.services.mozilla.com')) return true;
+  if (host === 'web.push.apple.com' || host.endsWith('.push.apple.com')) return true;
+  if (host.endsWith('.notify.windows.com')) return true;
+  return false;
+}
 
 async function attachOptionalUser(req, _res, next) {
   try {
@@ -39,9 +75,12 @@ router.get('/public-key', (_req, res) => {
 });
 
 // Subscribe current browser (links to user/admin if JWT provided)
-router.post('/subscribe', attachOptionalUser, async (req, res) => {
+router.post('/subscribe', pushLimiter, attachOptionalUser, async (req, res) => {
   try {
     const { subscription, marketingOptIn } = req.body;
+    if (!subscription || !isAllowedPushEndpoint(subscription.endpoint)) {
+      return res.status(400).json({ success: false, message: 'Invalid push subscription endpoint' });
+    }
     const result = await pushService.saveSubscription(subscription, {
       userId: req.user?._id || null,
       userRole: req.user?.role || 'guest',
@@ -55,9 +94,12 @@ router.post('/subscribe', attachOptionalUser, async (req, res) => {
 });
 
 // Unsubscribe browser endpoint
-router.post('/unsubscribe', async (req, res) => {
+router.post('/unsubscribe', pushLimiter, async (req, res) => {
   try {
     const { endpoint } = req.body;
+    if (!isAllowedPushEndpoint(endpoint)) {
+      return res.status(400).json({ success: false, message: 'Invalid push subscription endpoint' });
+    }
     await pushService.removeSubscription(endpoint);
     res.json({ success: true });
   } catch (err) {
@@ -161,4 +203,5 @@ router.post('/admin/send', ...requireAdmin, async (req, res) => {
   }
 });
 
+router.isAllowedPushEndpoint = isAllowedPushEndpoint;
 module.exports = router;
