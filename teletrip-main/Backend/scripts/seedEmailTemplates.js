@@ -1,6 +1,10 @@
 const mongoose = require('mongoose');
 const EmailTemplate = require('../models/emailTemplate.model');
-const { defaultTemplateDefinitions } = require('../templates/email.templates');
+const SystemSettings = require('../models/systemsetting.model');
+const emailTemplates = require('../templates/email.templates');
+const { defaultTemplateDefinitions } = emailTemplates;
+const DESIGN_VERSION_KEY = 'email_templates_design_version';
+const TARGET_DESIGN_VERSION = emailTemplates.TEMPLATE_DESIGN_VERSION || 'v2-booking-com-corporate';
 
 /**
  * Seeds all Telitrip system email templates into MongoDB.
@@ -64,6 +68,33 @@ async function seedEmailTemplates({ overwriteExisting = false } = {}) {
   return { created, skipped, updated };
 }
 
+/**
+ * One-time versioned auto-sync: upgrades existing MongoDB CMS templates
+ * to the new Variant A (Booking.com Classic Corporate) design once per version.
+ */
+async function syncEmailTemplatesIfNeeded() {
+  try {
+    const marker = await SystemSettings.findOne({ key: DESIGN_VERSION_KEY }).lean();
+    if (marker?.value?.version === TARGET_DESIGN_VERSION) {
+      return { skipped: true, version: TARGET_DESIGN_VERSION };
+    }
+    const result = await seedEmailTemplates({ overwriteExisting: true });
+    await SystemSettings.findOneAndUpdate(
+      { key: DESIGN_VERSION_KEY },
+      {
+        key: DESIGN_VERSION_KEY,
+        value: { version: TARGET_DESIGN_VERSION, syncedAt: new Date().toISOString(), ...result }
+      },
+      { upsert: true }
+    );
+    console.log(`[EMAIL-TEMPLATES] Auto-synced ${result.created} created, ${result.updated} updated to ${TARGET_DESIGN_VERSION}`);
+    return { skipped: false, version: TARGET_DESIGN_VERSION, ...result };
+  } catch (err) {
+    console.warn('[EMAIL-TEMPLATES] Auto-sync warning:', err.message);
+    return { error: err.message };
+  }
+}
+
 if (require.main === module) {
   const connectToDb = require('../db/db');
   connectToDb();
@@ -87,4 +118,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { seedEmailTemplates, defaultTemplateDefinitions };
+module.exports = { seedEmailTemplates, syncEmailTemplatesIfNeeded, defaultTemplateDefinitions };

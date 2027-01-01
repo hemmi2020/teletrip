@@ -9,6 +9,7 @@ const { startEmailLifecycleScheduler } = require('./services/emailScheduler.serv
 const { startScheduledReportRunner } = require('./services/scheduledReportRunner.service');
 const { startUnpaidAutoCancelScheduler } = require('./services/unpaidAutoCancel.service');
 const { startDailyRiskSummaryScheduler } = require('./services/dailyRiskSummary.service');
+const { syncEmailTemplatesIfNeeded } = require('./scripts/seedEmailTemplates');
 
 const port = process.env.PORT || 3000;
 
@@ -123,4 +124,5 @@ server.listen(port, () => {
   startScheduledReportRunner();
   startUnpaidAutoCancelScheduler();
   startDailyRiskSummaryScheduler();
+  setTimeout(() => { syncEmailTemplatesIfNeeded().catch(() => {}); }, 10 * 1000);
 });
