@@ -40,6 +40,7 @@ import {
   Map,
 } from "lucide-react";
 import Header from "./components/Header";
+import ActivePromoBanner from "./components/ActivePromoBanner";
 import Footer from "./components/Footer";
 import ReviewsModal from "./components/ReviewsModal";
 import HotelSearchForm from "./components/HotelSearchForm";
@@ -1770,6 +1771,7 @@ const HotelSearchResults = () => {
       <Header />
 
       <main className="max-w-7xl mx-auto px-3 sm:px-6 pt-20 sm:pt-24 pb-16 space-y-4">
+        <ActivePromoBanner />
         {user && (
           <div className="bg-blue-50/90 rounded-2xl p-4 flex items-center border-0 shadow-xs">
             <User className="w-5 h-5 text-blue-600 mr-2" />

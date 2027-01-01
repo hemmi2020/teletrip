@@ -4,10 +4,41 @@ const ApiResponse = require('../utils/response.util');
 const { asyncErrorHandler } = require('../middlewares/errorHandler.middleware');
 const { generateSlug } = require('../utils/slug.util');
 
-// Public: Get all active destinations
+// Build public schedule filter so scheduled future or expired promos auto-hide
+const buildLiveFilter = (base = {}, includeExpired = false) => {
+  if (includeExpired) return base;
+  const now = new Date();
+  return {
+    ...base,
+    $and: [
+      { $or: [{ promoStartDate: null }, { promoStartDate: { $exists: false } }, { promoStartDate: { $lte: now } }] },
+      { $or: [{ promoEndDate: null }, { promoEndDate: { $exists: false } }, { promoEndDate: { $gte: now } }] }
+    ]
+  };
+};
+
+// Public: Get all active destinations / live promotions
 const getDestinations = asyncErrorHandler(async (req, res) => {
-  const destinations = await Destination.find({ isActive: true }).sort({ order: 1, createdAt: -1 }).lean();
+  const includeExpired = req.query.includeExpired === 'true';
+  const filter = buildLiveFilter({ isActive: true }, includeExpired);
+  if (req.query.promoType && ['hotel', 'activity', 'transfer'].includes(String(req.query.promoType).toLowerCase())) {
+    filter.promoType = String(req.query.promoType).toLowerCase();
+  }
+  const destinations = await Destination.find(filter).sort({ isSpotlight: -1, order: 1, createdAt: -1 }).lean();
   return ApiResponse.success(res, destinations, 'Destinations retrieved');
+});
+
+// Public: Track click on a promotional deal card
+const trackDestinationClick = asyncErrorHandler(async (req, res) => {
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return ApiResponse.error(res, 'Invalid destination ID', 400);
+  }
+  await Destination.findByIdAndUpdate(id, {
+    $inc: { clicks: 1 },
+    $set: { lastClickedAt: new Date() }
+  });
+  return ApiResponse.success(res, { tracked: true }, 'Click tracked');
 });
 
 // Public: Get a single destination by slug
@@ -22,7 +53,8 @@ const getDestinationBySlug = asyncErrorHandler(async (req, res) => {
 
 // Public: Get featured destinations (isFeatured: true, isActive: true)
 const getFeaturedDestinations = asyncErrorHandler(async (req, res) => {
-  const destinations = await Destination.find({ isFeatured: true, isActive: true }).sort({ order: 1 }).lean();
+  const filter = buildLiveFilter({ isFeatured: true, isActive: true }, req.query.includeExpired === 'true');
+  const destinations = await Destination.find(filter).sort({ isSpotlight: -1, order: 1 }).lean();
   return ApiResponse.success(res, destinations, 'Featured destinations retrieved');
 });
 
@@ -37,7 +69,10 @@ const createDestination = asyncErrorHandler(async (req, res) => {
   const {
     name, country, image, tag, description, isActive, order,
     heroImage, gallery, longDescription, highlights, seo,
-    isFeatured, continent
+    isFeatured, continent,
+    promoType, promoTitle, promoSubtitle, promoBadge, ctaText,
+    isSpotlight, startingPrice, originalPrice, currency,
+    couponCode, promoStartDate, promoEndDate, showCountdown, bookingConfig
   } = req.body;
 
   if (!name || !country || !image) {
@@ -56,7 +91,21 @@ const createDestination = asyncErrorHandler(async (req, res) => {
   const destination = await Destination.create({
     name, country, image, tag, description, isActive, order,
     slug, heroImage, gallery, longDescription, highlights, seo,
-    isFeatured, continent
+    isFeatured, continent,
+    promoType: ['hotel', 'activity', 'transfer'].includes(promoType) ? promoType : 'hotel',
+    promoTitle: promoTitle || '',
+    promoSubtitle: promoSubtitle || '',
+    promoBadge: promoBadge || '',
+    ctaText: ctaText || 'Explore Deal',
+    isSpotlight: Boolean(isSpotlight),
+    startingPrice: startingPrice !== '' && startingPrice != null ? Number(startingPrice) : null,
+    originalPrice: originalPrice !== '' && originalPrice != null ? Number(originalPrice) : null,
+    currency: currency || 'PKR',
+    couponCode: String(couponCode || '').trim().toUpperCase(),
+    promoStartDate: promoStartDate ? new Date(promoStartDate) : null,
+    promoEndDate: promoEndDate ? new Date(promoEndDate) : null,
+    showCountdown: showCountdown !== false,
+    bookingConfig: bookingConfig && typeof bookingConfig === 'object' ? bookingConfig : {}
   });
 
   return ApiResponse.success(res, destination, 'Destination created', 201);
@@ -77,6 +126,14 @@ const updateDestination = asyncErrorHandler(async (req, res) => {
   }
 
   const updateData = { ...req.body };
+  if ('couponCode' in updateData) updateData.couponCode = String(updateData.couponCode || '').trim().toUpperCase();
+  if ('startingPrice' in updateData) updateData.startingPrice = updateData.startingPrice !== '' && updateData.startingPrice != null ? Number(updateData.startingPrice) : null;
+  if ('originalPrice' in updateData) updateData.originalPrice = updateData.originalPrice !== '' && updateData.originalPrice != null ? Number(updateData.originalPrice) : null;
+  if ('promoStartDate' in updateData) updateData.promoStartDate = updateData.promoStartDate ? new Date(updateData.promoStartDate) : null;
+  if ('promoEndDate' in updateData) updateData.promoEndDate = updateData.promoEndDate ? new Date(updateData.promoEndDate) : null;
+  if ('promoType' in updateData && !['hotel', 'activity', 'transfer'].includes(updateData.promoType)) {
+    updateData.promoType = 'hotel';
+  }
 
   // Regenerate slug if name or country changed
   const nameChanged = updateData.name && updateData.name !== existingDestination.name;
@@ -137,6 +194,7 @@ module.exports = {
   getDestinations,
   getDestinationBySlug,
   getFeaturedDestinations,
+  trackDestinationClick,
   adminGetDestinations,
   createDestination,
   updateDestination,

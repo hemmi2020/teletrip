@@ -5,6 +5,7 @@ import { getApiUrl } from './utils/apiConfig';
 import { optimizeHotelImage } from './utils/imageOptimizer';
 import { Loader2, MapPin, Calendar, Users, Filter, SlidersHorizontal, Star, Clock, Search, X, ChevronDown, ChevronLeft, ChevronRight, ShoppingCart, CheckCircle, Compass, List, LayoutGrid, Camera, ImageIcon } from 'lucide-react';
 import Header from './components/Header';
+import ActivePromoBanner from './components/ActivePromoBanner';
 import Footer from './components/Footer';
 import { useCart } from './components/CartSystem';
 import { useCurrency } from './context/CurrencyContext';
@@ -417,6 +418,7 @@ const ActivitySearchResults = () => {
     <div className="min-h-screen bg-[#f8fafc] flex flex-col">
       <Header />
       <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-20 sm:pt-24 pb-16 space-y-4">
+        <ActivePromoBanner />
         {/* ── TOP SEARCH SUMMARY CAPSULE & MODIFIABLE SEARCH FORM (matches HotelSearchResults) ── */}
         <div className="relative z-40 w-full">
           <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center justify-between gap-3">

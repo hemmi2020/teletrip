@@ -1776,7 +1776,7 @@ const AdminDashboard = () => {
     {
       label: 'Catalog & Pricing',
       items: [
-        { id: 'destinations', label: 'Destinations', icon: MapPin, description: 'Manage featured destinations and storefront discovery cards' },
+        { id: 'destinations', label: 'Promotions & Deals', icon: MapPin, description: 'Manage homepage promotional deals, coupons, countdowns, and destinations' },
         { id: 'markups', label: 'Markup Rules', icon: TrendingUp, description: 'Configure dynamic pricing markups by city, hotel, or rate' },
         { id: 'coupons', label: 'Promo Coupons', icon: Tag, description: 'Create conditional promo codes and discount rules' },
       ]

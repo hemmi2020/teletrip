@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import Header from "./components/Header";
 import HeroSection from "./components/HeroSection";
+import PromotionsSection from "./components/PromotionsSection";
 import WhyTeliTripSlider from "./components/WhyTeliTripSlider";
 import Slider from "./components/Slider";
 import Footer from "./components/Footer";
@@ -295,6 +296,11 @@ const Home = () => {
 
       {/* Content slides over sticky hero */}
       <div className="relative z-10 bg-white">
+
+        {/* ═══════════════════════════════════════════════════════════════════
+            SECTION 1.5: Dynamic Promotions & Deals Engine (Connected to CMS & Checkout)
+        ═══════════════════════════════════════════════════════════════════ */}
+        <PromotionsSection />
 
         {/* ═══════════════════════════════════════════════════════════════════
             SECTION 2: Why Telitrip — Interactive Full-Bleed Slider (Single Shared Instance)

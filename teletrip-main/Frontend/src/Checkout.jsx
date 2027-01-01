@@ -8,6 +8,7 @@ import Header from './components/Header';
 import BookingVoucher from './components/BookingVoucher';
 import CheckoutErrorModal from './components/CheckoutErrorModal';
 import { getOnBehalfUser, clearOnBehalfUser, getOnBehalfDisplayName } from './utils/onBehalfSession';
+import { getActivePromo, clearActivePromo } from './utils/promoSession';
 import axios from 'axios';
 import { hotelApi } from './services/hotelApi';
 import { 
@@ -215,9 +216,11 @@ const Checkout = () => {
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [promoLoading, setPromoLoading] = useState(false);
   const [promoError, setPromoError] = useState('');
+  const autoAppliedPromoRef = useRef(false);
 
-  const handleApplyPromo = async () => {
-    if (!promoCode.trim()) return;
+  const handleApplyPromo = async (overrideCode) => {
+    const codeToUse = (typeof overrideCode === 'string' ? overrideCode : promoCode).trim();
+    if (!codeToUse) return;
     setPromoLoading(true);
     setPromoError('');
     try {
@@ -231,7 +234,7 @@ const Checkout = () => {
         credentials: 'include',
         headers,
         body: JSON.stringify({
-          code: promoCode.trim(),
+          code: codeToUse,
           bookingAmount: baseAmount,
           destination: firstItem?.location || '',
           city: firstItem?.city || firstItem?.destinationName || firstItem?.location || '',
@@ -249,7 +252,7 @@ const Checkout = () => {
           ? Math.max(0, Math.round(parseFloat(json.data.finalAmount)))
           : Math.max(0, adjustedBase - discount);
         setAppliedPromo({
-          code: json.data.code || promoCode.trim().toUpperCase(),
+          code: json.data.code || codeToUse.toUpperCase(),
           discountAmount: discount,
           discountType: json.data.discountType,
           discountValue: json.data.discountValue,
@@ -268,7 +271,19 @@ const Checkout = () => {
     }
   };
 
+  useEffect(() => {
+    if (autoAppliedPromoRef.current || appliedPromo || !initialTotal || initialTotal <= 0) return;
+    if (!checkoutItems || checkoutItems.length === 0) return;
+    const saved = getActivePromo();
+    if (!saved?.code) return;
+    autoAppliedPromoRef.current = true;
+    setPromoCode(saved.code);
+    handleApplyPromo(saved.code);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkoutItems?.length, initialTotal]);
+
   const handleRemovePromo = () => {
+    clearActivePromo();
     setAppliedPromo(null);
     setPromoCode('');
     setPromoError('');

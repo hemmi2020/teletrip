@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import Header from './components/Header';
+import ActivePromoBanner from './components/ActivePromoBanner';
 import Footer from './components/Footer';
 import HotelSearchForm from './components/HotelSearchForm';
 import { useCart } from './components/CartSystem';
@@ -292,6 +293,7 @@ const TransferSearch = () => {
 
       <div className="min-h-screen bg-[#f8fafc] flex flex-col">
       <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-20 sm:pt-24 pb-16 space-y-4">
+        <ActivePromoBanner />
         {/* ── TOP SEARCH SUMMARY CAPSULE & MODIFIABLE SEARCH FORM (matches HotelSearchResults) ── */}
         <div className="relative z-40 w-full">
           <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200/90 shadow-2xs flex flex-wrap items-center justify-between gap-3">
