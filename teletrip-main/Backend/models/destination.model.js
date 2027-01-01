@@ -39,10 +39,13 @@ const destinationSchema = new mongoose.Schema({
   promoEndDate: { type: Date, default: null },
   showCountdown: { type: Boolean, default: true },
   bookingConfig: {
+    targetScope: { type: String, enum: ['city', 'specific'], default: 'city' },
     destination: { type: String, default: '' },
     destinationCode: { type: String, default: '' },
     hotelCode: { type: String, default: '' },
+    hotelName: { type: String, default: '' },
     activityCode: { type: String, default: '' },
+    activityName: { type: String, default: '' },
     checkInOffsetDays: { type: Number, default: 7 },
     nights: { type: Number, default: 3 },
     checkIn: { type: String, default: '' },

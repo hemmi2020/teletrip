@@ -93,6 +93,15 @@ export function buildPromoTargetUrl(promo = {}) {
   const { checkIn, checkOut } = resolvePromoDates(cfg);
 
   if (type === 'activity') {
+    if (cfg.targetScope === 'specific' && cfg.activityCode && String(cfg.activityCode).trim()) {
+      const params = new URLSearchParams({
+        from: checkIn,
+        to: checkOut,
+        adults: String(adults),
+        children: String(children),
+      });
+      return `/activity/${encodeURIComponent(String(cfg.activityCode).trim())}?${params.toString()}`;
+    }
     const params = new URLSearchParams({
       destination: destination || 'Dubai',
       ...(country ? { country } : {}),
@@ -123,12 +132,13 @@ export function buildPromoTargetUrl(promo = {}) {
   }
 
   // Default: hotel
-  if (cfg.hotelCode && String(cfg.hotelCode).trim()) {
+  if (cfg.targetScope !== 'city' && cfg.hotelCode && String(cfg.hotelCode).trim()) {
     const params = new URLSearchParams({
       checkIn,
       checkOut,
       adults: String(adults),
       children: String(children),
+      rooms: '1',
     });
     return `/hotel-details/${encodeURIComponent(String(cfg.hotelCode).trim())}?${params.toString()}`;
   }

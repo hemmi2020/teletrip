@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { getApiUrl, getApiBaseUrl } from '../utils/apiConfig';
 import { getPromoStatus, buildPromoTargetUrl } from '../utils/promoSession';
+import PromoTargetPicker from './PromoTargetPicker';
 
 const API_BASE = getApiUrl();
 
@@ -19,10 +20,13 @@ const getAuthHeaders = (isJson = true) => {
 };
 
 const EMPTY_BOOKING_CONFIG = {
+  targetScope: 'city',
   destination: '',
   destinationCode: '',
   hotelCode: '',
+  hotelName: '',
   activityCode: '',
+  activityName: '',
   checkInOffsetDays: 7,
   nights: 3,
   checkIn: '',
@@ -462,6 +466,15 @@ const DestinationManagement = ({ showToast }) => {
                               <div className="text-sm font-bold text-slate-900 truncate mt-1">{d.promoTitle || d.name}</div>
                               <div className="text-[11px] text-slate-500 flex items-center gap-3 flex-wrap">
                                 <span>{d.name}, {d.country}</span>
+                                {d.promoType === 'hotel' && d.bookingConfig?.hotelCode ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">Hotel: {d.bookingConfig.hotelName || `#${d.bookingConfig.hotelCode}`}</span>
+                                ) : d.promoType === 'activity' && d.bookingConfig?.activityCode ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-semibold">Activity: {d.bookingConfig.activityName || d.bookingConfig.activityCode}</span>
+                                ) : d.promoType === 'transfer' && (d.bookingConfig?.fromCode || d.bookingConfig?.toCode) ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">{d.bookingConfig.fromCode || '?'} → {d.bookingConfig.toCode || '?'}</span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">City-wide</span>
+                                )}
                                 {d.startingPrice ? <strong className="text-slate-700">From {d.currency || 'PKR'} {Number(d.startingPrice).toLocaleString()}</strong> : null}
                                 <span className="inline-flex items-center gap-1"><MousePointerClick className="w-3 h-3" /> {d.clicks || 0} clicks</span>
                                 {d.promoEndDate && <span className="inline-flex items-center gap-1"><Clock className="w-3 h-3" /> Ends {new Date(d.promoEndDate).toLocaleDateString()}</span>}
@@ -653,68 +666,21 @@ const DestinationManagement = ({ showToast }) => {
 
               {/* 3. Dynamic Booking Deep-Link Config */}
               <div className="rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/40">
-                <div className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">3. Booking Deep-Link ({TYPE_BADGE[form.promoType]?.label})</div>
-                {form.promoType === 'transfer' ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">From Type</label>
-                      <select value={form.bookingConfig.fromType} onChange={(e) => updateCfg('fromType', e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
-                        {['IATA', 'ATLAS', 'PORT', 'STATION', 'RESORT'].map((t) => <option key={t} value={t}>{t}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">From Code</label>
-                      <input value={form.bookingConfig.fromCode} onChange={(e) => updateCfg('fromCode', e.target.value)} placeholder="DXB" className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">From Label</label>
-                      <input value={form.bookingConfig.fromName} onChange={(e) => updateCfg('fromName', e.target.value)} placeholder="Dubai Airport (DXB)" className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">To Type</label>
-                      <select value={form.bookingConfig.toType} onChange={(e) => updateCfg('toType', e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white">
-                        {['ATLAS', 'IATA', 'PORT', 'STATION', 'RESORT'].map((t) => <option key={t} value={t}>{t}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">To Code</label>
-                      <input value={form.bookingConfig.toCode} onChange={(e) => updateCfg('toCode', e.target.value)} placeholder="1" className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">To Label</label>
-                      <input value={form.bookingConfig.toName} onChange={(e) => updateCfg('toName', e.target.value)} placeholder="Downtown Dubai" className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="block font-bold text-slate-700 mb-1">Search City / Destination</label>
-                      <input value={form.bookingConfig.destination} onChange={(e) => updateCfg('destination', e.target.value)} placeholder={form.name || 'Dubai'} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Offset Days</label>
-                      <input type="number" min="1" value={form.bookingConfig.checkInOffsetDays} onChange={(e) => updateCfg('checkInOffsetDays', Number(e.target.value))} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
-                    </div>
-                    <div>
-                      <label className="block font-bold text-slate-700 mb-1">Nights</label>
-                      <input type="number" min="1" value={form.bookingConfig.nights} onChange={(e) => updateCfg('nights', Number(e.target.value))} className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
-                    </div>
-                    {form.promoType === 'hotel' && (
-                      <>
-                        <div className="sm:col-span-2">
-                          <label className="block font-bold text-slate-700 mb-1">Specific Hotel Code (Optional direct deal)</label>
-                          <input value={form.bookingConfig.hotelCode} onChange={(e) => updateCfg('hotelCode', e.target.value)} placeholder="e.g. 1067" className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white" />
-                        </div>
-                        <label className="flex items-center gap-2 font-semibold text-slate-700 pt-5 cursor-pointer">
-                          <input type="checkbox" checked={Boolean(form.bookingConfig.luxuryOnly)} onChange={(e) => updateCfg('luxuryOnly', e.target.checked)} className="rounded text-blue-600" /> Luxury Only
-                        </label>
-                        <label className="flex items-center gap-2 font-semibold text-slate-700 pt-5 cursor-pointer">
-                          <input type="checkbox" checked={Boolean(form.bookingConfig.freeCancellationOnly)} onChange={(e) => updateCfg('freeCancellationOnly', e.target.checked)} className="rounded text-blue-600" /> Free Cancel
-                        </label>
-                      </>
-                    )}
-                  </div>
-                )}
+                <div className="font-bold text-slate-800 uppercase tracking-wider text-[11px]">3. Booking Target &amp; Deep-Link ({TYPE_BADGE[form.promoType]?.label})</div>
+                <PromoTargetPicker
+                  promoType={form.promoType}
+                  bookingConfig={form.bookingConfig}
+                  destinationName={form.name}
+                  country={form.country}
+                  onChangeConfig={updateCfg}
+                  onSyncDestination={(cityName, cityCountry) => {
+                    if (cityName && !form.name.trim()) updateField('name', cityName);
+                    if (cityCountry && !form.country.trim()) updateField('country', cityCountry);
+                  }}
+                  onAdoptImage={(imgUrl) => {
+                    if (imgUrl && !form.image.trim()) updateField('image', imgUrl);
+                  }}
+                />
               </div>
 
               {/* 4. Collapsible SEO & Rich Destination Content */}
