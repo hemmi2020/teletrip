@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -8,8 +8,9 @@ import {
   Hotel,
   Compass,
   Car,
-  Flame,
   MapPin,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { getApiUrl, getApiBaseUrl } from '../utils/apiConfig';
 import {
@@ -122,9 +123,12 @@ function resolveImg(url) {
 
 export default function PromotionsSection() {
   const navigate = useNavigate();
+  const trackRef = useRef(null);
   const [promos, setPromos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeFilter, setActiveFilter] = useState('all');
+  const [activeSlide, setActiveSlide] = useState(0);
+  const [isPaused, setIsPaused] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -177,6 +181,77 @@ export default function PromotionsSection() {
     [filtered, spotlight]
   );
 
+  // Reset carousel position when filter changes
+  useEffect(() => {
+    setActiveSlide(0);
+    if (trackRef.current) {
+      trackRef.current.scrollTo({ left: 0, behavior: 'auto' });
+    }
+  }, [activeFilter]);
+
+  const getStepWidth = useCallback(() => {
+    const track = trackRef.current;
+    if (!track) return 320;
+    const firstCard = track.firstElementChild;
+    if (!firstCard) return track.clientWidth * 0.85;
+    const style = window.getComputedStyle(track);
+    const gap = parseFloat(style.columnGap || style.gap || '16') || 16;
+    return firstCard.getBoundingClientRect().width + gap;
+  }, []);
+
+  const scrollToIndex = useCallback((idx) => {
+    const track = trackRef.current;
+    if (!track || cards.length === 0) return;
+    const targetIdx = ((idx % cards.length) + cards.length) % cards.length;
+    const step = getStepWidth();
+    track.scrollTo({ left: targetIdx * step, behavior: 'smooth' });
+    setActiveSlide(targetIdx);
+  }, [cards.length, getStepWidth]);
+
+  const scrollNext = useCallback(() => {
+    const track = trackRef.current;
+    if (!track || cards.length <= 1) return;
+    const maxScroll = track.scrollWidth - track.clientWidth;
+    if (maxScroll <= 8 || track.scrollLeft >= maxScroll - 12) {
+      scrollToIndex(0);
+    } else {
+      scrollToIndex(activeSlide + 1);
+    }
+  }, [activeSlide, cards.length, scrollToIndex]);
+
+  const scrollPrev = useCallback(() => {
+    const track = trackRef.current;
+    if (!track || cards.length <= 1) return;
+    if (track.scrollLeft <= 12) {
+      scrollToIndex(cards.length - 1);
+    } else {
+      scrollToIndex(activeSlide - 1);
+    }
+  }, [activeSlide, cards.length, scrollToIndex]);
+
+  const handleScroll = useCallback(() => {
+    const track = trackRef.current;
+    if (!track || cards.length === 0) return;
+    const step = getStepWidth();
+    if (step > 0) {
+      const idx = Math.round(track.scrollLeft / step);
+      const clamped = Math.max(0, Math.min(cards.length - 1, idx));
+      setActiveSlide(clamped);
+    }
+  }, [cards.length, getStepWidth]);
+
+  // Auto-scroll every 5s (pauses on hover/touch & respects prefers-reduced-motion)
+  useEffect(() => {
+    if (cards.length <= 1 || isPaused) return;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+    const id = setInterval(() => {
+      scrollNext();
+    }, 5000);
+    return () => clearInterval(id);
+  }, [cards.length, isPaused, scrollNext]);
+
   const handleOpenPromo = (promo) => {
     if (promo._id && /^[a-f\d]{24}$/i.test(String(promo._id))) {
       fetch(`${getApiUrl()}/destinations/${promo._id}/click`, { method: 'POST' }).catch(() => {});
@@ -217,14 +292,17 @@ export default function PromotionsSection() {
   };
 
   return (
-    <section className="py-10 sm:py-14 lg:py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-      {/* Header + Filter Pills */}
+    <section
+      className="py-10 sm:py-14 lg:py-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto"
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+      onTouchStart={() => setIsPaused(true)}
+      onFocusCapture={() => setIsPaused(true)}
+      onBlurCapture={() => setIsPaused(false)}
+    >
+      {/* Header + Filter Pills + Carousel Arrows */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 sm:mb-8">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200/80 text-[10px] font-extrabold uppercase tracking-[0.14em] mb-2">
-            <Flame className="w-3 h-3 text-amber-500" />
-            <span>Featured Offers &amp; Destinations</span>
-          </div>
           <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black text-slate-900 tracking-tight leading-tight">
             Handpicked deals <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#2563eb] to-[#042770]">ready to book</span>
           </h2>
@@ -233,26 +311,49 @@ export default function PromotionsSection() {
           </p>
         </div>
 
-        {availableTypes.length > 2 && (
-          <div className="flex items-center gap-1.5 flex-wrap bg-slate-100 p-1 rounded-xl w-fit">
-            {availableTypes.map((typeKey) => {
-              const isActive = activeFilter === typeKey;
-              const label = typeKey === 'all' ? 'All Deals' : (TYPE_META[typeKey]?.label || typeKey);
-              return (
-                <button
-                  key={typeKey}
-                  type="button"
-                  onClick={() => setActiveFilter(typeKey)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    isActive ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {availableTypes.length > 2 && (
+            <div className="flex items-center gap-1 flex-wrap bg-slate-100 p-1 rounded-xl w-fit">
+              {availableTypes.map((typeKey) => {
+                const isActive = activeFilter === typeKey;
+                const label = typeKey === 'all' ? 'All Deals' : (TYPE_META[typeKey]?.label || typeKey);
+                return (
+                  <button
+                    key={typeKey}
+                    type="button"
+                    onClick={() => setActiveFilter(typeKey)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      isActive ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {cards.length > 1 && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={scrollPrev}
+                aria-label="Previous deals"
+                className="w-9 h-9 rounded-full border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-700 flex items-center justify-center shadow-2xs transition-all cursor-pointer active:scale-95"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={scrollNext}
+                aria-label="Next deals"
+                className="w-9 h-9 rounded-full border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-700 flex items-center justify-center shadow-2xs transition-all cursor-pointer active:scale-95"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Optional Wide Featured Spotlight Banner */}
@@ -322,80 +423,108 @@ export default function PromotionsSection() {
         );
       })()}
 
-      {/* Responsive Deal Cards Grid */}
+      {/* Native CSS Scroll-Snap Carousel (0 KB overhead, mobile peek, 2 tablet, 3 desktop) */}
       {cards.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-          {cards.map((promo) => {
-            const meta = TYPE_META[promo.promoType || 'hotel'] || TYPE_META.hotel;
-            const TypeIcon = meta.Icon;
-            const countdown = promo.showCountdown !== false ? formatCountdown(promo.promoEndDate, nowMs) : null;
-            return (
-              <div
-                key={promo._id || promo.name}
-                onClick={() => handleOpenPromo(promo)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleOpenPromo(promo); }}
-                className="group bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-lg hover:-translate-y-0.5 transition-all duration-300 flex flex-col cursor-pointer"
-              >
-                <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
-                  <img
-                    src={resolveImg(promo.image)}
-                    alt={promo.promoTitle || promo.name}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    loading="lazy"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent" />
-                  <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
-                    {(promo.promoBadge || promo.tag) && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-xs">
-                        {promo.promoBadge || promo.tag}
-                      </span>
-                    )}
-                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${meta.pill}`}>
-                      <TypeIcon className="w-2.5 h-2.5" /> {meta.label}
-                    </span>
-                  </div>
-                  {countdown && (
-                    <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-950/80 backdrop-blur-sm text-white text-[10px] font-bold">
-                      <Clock className="w-3 h-3 text-rose-400" /> {countdown}
-                    </span>
-                  )}
-                </div>
-
-                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
-                      <MapPin className="w-3 h-3" /> {promo.name}{promo.country ? `, ${promo.country}` : ''}
-                    </p>
-                    <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-snug mt-0.5 group-hover:text-blue-700 transition-colors">
-                      {promo.promoTitle || promo.name}
-                    </h3>
-                    {(promo.promoSubtitle || promo.description) && (
-                      <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                        {promo.promoSubtitle || promo.description}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2.5 pt-2 border-t border-slate-100">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      {renderPrice(promo, false) || <span className="text-xs font-bold text-slate-400">Live rates available</span>}
-                      {promo.couponCode && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-extrabold">
-                          <Tag className="w-2.5 h-2.5" /> {promo.couponCode}
+        <div>
+          <div
+            ref={trackRef}
+            onScroll={handleScroll}
+            className="flex gap-4 sm:gap-5 overflow-x-auto snap-x snap-mandatory scroll-smooth pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            {cards.map((promo) => {
+              const meta = TYPE_META[promo.promoType || 'hotel'] || TYPE_META.hotel;
+              const TypeIcon = meta.Icon;
+              const countdown = promo.showCountdown !== false ? formatCountdown(promo.promoEndDate, nowMs) : null;
+              return (
+                <div
+                  key={promo._id || promo.name}
+                  onClick={() => handleOpenPromo(promo)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleOpenPromo(promo); }}
+                  className="group w-[84%] sm:w-[calc(50%-10px)] lg:w-[calc(33.333%-14px)] shrink-0 snap-start bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-[0_1px_3px_rgba(15,23,42,0.04)] hover:shadow-lg hover:-translate-y-0.5 transition-all duration-300 flex flex-col cursor-pointer"
+                >
+                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
+                    <img
+                      src={resolveImg(promo.image)}
+                      alt={promo.promoTitle || promo.name}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      loading="lazy"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent" />
+                    <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
+                      {(promo.promoBadge || promo.tag) && (
+                        <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-xs">
+                          {promo.promoBadge || promo.tag}
                         </span>
                       )}
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${meta.pill}`}>
+                        <TypeIcon className="w-2.5 h-2.5" /> {meta.label}
+                      </span>
                     </div>
-                    <div className="flex items-center justify-between text-xs font-extrabold text-blue-700 group-hover:text-blue-800">
-                      <span>{promo.ctaText || 'Explore Deal'}</span>
-                      <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                    {countdown && (
+                      <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-950/80 backdrop-blur-sm text-white text-[10px] font-bold">
+                        <Clock className="w-3 h-3 text-rose-400" /> {countdown}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
+                        <MapPin className="w-3 h-3" /> {promo.name}{promo.country ? `, ${promo.country}` : ''}
+                      </p>
+                      <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-snug mt-0.5 group-hover:text-blue-700 transition-colors">
+                        {promo.promoTitle || promo.name}
+                      </h3>
+                      {(promo.promoSubtitle || promo.description) && (
+                        <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                          {promo.promoSubtitle || promo.description}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        {renderPrice(promo, false) || <span className="text-xs font-bold text-slate-400">Live rates available</span>}
+                        {promo.couponCode && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-extrabold">
+                            <Tag className="w-2.5 h-2.5" /> {promo.couponCode}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between text-xs font-extrabold text-blue-700 group-hover:text-blue-800">
+                        <span>{promo.ctaText || 'Explore Deal'}</span>
+                        <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+
+          {/* Pagination Dots */}
+          {cards.length > 1 && (
+            <div className="flex items-center justify-center gap-1.5 mt-5" role="tablist" aria-label="Promotions carousel pages">
+              {cards.map((_, idx) => {
+                const isActive = idx === activeSlide;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-label={`Go to deal ${idx + 1}`}
+                    onClick={() => scrollToIndex(idx)}
+                    className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
+                      isActive ? 'w-7 bg-blue-600' : 'w-2 bg-slate-300 hover:bg-slate-400'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </section>

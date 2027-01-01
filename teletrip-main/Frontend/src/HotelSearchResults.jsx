@@ -983,7 +983,7 @@ const HotelSearchResults = () => {
     }
     setLoadingAddress(true);
     setShowAddressSuggestions(true);
-    const city = searchParams.get("city") || '';
+    const city = searchParams.get("city") || searchParams.get("destination") || '';
     const timer = setTimeout(async () => {
       try {
         const q = city && !trimmed.toLowerCase().includes(city.toLowerCase()) ? `${trimmed}, ${city}` : trimmed;
@@ -1035,7 +1035,7 @@ const HotelSearchResults = () => {
         const childAgesParam = searchParams.get("childAges");
         const childAges = childAgesParam ? childAgesParam.split(',').map(age => parseInt(age)) : [];
         const country = searchParams.get("country");
-        const city = searchParams.get("city");
+        const city = searchParams.get("city") || searchParams.get("destination");
         const hotelName = searchParams.get("hotelName");
 
         if (!checkIn || !checkOut) {

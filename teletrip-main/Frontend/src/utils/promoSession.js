@@ -134,15 +134,16 @@ export function buildPromoTargetUrl(promo = {}) {
   }
 
   const params = new URLSearchParams({
-    destination: destination || 'Dubai',
+    city: destination || 'Dubai',
     ...(country ? { country } : {}),
     ...(cfg.destinationCode ? { destinationCode: cfg.destinationCode } : {}),
     checkIn,
     checkOut,
     adults: String(adults),
     children: String(children),
+    rooms: '1',
   });
-  if (cfg.luxuryOnly) params.set('luxuryOnly', 'true');
+  if (cfg.luxuryOnly) params.set('luxury', 'true');
   if (cfg.freeCancellationOnly) params.set('freeCancellation', 'true');
   return `/hotel-search-results?${params.toString()}`;
 }
