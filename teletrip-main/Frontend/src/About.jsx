@@ -2,8 +2,12 @@ import React from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import { Heart, Target, Globe, Users, Shield, Zap } from 'lucide-react';
+import { useCmsPage } from './hooks/useCmsPage';
+import { CmsPageContent } from './pages/DynamicCmsPage';
 
 const About = () => {
+  const { cmsPage, hasCustomContent } = useCmsPage('about');
+  if (hasCustomContent) return <CmsPageContent page={cmsPage} />;
   const values = [
     { Icon: Shield, title: 'Trust', desc: 'We partner with verified hotels, transfer providers, and activity operators worldwide to ensure every booking meets our quality standards.', color: '#2563eb' },
     { Icon: Zap, title: 'Innovation', desc: 'Our platform leverages cutting-edge technology to deliver real-time pricing, instant confirmations, and a seamless booking experience.', color: '#7c3aed' },

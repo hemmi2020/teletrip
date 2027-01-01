@@ -1,6 +1,8 @@
 import React from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
+import { useCmsPage } from './hooks/useCmsPage';
+import { CmsPageContent } from './pages/DynamicCmsPage';
 
 const sections = [
   {
@@ -76,6 +78,8 @@ const sections = [
 ];
 
 const Terms = () => {
+  const { cmsPage, hasCustomContent } = useCmsPage('terms');
+  if (hasCustomContent) return <CmsPageContent page={cmsPage} />;
   return (
     <div className="bg-white min-h-screen">
       <Header />

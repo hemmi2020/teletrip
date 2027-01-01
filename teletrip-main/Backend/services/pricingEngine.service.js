@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const MarkupEngine = require('./markupEngine.service');
 const { getEffectiveRates } = require('./currency.service');
 const Quote = require('../models/quote.model');
-const { computeCustomerCancellationBracket } = require('../utils/bookingRules.util');
+const { computeCustomerCancellationBracket, getBookingPolicySettings } = require('../utils/bookingRules.util');
 
 // Configurable FX spread buffer to protect against currency fluctuations (e.g., 2%)
 const DEFAULT_FX_SPREAD_BUFFER = 1.02;
@@ -101,7 +101,8 @@ class PricingEngine {
 
     const bracket = computeCustomerCancellationBracket(rawPoliciesSnapshot, rate.rateClass, {
       userOverrideDaysBeforeSupplier: options?.userOverrideDaysBeforeSupplier ?? null,
-      totalPkr
+      totalPkr,
+      bracketConfig: options?.bracketConfig || null
     });
 
     // 3. ZERO LEAKAGE: Strip raw wholesale net, margin percentages, and supplier internal math
@@ -232,13 +233,15 @@ class PricingEngine {
   async processHotelsList(hotels, destinationName = '', options = {}) {
     if (!Array.isArray(hotels) || hotels.length === 0) return hotels;
 
-    const [rules, fxData] = await Promise.all([
+    const [rules, fxData, bookingPolicy] = await Promise.all([
       MarkupEngine.getActiveRules(),
-      getEffectiveRates()
+      getEffectiveRates(),
+      getBookingPolicySettings()
     ]);
 
+    const mergedOptions = { ...options, bracketConfig: bookingPolicy };
     for (let i = 0; i < hotels.length; i++) {
-      this.processHotel(hotels[i], destinationName, fxData, rules, options);
+      this.processHotel(hotels[i], destinationName, fxData, rules, mergedOptions);
     }
 
     return hotels;
@@ -251,9 +254,10 @@ class PricingEngine {
     if (!checkRateResponse?.hotel) return { sanitizedResponse: checkRateResponse, quote: null };
 
     const hotel = checkRateResponse.hotel;
-    const [rules, fxData] = await Promise.all([
+    const [rules, fxData, bookingPolicy] = await Promise.all([
       MarkupEngine.getActiveRules(),
-      getEffectiveRates()
+      getEffectiveRates(),
+      getBookingPolicySettings()
     ]);
 
     const starRating = hotel.categoryCode ? parseInt(hotel.categoryCode.replace(/\D/g, '')) || null : null;
@@ -283,7 +287,7 @@ class PricingEngine {
 
     // Sanitize the hotel response and capture raw supplier cancellation audit info
     const auditMap = new Map();
-    this.processHotel(hotel, destinationName, fxData, rules, { ...options, auditMap });
+    this.processHotel(hotel, destinationName, fxData, rules, { ...options, auditMap, bracketConfig: bookingPolicy });
 
     const validPrimaryRates = [];
     const extraSingleRoomRates = [];

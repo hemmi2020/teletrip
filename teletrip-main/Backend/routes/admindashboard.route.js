@@ -319,6 +319,36 @@ router.put('/settings/notifications', ...requireAdmin, async (req, res) => {
 });
 
 /**
+ * @route   GET /api/admin/settings/site
+ * @desc    Get global site settings (branding, theme, menus, SEO, tracking, maintenance)
+ * @access  Private (Admin only)
+ */
+router.get('/settings/site', ...requireAdmin, async (req, res) => {
+  try {
+    const { getSiteSettings } = require('../utils/siteSettings.util');
+    const data = await getSiteSettings();
+    return res.json({ success: true, data });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to load site settings' });
+  }
+});
+
+/**
+ * @route   PUT /api/admin/settings/site
+ * @desc    Update global site settings
+ * @access  Private (Admin only)
+ */
+router.put('/settings/site', ...requireAdmin, async (req, res) => {
+  try {
+    const { saveSiteSettings } = require('../utils/siteSettings.util');
+    const data = await saveSiteSettings(req.body || {}, req.user?._id || req.user?.id || null);
+    return res.json({ success: true, data, message: 'Site settings saved' });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message || 'Failed to save site settings' });
+  }
+});
+
+/**
  * @route   POST /api/admin/settings/booking-policy/run-auto-cancel
  * @desc    Manually trigger unpaid booking warning emails/push & auto-cancellation check
  * @access  Private (Admin only)

@@ -50,6 +50,7 @@ import CommissionTracker from './components/CommissionTracker';
 import PaymentReconciliation from './components/PaymentReconciliation';
 import FinancialForecasting from './components/FinancialForecasting';
 import AdminSettingsHub from './components/admin/AdminSettingsHub';
+import StaticPagesCMS from './components/StaticPagesCMS';
 import HotelApprovalWorkflow from './components/HotelApprovalWorkflow';
 import RoomInventoryManager from './components/RoomInventoryManager';
 import PricingCalendar from './components/PricingCalendar';
@@ -1523,6 +1524,9 @@ const AdminDashboard = () => {
     if (activeTab === 'settings') {
       return <AdminSettingsHub showToast={showToast} />;
     }
+    if (activeTab === 'pages') {
+      return <StaticPagesCMS showToast={showToast} />;
+    }
 
     if (activeTab === 'markups') {
       return <FullWidthMarkupsTable showToast={showToast} />;
@@ -1777,6 +1781,7 @@ const AdminDashboard = () => {
       label: 'Catalog & Pricing',
       items: [
         { id: 'destinations', label: 'Promotions & Deals', icon: MapPin, description: 'Manage homepage promotional deals, coupons, countdowns, and destinations' },
+        { id: 'pages', label: 'Static Pages', icon: FileText, description: 'Edit About, FAQs, Legal pages or create custom pages at /:slug' },
         { id: 'markups', label: 'Markup Rules', icon: TrendingUp, description: 'Configure dynamic pricing markups by city, hotel, or rate' },
         { id: 'coupons', label: 'Promo Coupons', icon: Tag, description: 'Create conditional promo codes and discount rules' },
       ]

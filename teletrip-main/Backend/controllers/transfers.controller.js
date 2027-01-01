@@ -1,6 +1,33 @@
 const transfersService = require('../services/hotelbedsTransfersService');
 const { validationResult } = require('express-validator');
 const notificationService = require('../services/notification.service');
+const { getBookingPolicySettings, computeCustomerCancellationBracket } = require('../utils/bookingRules.util');
+
+function applyTransferCancellationPolicy(transfer, bookingPolicy) {
+  if (!transfer || typeof transfer !== 'object') return transfer;
+  const rawPolicies = Array.isArray(transfer.cancellationPolicies) ? transfer.cancellationPolicies : [];
+  const normalized = rawPolicies
+    .filter(Boolean)
+    .map((cp) => ({
+      ...cp,
+      from: cp.from || cp.dateFrom || null,
+      amount: cp.amount ?? cp.price ?? 0,
+    }))
+    .filter((cp) => cp.from);
+
+  const bracket = computeCustomerCancellationBracket(normalized, transfer.rateClass || '', {
+    bracketConfig: bookingPolicy,
+  });
+
+  return {
+    ...transfer,
+    rateClass: bracket.effectiveRateClass,
+    isFreeCancellation: bracket.isFreeCancellation,
+    isNrf: bracket.isNrf,
+    customerCancellationDeadline: bracket.customerDeadline ? bracket.customerDeadline.toISOString() : null,
+    cancellationPolicies: bracket.customerPolicies,
+  };
+}
 
 exports.searchTransfers = async (req, res) => {
   console.log('\n========== TRANSFERS SEARCH REQUEST ==========');
@@ -18,7 +45,13 @@ exports.searchTransfers = async (req, res) => {
     }
 
     console.log('Calling transfersService.searchTransfers...');
-    const result = await transfersService.searchTransfers(req.body);
+    const [result, bookingPolicy] = await Promise.all([
+      transfersService.searchTransfers(req.body),
+      getBookingPolicySettings()
+    ]);
+    if (Array.isArray(result?.transfers)) {
+      result.transfers = result.transfers.map((t) => applyTransferCancellationPolicy(t, bookingPolicy));
+    }
     const transferCount = result.transfers?.length || 0;
     console.log('Search successful, transfers found:', transferCount);
     console.log('========== SEARCH COMPLETED ==========\n');
@@ -73,8 +106,14 @@ exports.getTransferDetails = async (req, res) => {
       return res.status(400).json({ success: false, message: 'searchId is required' });
     }
 
-    const result = await transfersService.getTransferDetails(code, searchId, language);
-    res.json({ success: true, data: result, message: 'Transfer details retrieved' });
+    const [result, bookingPolicy] = await Promise.all([
+      transfersService.getTransferDetails(code, searchId, language),
+      getBookingPolicySettings()
+    ]);
+    const sanitized = result?.transfer
+      ? { ...result, transfer: applyTransferCancellationPolicy(result.transfer, bookingPolicy) }
+      : applyTransferCancellationPolicy(result, bookingPolicy);
+    res.json({ success: true, data: sanitized, message: 'Transfer details retrieved' });
   } catch (error) {
     const status = error.status || error.response?.status || 500;
     res.status(status).json({ success: false, message: 'Failed to get details', error: error.message });
@@ -88,8 +127,14 @@ exports.checkAvailability = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Validation failed', error: errors.array() });
     }
 
-    const result = await transfersService.checkAvailability(req.body);
-    res.json({ success: true, data: result, message: 'Availability checked' });
+    const [result, bookingPolicy] = await Promise.all([
+      transfersService.checkAvailability(req.body),
+      getBookingPolicySettings()
+    ]);
+    const sanitized = Array.isArray(result?.transfers)
+      ? { ...result, transfers: result.transfers.map((t) => applyTransferCancellationPolicy(t, bookingPolicy)) }
+      : applyTransferCancellationPolicy(result, bookingPolicy);
+    res.json({ success: true, data: sanitized, message: 'Availability checked' });
   } catch (error) {
     const status = error.status || error.response?.status || 500;
     res.status(status).json({ success: false, message: 'Availability check failed', error: error.message });

@@ -6,6 +6,7 @@ import {
   Mail,
   MessageCircle,
   Megaphone,
+  Palette,
   Search,
   ChevronRight,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ import NotificationSettings from '../NotificationSettings';
 import EmailSettings from '../EmailSettings';
 import WhatsAppSettings from '../WhatsAppSettings';
 import HeroAnnouncementSettings from '../HeroAnnouncementSettings';
+import SiteSettingsCMS from '../SiteSettingsCMS';
 
 const SETTINGS_GROUPS = [
   {
@@ -83,6 +85,15 @@ const SETTINGS_GROUPS = [
         iconBg: 'bg-amber-50 text-amber-600',
         keywords: ['banner', 'promo', 'hero', 'video', 'slideshow', 'headline', 'images', 'announcement'],
         Component: HeroAnnouncementSettings,
+      },
+      {
+        id: 'site-branding',
+        label: 'Site, Theme & Menus',
+        description: 'Colors, fonts, logos, favicon, menus, SEO & maintenance',
+        icon: Palette,
+        iconBg: 'bg-violet-50 text-violet-600',
+        keywords: ['logo', 'favicon', 'color', 'font', 'theme', 'menu', 'header', 'footer', 'seo', 'ga4', 'pixel', 'maintenance', 'branding'],
+        Component: SiteSettingsCMS,
       },
     ],
   },

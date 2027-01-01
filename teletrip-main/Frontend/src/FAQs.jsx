@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import { ChevronDown, HelpCircle } from 'lucide-react';
+import { useCmsPage } from './hooks/useCmsPage';
+import { CmsPageContent } from './pages/DynamicCmsPage';
 
 const faqs = [
   {
@@ -38,6 +40,8 @@ const faqs = [
 
 const FAQs = () => {
   const [openIndex, setOpenIndex] = useState(null);
+  const { cmsPage, hasCustomContent } = useCmsPage('faqs');
+  if (hasCustomContent) return <CmsPageContent page={cmsPage} />;
 
   const toggle = (idx) => setOpenIndex(openIndex === idx ? null : idx);
 

@@ -7,11 +7,24 @@ import { UserDataContext } from './CartSystem';
 import BottomNavBar from './BottomNavBar';
 import HeaderSearchModal from './HeaderSearchModal';
 import { getOnBehalfUser, clearOnBehalfUser, getOnBehalfDisplayName } from '../utils/onBehalfSession';
+import { useSiteSettings, resolveAssetUrl } from '../context/SiteSettingsContext';
 import { X, ShoppingCart, Phone, User, LogOut, Globe, MessageSquare, Search } from 'lucide-react';
 
 const Header = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { siteSettings } = useSiteSettings();
+  const headerLogoSrc = siteSettings?.branding?.headerLogoUrl
+    ? resolveAssetUrl(siteSettings.branding.headerLogoUrl)
+    : logo;
+  const headerLogoHeight = siteSettings?.branding?.logoHeightPx || 44;
+  const desktopNavItems = (siteSettings?.menus?.headerNav || []).filter(
+    (i) => i && i.visible !== false && (i.placement === 'desktop' || i.placement === 'both')
+  );
+  const mobileNavItems = (siteSettings?.menus?.headerNav || []).filter(
+    (i) => i && i.visible !== false && (i.placement === 'mobile' || i.placement === 'both' || !i.placement)
+  );
+  const supportPhoneLabel = siteSettings?.general?.supportPhone || '+92 300 1234567';
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -177,8 +190,44 @@ const Header = () => {
         >
           {/* Logo — with left padding, full color */}
           <NavLink to="/home" className="flex-shrink-0 flex items-center pl-1">
-            <img src={logo} alt="Telitrip" className="h-10 sm:h-12 w-auto object-contain" />
+            <img
+              src={headerLogoSrc}
+              alt={siteSettings?.general?.siteName || 'Telitrip'}
+              style={{ height: `${headerLogoHeight}px` }}
+              className="w-auto object-contain"
+            />
           </NavLink>
+
+          {/* CMS Desktop Nav Links */}
+          {desktopNavItems.length > 0 && (
+            <nav className="hidden md:flex items-center gap-1 mx-2">
+              {desktopNavItems.map((item) =>
+                /^https?:\/\//i.test(item.url) ? (
+                  <a
+                    key={item.id || item.url}
+                    href={item.url}
+                    target={item.openInNewTab ? '_blank' : undefined}
+                    rel={item.openInNewTab ? 'noreferrer' : undefined}
+                    className="px-3 py-1.5 rounded-full text-xs font-semibold text-gray-700 hover:bg-gray-100 hover:text-gray-900 transition-colors"
+                  >
+                    {item.label}
+                  </a>
+                ) : (
+                  <NavLink
+                    key={item.id || item.url}
+                    to={item.url}
+                    className={({ isActive }) =>
+                      `px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                        isActive ? 'bg-blue-50 text-blue-700' : 'text-gray-700 hover:bg-gray-100 hover:text-gray-900'
+                      }`
+                    }
+                  >
+                    {item.label}
+                  </NavLink>
+                )
+              )}
+            </nav>
+          )}
 
           {/* Desktop Right */}
           <div className="hidden md:flex items-center gap-2 flex-shrink-0">
@@ -213,7 +262,7 @@ const Header = () => {
             >
               <Phone className="w-4 h-4 text-gray-700" />
               <span className="absolute top-full mt-2 left-1/2 -translate-x-1/2 whitespace-nowrap bg-gray-900 text-white text-[11px] px-3 py-1.5 rounded-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity shadow-lg">
-                +971 50 123 4567
+                {supportPhoneLabel}
               </span>
             </NavLink>
 
@@ -309,26 +358,37 @@ const Header = () => {
             <p className="text-white/40 text-sm mt-2">All in one place, at the best price.</p>
           </div>
 
-          {/* Quick links */}
+          {/* Quick links (CMS managed) */}
           <div className="space-y-1">
-            <NavLink to="/contact" onClick={() => setIsMobileMenuOpen(false)}
-              className={({ isActive }) => `flex items-center gap-3 px-4 py-3.5 rounded-xl text-[14px] font-medium transition-all ${isActive ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white hover:bg-white/8'}`}
-            >
-              <Phone className="w-4 h-4" />
-              Contact Us
-            </NavLink>
-            <NavLink to="/about" onClick={() => setIsMobileMenuOpen(false)}
-              className={({ isActive }) => `flex items-center gap-3 px-4 py-3.5 rounded-xl text-[14px] font-medium transition-all ${isActive ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white hover:bg-white/8'}`}
-            >
-              <Globe className="w-4 h-4" />
-              About Telitrip
-            </NavLink>
-            <NavLink to="/faqs" onClick={() => setIsMobileMenuOpen(false)}
-              className={({ isActive }) => `flex items-center gap-3 px-4 py-3.5 rounded-xl text-[14px] font-medium transition-all ${isActive ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white hover:bg-white/8'}`}
-            >
-              <MessageSquare className="w-4 h-4" />
-              FAQs
-            </NavLink>
+            {mobileNavItems.map((item) =>
+              /^https?:\/\//i.test(item.url) ? (
+                <a
+                  key={item.id || item.url}
+                  href={item.url}
+                  target={item.openInNewTab ? '_blank' : undefined}
+                  rel={item.openInNewTab ? 'noreferrer' : undefined}
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className="flex items-center gap-3 px-4 py-3.5 rounded-xl text-[14px] font-medium transition-all text-white/60 hover:text-white hover:bg-white/8"
+                >
+                  <Globe className="w-4 h-4" />
+                  {item.label}
+                </a>
+              ) : (
+                <NavLink
+                  key={item.id || item.url}
+                  to={item.url}
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 px-4 py-3.5 rounded-xl text-[14px] font-medium transition-all ${
+                      isActive ? 'bg-white/15 text-white' : 'text-white/60 hover:text-white hover:bg-white/8'
+                    }`
+                  }
+                >
+                  <Globe className="w-4 h-4" />
+                  {item.label}
+                </NavLink>
+              )
+            )}
           </div>
 
           {/* Stats */}

@@ -6,6 +6,7 @@ import AnnouncementBar from './components/AnnouncementBar';
 import PushOptInBanner from './components/PushOptInBanner';
 import { HelmetProvider } from 'react-helmet-async';
 import { CurrencyProvider } from './context/CurrencyContext';
+import { SiteSettingsProvider } from './context/SiteSettingsContext';
 import { captureFrontendException } from './utils/sentry';
 
 // Core eager pages
@@ -39,6 +40,7 @@ const AdminLogin = lazy(() => import('./components/AdminLogin'));
 const AdminDashboard = lazy(() => import('./AdminDashboard'));
 const DestinationsListingPage = lazy(() => import('./pages/DestinationsListingPage'));
 const DestinationPage = lazy(() => import('./pages/DestinationPage'));
+const DynamicCmsPage = lazy(() => import('./pages/DynamicCmsPage'));
 
 // Lazy-loaded Design Lab
 const DesignLabHub = lazy(() => import('./design-lab/DesignLabHub'));
@@ -145,6 +147,8 @@ const AppContent = () => {
           <Route path="/__design_lab/reviews" element={allowDesignLabPublic ? <ReviewsLab /> : <NotFound />} />
           <Route path="/design-lab/hero-search" element={allowDesignLabPublic ? <HeroSearchLab /> : <NotFound />} />
           <Route path="/__design_lab/hero-search" element={allowDesignLabPublic ? <HeroSearchLab /> : <NotFound />} />
+          <Route path="/pages/:slug" element={<DynamicCmsPage />} />
+          <Route path="/:slug" element={<DynamicCmsPage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
         </Suspense>
@@ -182,7 +186,8 @@ const App = () => {
   return (
     <ErrorBoundary>
       <HelmetProvider>
-        <CurrencyProvider>
+        <SiteSettingsProvider>
+          <CurrencyProvider>
             <BrowserRouter>
               <ScrollToTop />
               <UserProvider>
@@ -194,7 +199,8 @@ const App = () => {
                 </CartProvider>
               </UserProvider>
             </BrowserRouter>
-        </CurrencyProvider>
+          </CurrencyProvider>
+        </SiteSettingsProvider>
       </HelmetProvider>
     </ErrorBoundary>
   );

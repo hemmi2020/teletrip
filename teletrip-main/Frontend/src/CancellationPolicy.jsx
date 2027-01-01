@@ -2,6 +2,8 @@ import React from 'react';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import { Building2, Car, Ticket, RefreshCw } from 'lucide-react';
+import { useCmsPage } from './hooks/useCmsPage';
+import { CmsPageContent } from './pages/DynamicCmsPage';
 
 const policyCards = [
   {
@@ -38,6 +40,8 @@ const policyCards = [
 ];
 
 const CancellationPolicy = () => {
+  const { cmsPage, hasCustomContent } = useCmsPage('cancellation-policy');
+  if (hasCustomContent) return <CmsPageContent page={cmsPage} />;
   return (
     <div className="bg-white min-h-screen">
       <Header />

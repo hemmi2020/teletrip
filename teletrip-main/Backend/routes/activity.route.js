@@ -6,6 +6,22 @@ const paymentModel = require('../models/payment.model');
 const bookingModel = require('../models/booking.model');
 const { cacheMiddleware } = require('../utils/cache');
 const { authUser } = require('../middlewares/auth.middleware');
+const { getBookingPolicySettings, computeCustomerCancellationBracket } = require('../utils/bookingRules.util');
+
+function applyActivityCancellationPolicy(rawPolicies = [], rateClass = '', bookingPolicy = null) {
+  const normalized = (Array.isArray(rawPolicies) ? rawPolicies : [])
+    .filter(Boolean)
+    .map((cp) => ({
+      ...cp,
+      from: cp.from || cp.dateFrom || null,
+      amount: cp.amount ?? cp.price ?? 0,
+    }))
+    .filter((cp) => cp.from);
+
+  return computeCustomerCancellationBracket(normalized, rateClass, {
+    bracketConfig: bookingPolicy,
+  });
+}
 
 const IMAGE_SIZE_PRIORITY = ['XLARGE2', 'XLARGE', 'LARGE2', 'LARGE', 'BIG', 'MEDIUM', 'SMALL'];
 
@@ -342,6 +358,10 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
     }
     // Return only real Hotelbeds images without hardcoded stock fallback
 
+    const bookingPolicy = await getBookingPolicySettings();
+    const rawDetailPolicies = activity.modalities?.[0]?.amountsFrom?.[0]?.cancellationPolicies || content.cancellationPolicies || [];
+    const topBracket = applyActivityCancellationPolicy(rawDetailPolicies, '', bookingPolicy);
+
     const structured = {
       code: activity.code,
       name: content.name || activity.name,
@@ -379,18 +399,34 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
 
         // Flatten rateDetails across rates so Frontend can pick session + language + exact rateKey
         const rateDetails = (m.rates || []).flatMap(r =>
-          (r.rateDetails || []).map(rd => ({
-            rateKey: rd.rateKey || r.rateKey,
-            rateCode: r.rateCode,
-            rateClass: r.rateClass,
-            name: r.name,
-            operationDates: rd.operationDates || [],
-            sessions: rd.sessions || [],
-            languages: rd.languages || [],
-            totalAmount: rd.totalAmount || r.totalAmount || null,
-            paxAmounts: rd.paxAmounts || [],
-            cancellationPolicies: rd.cancellationPolicies || r.cancellationPolicies || []
-          }))
+          (r.rateDetails || []).map(rd => {
+            const rdBracket = applyActivityCancellationPolicy(
+              rd.cancellationPolicies || r.cancellationPolicies || [],
+              r.rateClass || '',
+              bookingPolicy
+            );
+            return {
+              rateKey: rd.rateKey || r.rateKey,
+              rateCode: r.rateCode,
+              rateClass: rdBracket.effectiveRateClass,
+              isFreeCancellation: rdBracket.isFreeCancellation,
+              isNrf: rdBracket.isNrf,
+              customerCancellationDeadline: rdBracket.customerDeadline ? rdBracket.customerDeadline.toISOString() : null,
+              name: r.name,
+              operationDates: rd.operationDates || [],
+              sessions: rd.sessions || [],
+              languages: rd.languages || [],
+              totalAmount: rd.totalAmount || r.totalAmount || null,
+              paxAmounts: rd.paxAmounts || [],
+              cancellationPolicies: rdBracket.customerPolicies
+            };
+          })
+        );
+
+        const modBracket = applyActivityCancellationPolicy(
+          m.cancellationPolicies || m.rates?.[0]?.rateDetails?.[0]?.cancellationPolicies || [],
+          m.rates?.[0]?.rateClass || '',
+          bookingPolicy
         );
 
         return {
@@ -402,7 +438,11 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
           rateDetails,
           questions: m.questions || [],
           comments: m.comments || [],
-          cancellationPolicies: m.cancellationPolicies || m.rates?.[0]?.rateDetails?.[0]?.cancellationPolicies || [],
+          rateClass: modBracket.effectiveRateClass,
+          isFreeCancellation: modBracket.isFreeCancellation,
+          isNrf: modBracket.isNrf,
+          customerCancellationDeadline: modBracket.customerDeadline ? modBracket.customerDeadline.toISOString() : null,
+          cancellationPolicies: modBracket.customerPolicies,
           supplierInformation: m.supplierInformation || null
         };
       }) : content.modalities ? [{
@@ -413,14 +453,22 @@ router.get('/detail/:activityCode', cacheMiddleware, async (req, res) => {
         rateDetails: [],
         questions: [],
         comments: [],
+        rateClass: 'NRF',
+        isFreeCancellation: false,
+        isNrf: true,
+        customerCancellationDeadline: null,
         cancellationPolicies: []
       }] : [],
       
       duration: content.scheduling?.duration?.hours ? `${content.scheduling.duration.hours} hours` : null,
       scheduling: content.scheduling,
       
-      // Cancellation policies
-      cancellationPolicies: activity.modalities?.[0]?.amountsFrom?.[0]?.cancellationPolicies || content.cancellationPolicies || [],
+      // Cancellation policies (CMS NRF cutoff & date brackets applied)
+      rateClass: topBracket.effectiveRateClass,
+      isFreeCancellation: topBracket.isFreeCancellation,
+      isNrf: topBracket.isNrf,
+      customerCancellationDeadline: topBracket.customerDeadline ? topBracket.customerDeadline.toISOString() : null,
+      cancellationPolicies: topBracket.customerPolicies,
       
       location: {
         startPoints: content.location?.startPoints,

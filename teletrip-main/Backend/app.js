@@ -34,6 +34,10 @@ const contactRoutes = require('./routes/contact.route');
 const siteAccessRoutes = require('./routes/siteAccess.route');
 const designLabRoutes = require('./routes/designLab.route');
 const pushRoutes = require('./routes/push.route');
+const { publicRouter: staticPagesPublicRoutes, adminRouter: staticPagesAdminRoutes } = require('./routes/staticPage.route');
+const { getSiteSettings } = require('./utils/siteSettings.util');
+const StaticPage = require('./models/staticPage.model');
+const Destination = require('./models/destination.model');
 const { siteAccessGuard } = require('./middlewares/siteAccess.middleware');
 const { corsOriginValidator } = require('./config/cors.config');
 const { requestMetricsMiddleware, getLatencyStats } = require('./middlewares/requestMetrics.middleware');
@@ -119,6 +123,9 @@ const isPublicReadOnlyRequest = (req) => {
         if (url.startsWith('/api/settings/')) return true;
         if (url === '/api/currency/rate') return true;
         if (url === '/api/destinations' || url.startsWith('/api/destinations/')) return true;
+        if (url === '/api/pages' || url.startsWith('/api/pages/')) return true;
+        if (url.startsWith('/api/media/')) return true;
+        if (url === '/sitemap.xml' || url === '/robots.txt') return true;
         if (url === '/api/push/public-key') return true;
     }
     return false;
@@ -256,6 +263,73 @@ app.get('/api/settings/booking-policy', async (req, res) => {
   res.json({ success: true, data: policy });
 });
 
+app.get('/api/settings/site', async (req, res) => {
+  res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
+  try {
+    const data = await getSiteSettings();
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, message: 'Failed to load site settings' });
+  }
+});
+
+// Dynamic SEO sitemap.xml & robots.txt
+app.get('/sitemap.xml', async (req, res) => {
+  try {
+    const baseUrl = (process.env.FRONTEND_URL || 'https://www.telitrip.com').replace(/\/+$/, '');
+    const [pages, destinations] = await Promise.all([
+      StaticPage.find({ status: 'published', 'seo.noindex': { $ne: true } }).select('slug updatedAt').lean().catch(() => []),
+      Destination.find({ isActive: { $ne: false } }).select('slug updatedAt').lean().catch(() => []),
+    ]);
+    const corePaths = ['/', '/destinations', '/about', '/faqs', '/contact', '/privacy-policy', '/terms', '/cancellation-policy'];
+    const urlSet = new Map();
+    const today = new Date().toISOString().split('T')[0];
+    corePaths.forEach((p) => urlSet.set(`${baseUrl}${p}`, { lastmod: today, priority: p === '/' ? '1.0' : '0.7' }));
+    (pages || []).forEach((p) => {
+      if (p?.slug) {
+        const mod = p.updatedAt ? new Date(p.updatedAt).toISOString().split('T')[0] : today;
+        urlSet.set(`${baseUrl}/${p.slug}`, { lastmod: mod, priority: '0.6' });
+      }
+    });
+    (destinations || []).forEach((d) => {
+      if (d?.slug) {
+        const mod = d.updatedAt ? new Date(d.updatedAt).toISOString().split('T')[0] : today;
+        urlSet.set(`${baseUrl}/destinations/${d.slug}`, { lastmod: mod, priority: '0.8' });
+      }
+    });
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...Array.from(urlSet.entries()).map(
+        ([loc, meta]) => `  <url><loc>${loc}</loc><lastmod>${meta.lastmod}</lastmod><priority>${meta.priority}</priority></url>`
+      ),
+      '</urlset>',
+    ].join('\n');
+    res.set('Content-Type', 'application/xml; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.send(xml);
+  } catch (err) {
+    res.status(500).send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>');
+  }
+});
+
+app.get('/robots.txt', async (req, res) => {
+  try {
+    const baseUrl = (process.env.FRONTEND_URL || 'https://www.telitrip.com').replace(/\/+$/, '');
+    const settings = await getSiteSettings();
+    const allow = settings?.seo?.robotsAllowIndex !== false;
+    const body = allow
+      ? `User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${baseUrl}/sitemap.xml\n`
+      : `User-agent: *\nDisallow: /\n`;
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=300');
+    res.send(body);
+  } catch (_) {
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.send('User-agent: *\nAllow: /\n');
+  }
+});
+
 // Site lock removed — search & booking are gated by authenticated user accounts
 
 // Routes 
@@ -287,6 +361,8 @@ app.use('/api/coupons', couponRoutes);
 app.use('/api/v1/admin/coupons', couponRoutes);
 app.use('/api/design-lab', designLabRoutes);
 app.use('/api/push', pushRoutes);
+app.use('/api/pages', staticPagesPublicRoutes);
+app.use('/api/admin/pages', staticPagesAdminRoutes);
 
 console.log('userRoutes:', typeof userRoutes);
 console.log('hotelRoutes:', typeof hotelRoutes);
