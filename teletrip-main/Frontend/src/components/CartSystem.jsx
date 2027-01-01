@@ -34,20 +34,13 @@ export const UserProvider = ({ children }) => {
         const token = localStorage.getItem("token");
         const userData = localStorage.getItem("userData");
 
-        console.log("🔍 Checking auth status:", {
-          hasToken: !!token,
-          hasUserData: !!userData,
-        });
-
         if (token && userData) {
           try {
             const parsedUserData = JSON.parse(userData);
 
             if (parsedUserData && parsedUserData.email) {
-              console.log("✅ Found valid stored auth:", parsedUserData.email);
               setUser(parsedUserData);
             } else {
-              console.log("❌ Invalid stored user data, clearing...");
               localStorage.removeItem("token");
               localStorage.removeItem("userData");
             }
@@ -56,8 +49,6 @@ export const UserProvider = ({ children }) => {
             localStorage.removeItem("token");
             localStorage.removeItem("userData");
           }
-        } else {
-          console.log("ℹ️ No stored authentication found");
         }
       } catch (error) {
         console.error("❌ Auth check failed:", error);
@@ -252,7 +243,14 @@ async function showLocalCartNotification({ title, body, url = '/', tag = 'telitr
     n.onclick = () => {
       try {
         window.focus();
-        if (url && window.location.pathname !== url) {
+        const isSafeUrl = typeof url === 'string' && (
+          (url.startsWith('/') && !url.startsWith('//')) ||
+          (() => {
+            try { return new URL(url, window.location.origin).origin === window.location.origin; }
+            catch { return false; }
+          })()
+        );
+        if (isSafeUrl && window.location.pathname !== url) {
           window.location.href = url;
         }
       } catch {
@@ -1026,28 +1024,19 @@ export const SlideOutCart = ({ isOpen, onClose, onProceedToCheckout }) => {
   };
 
   const handleCheckoutClick = () => {
-  console.log('🛒 Checkout button clicked');
-  
   // ✅ Check BOTH context and localStorage
   const token = localStorage.getItem('token');
   const userData = localStorage.getItem('userData');
   
-  console.log('👤 User from context:', user);
-  console.log('🔑 Token:', !!token);
-  console.log('📝 UserData:', !!userData);
-  
   // If user exists in EITHER context OR localStorage, allow checkout
   if ((!user || !user.email) && (!token || !userData)) {
-    console.log('🔒 User not logged in, showing auth modal');
     setShowAuthModal(true);
   } else {
-    console.log('✅ User logged in, proceeding to checkout');
     onProceedToCheckout();
   }
 };
 
-  const handleAuthSuccess = (userData) => {
-    console.log('✅ Auth successful:', userData);
+  const handleAuthSuccess = () => {
     setShowAuthModal(false);
     onProceedToCheckout();
   };

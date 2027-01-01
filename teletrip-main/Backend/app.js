@@ -180,6 +180,8 @@ app.use('/api', generalLimiter);
 // Static files (cross-origin accessible for uploaded hero images/videos)
 app.use('/uploads', (req, res, next) => {
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     next();
 }, express.static(path.join(__dirname, 'uploads')));
 

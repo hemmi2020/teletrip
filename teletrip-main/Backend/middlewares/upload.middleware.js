@@ -109,6 +109,66 @@ const handleUploadError = (error, req, res, next) => {
   next(error);
 };
 
+function hasValidImageMagicBytes(buffer, ext = '') {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
+  const e = String(ext || '').toLowerCase();
+  if (e === '.jpg' || e === '.jpeg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (e === '.png') {
+    return (
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
+      buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a
+    );
+  }
+  if (e === '.gif') {
+    return buffer.slice(0, 4).toString('ascii') === 'GIF8';
+  }
+  if (e === '.webp') {
+    return (
+      buffer.length >= 12 &&
+      buffer.slice(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.slice(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
+const verifyUploadedImageMagicBytes = (req, res, next) => {
+  if (!req.file || !req.file.path) return next();
+  let fd;
+  try {
+    const ext = path.extname(req.file.originalname || req.file.path).toLowerCase();
+    const header = Buffer.alloc(12);
+    fd = fs.openSync(req.file.path, 'r');
+    const bytesRead = fs.readSync(fd, header, 0, 12, 0);
+    fs.closeSync(fd);
+    fd = null;
+    if (!hasValidImageMagicBytes(header.slice(0, bytesRead), ext)) {
+      try { fs.unlinkSync(req.file.path); } catch {}
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid image binary signature.',
+        error: 'INVALID_IMAGE_SIGNATURE'
+      });
+    }
+    return next();
+  } catch (err) {
+    if (fd !== undefined && fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+    try { fs.unlinkSync(req.file.path); } catch {}
+    return res.status(400).json({
+      success: false,
+      message: 'Failed to validate uploaded image.',
+      error: 'INVALID_IMAGE_SIGNATURE'
+    });
+  }
+};
+
 // Export the configured multer instance and error handler
 module.exports = upload;
 module.exports.handleUploadError = handleUploadError;
+module.exports.verifyUploadedImageMagicBytes = verifyUploadedImageMagicBytes;
+module.exports.hasValidImageMagicBytes = hasValidImageMagicBytes;

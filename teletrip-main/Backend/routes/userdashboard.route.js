@@ -184,7 +184,8 @@ router.put('/profile/password',
  */
 router.post('/profile/picture', 
   authUser, 
-  upload.single('profilePicture'), 
+  upload.single('profilePicture'),
+  upload.verifyUploadedImageMagicBytes, 
   userDashboardController.uploadProfilePicture
 );
 

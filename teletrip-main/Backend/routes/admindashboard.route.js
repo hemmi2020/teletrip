@@ -1346,6 +1346,40 @@ const heroMediaUpload = multer({
   }
 });
 
+function hasValidHeroMediaMagicBytes(buffer, mimetype = '') {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
+  const mt = String(mimetype || '').toLowerCase();
+  if (mt === 'image/jpeg' || mt === 'image/jpg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (mt === 'image/png') {
+    return (
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
+      buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a
+    );
+  }
+  if (mt === 'image/gif') {
+    return buffer.slice(0, 4).toString('ascii') === 'GIF8';
+  }
+  if (mt === 'image/webp') {
+    return (
+      buffer.length >= 12 &&
+      buffer.slice(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.slice(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  if (mt === 'video/webm') {
+    return buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3;
+  }
+  if (mt === 'video/mp4' || mt === 'video/quicktime') {
+    if (buffer.length < 8) return false;
+    const boxType = buffer.slice(4, 8).toString('ascii');
+    return ['ftyp', 'moov', 'mdat', 'wide'].includes(boxType);
+  }
+  return false;
+}
+
 router.post('/upload-hero-media', ...requireAdmin, (req, res) => {
   heroMediaUpload.single('media')(req, res, async (err) => {
     if (err) {
@@ -1353,6 +1387,9 @@ router.post('/upload-hero-media', ...requireAdmin, (req, res) => {
     }
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'No media file uploaded' });
+    }
+    if (!hasValidHeroMediaMagicBytes(req.file.buffer, req.file.mimetype)) {
+      return res.status(400).json({ success: false, message: 'Unsupported or mismatched hero media binary signature' });
     }
     try {
       const saved = await saveHeroMedia(req.file);
