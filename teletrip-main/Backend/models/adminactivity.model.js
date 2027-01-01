@@ -13,13 +13,57 @@ const adminActivitySchema = new mongoose.Schema({
     ref: 'user',
     required: false
   },
+  actorType: {
+    type: String,
+    enum: ['admin', 'customer', 'system', 'guest'],
+    default: 'admin',
+    index: true
+  },
+  actorEmail: {
+    type: String,
+    trim: true,
+    index: true
+  },
+  actorRole: {
+    type: String,
+    trim: true
+  },
+  requestId: {
+    type: String,
+    trim: true,
+    index: true
+  },
+  method: {
+    type: String,
+    trim: true
+  },
+  path: {
+    type: String,
+    trim: true
+  },
+  statusCode: {
+    type: Number
+  },
+  outcome: {
+    type: String,
+    enum: ['success', 'failed'],
+    default: 'success',
+    index: true
+  },
+  durationMs: {
+    type: Number
+  },
+  expiresAt: {
+    type: Date,
+    default: null
+  },
   action: {
     type: String,
     required: true,
     trim: true
   },
   target: {
-    type: String, // 'user', 'booking', 'payment', 'hotel', 'markup', 'coupon', 'cms', 'system'
+    type: String, // 'user', 'booking', 'payment', 'hotel', 'markup', 'coupon', 'cms', 'settings', 'page', 'media', 'promo', 'rbac', 'support', 'email', 'push', 'system'
     required: true,
     trim: true
   },
@@ -39,6 +83,9 @@ const adminActivitySchema = new mongoose.Schema({
 adminActivitySchema.index({ createdAt: -1 });
 adminActivitySchema.index({ target: 1, createdAt: -1 });
 adminActivitySchema.index({ admin: 1, createdAt: -1 });
+adminActivitySchema.index({ actorType: 1, createdAt: -1 });
+adminActivitySchema.index({ outcome: 1, createdAt: -1 });
+adminActivitySchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 const AdminActivity = mongoose.model('AdminActivity', adminActivitySchema);
 

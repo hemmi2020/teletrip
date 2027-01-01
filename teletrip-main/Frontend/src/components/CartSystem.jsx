@@ -7,6 +7,7 @@ import { AnimatedIcon } from './common/AnimatedIcon';
 import { useCurrency } from '../context/CurrencyContext';
 import { getApiBaseUrl, getApiUrl } from '../utils/apiConfig';
 import { formatFullDate } from '../utils/dateFormat';
+import { setSentryUser, clearSentryUser } from '../utils/sentry';
 
 export const HOLD_STORAGE_KEY = 'telitrip_cart_hold_expires_at';
 export const HOLD_DURATION_MS = 15 * 60 * 1000;
@@ -18,6 +19,14 @@ export const UserDataContext = createContext();
 export const UserProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    if (user?.email) {
+      setSentryUser(user);
+    } else {
+      clearSentryUser();
+    }
+  }, [user]);
 
   useEffect(() => {
     const checkAuthStatus = async () => {

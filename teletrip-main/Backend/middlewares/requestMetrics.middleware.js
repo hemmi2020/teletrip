@@ -76,6 +76,7 @@ const requestMetricsMiddleware = (req, res, next) => {
     if (durationMs > 2000) {
       slowRequests += 1;
       console.warn(JSON.stringify({
+        service: 'telitrip-api',
         level: 'warn',
         event: 'slow_request',
         requestId: req.id,
@@ -83,6 +84,26 @@ const requestMetricsMiddleware = (req, res, next) => {
         path: cleanPath,
         statusCode: res.statusCode,
         durationMs: Math.round(durationMs),
+        userId: req.user?._id || req.user?.id || undefined,
+        userRole: req.user?.role || undefined,
+        timestamp: new Date().toISOString()
+      }));
+    } else if (
+      (process.env.NODE_ENV === 'production' || process.env.ENABLE_ACCESS_LOGS === 'true') &&
+      req.method !== 'OPTIONS' &&
+      cleanPath !== '/health'
+    ) {
+      console.log(JSON.stringify({
+        service: 'telitrip-api',
+        level: res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info',
+        event: 'http_request',
+        requestId: req.id,
+        method: req.method,
+        path: cleanPath,
+        statusCode: res.statusCode,
+        durationMs: Math.round(durationMs),
+        userId: req.user?._id || req.user?.id || undefined,
+        userRole: req.user?.role || undefined,
         timestamp: new Date().toISOString()
       }));
     }

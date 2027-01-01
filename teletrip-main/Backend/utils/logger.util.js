@@ -17,7 +17,13 @@ class EnhancedLogger {
     };
     
     this.currentLevel = this.levels[process.env.LOG_LEVEL?.toUpperCase()] ?? this.levels.INFO;
-    this.enableFileLogging = process.env.ENABLE_FILE_LOGGING !== 'false';
+    const isRender = String(process.env.RENDER || '').toLowerCase() === 'true';
+    this.enableFileLogging = process.env.ENABLE_FILE_LOGGING === 'true'
+      ? true
+      : process.env.ENABLE_FILE_LOGGING === 'false'
+      ? false
+      : !isRender;
+    this.jsonStdout = process.env.NODE_ENV === 'production' || process.env.LOG_FORMAT === 'json';
     this.enableConsoleLogging = process.env.ENABLE_CONSOLE_LOGGING !== 'false';
   }
 
@@ -81,20 +87,27 @@ class EnhancedLogger {
   log(level, message, metadata = {}) {
     if (!this.shouldLog(level)) return;
 
-    const { consoleFormat, fileFormat } = this.formatLogEntry(level, message, metadata);
+    const { consoleFormat, fileFormat, logEntry } = this.formatLogEntry(level, message, metadata);
 
-    // Console logging with colors
+    // Console logging (structured single-line JSON in production for Render Log Streams)
     if (this.enableConsoleLogging) {
-      const colors = {
-        ERROR: '\x1b[31m', // Red
-        WARN: '\x1b[33m',  // Yellow
-        INFO: '\x1b[36m',  // Cyan
-        DEBUG: '\x1b[90m'  // Gray
-      };
-      const reset = '\x1b[0m';
-      const color = colors[level.toUpperCase()] || '';
-      
-      console.log(`${color}${consoleFormat}${reset}`);
+      if (this.jsonStdout) {
+        const line = JSON.stringify({ service: 'telitrip-api', ...logEntry });
+        const upper = level.toUpperCase();
+        if (upper === 'ERROR') console.error(line);
+        else if (upper === 'WARN') console.warn(line);
+        else console.log(line);
+      } else {
+        const colors = {
+          ERROR: '\x1b[31m', // Red
+          WARN: '\x1b[33m',  // Yellow
+          INFO: '\x1b[36m',  // Cyan
+          DEBUG: '\x1b[90m'  // Gray
+        };
+        const reset = '\x1b[0m';
+        const color = colors[level.toUpperCase()] || '';
+        console.log(`${color}${consoleFormat}${reset}`);
+      }
     }
 
     // File logging

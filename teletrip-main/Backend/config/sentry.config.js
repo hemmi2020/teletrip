@@ -39,8 +39,15 @@ function captureBackendException(error, context = {}) {
     Sentry.withScope((scope) => {
       if (context.requestId) scope.setTag('requestId', String(context.requestId));
       if (context.method) scope.setTag('method', String(context.method));
+      if (context.path) scope.setTag('path', String(context.path));
       if (context.url) scope.setExtra('url', String(context.url));
-      if (context.userId) scope.setUser({ id: String(context.userId) });
+      if (context.userId || context.userEmail || context.userRole) {
+        scope.setUser({
+          ...(context.userId ? { id: String(context.userId) } : {}),
+          ...(context.userEmail ? { email: String(context.userEmail) } : {}),
+          ...(context.userRole ? { role: String(context.userRole) } : {}),
+        });
+      }
       Sentry.captureException(error);
     });
   } catch {

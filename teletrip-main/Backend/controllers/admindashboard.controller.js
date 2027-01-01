@@ -2594,6 +2594,15 @@ const getAuditLogs = asyncErrorHandler(async (req, res) => {
   if (req.query.target && req.query.target !== 'all') {
     query.target = req.query.target;
   }
+  if (req.query.actorType && req.query.actorType !== 'all') {
+    query.actorType = req.query.actorType;
+  }
+  if (req.query.outcome && req.query.outcome !== 'all') {
+    query.outcome = req.query.outcome;
+  }
+  if (req.query.requestId) {
+    query.requestId = String(req.query.requestId).trim();
+  }
   if (req.query.action && req.query.action !== 'all') {
     query.action = req.query.action;
   }
@@ -2604,6 +2613,9 @@ const getAuditLogs = asyncErrorHandler(async (req, res) => {
       query.$or = [
         { action: searchRegex },
         { target: searchRegex },
+        { actorEmail: searchRegex },
+        { requestId: searchRegex },
+        { path: searchRegex },
         { 'metadata.reason': searchRegex }
       ];
     }
@@ -2635,6 +2647,70 @@ const getAuditLogs = asyncErrorHandler(async (req, res) => {
       pages: Math.ceil(total / limit) || 1
     }
   }, 'Audit logs retrieved successfully');
+});
+
+const csvEscape = (v) => {
+  const s = v === null || v === undefined ? '' : String(v);
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+};
+
+const exportAuditLogsCsv = asyncErrorHandler(async (req, res) => {
+  const query = {};
+  if (req.query.target && req.query.target !== 'all') query.target = req.query.target;
+  if (req.query.actorType && req.query.actorType !== 'all') query.actorType = req.query.actorType;
+  if (req.query.outcome && req.query.outcome !== 'all') query.outcome = req.query.outcome;
+  if (req.query.requestId) query.requestId = String(req.query.requestId).trim();
+  if (req.query.search) {
+    const safeSearch = escapeRegex(req.query.search);
+    if (safeSearch) {
+      const searchRegex = new RegExp(safeSearch, 'i');
+      query.$or = [
+        { action: searchRegex },
+        { target: searchRegex },
+        { actorEmail: searchRegex },
+        { requestId: searchRegex },
+        { path: searchRegex },
+        { 'metadata.reason': searchRegex }
+      ];
+    }
+  }
+  const { range: auditDateRange, error: auditDateError } = parseDateRangeFilter(req.query.startDate, req.query.endDate);
+  if (auditDateError) return ApiResponse.error(res, auditDateError, 400);
+  if (auditDateRange) query.createdAt = auditDateRange;
+
+  const logs = await AdminActivity.find(query)
+    .populate({ path: 'admin', model: 'user', select: 'fullname email role' })
+    .sort({ createdAt: -1 })
+    .limit(5000)
+    .lean();
+
+  const headers = ['Timestamp', 'ActorType', 'ActorEmail', 'ActorRole', 'Target', 'Action', 'Outcome', 'StatusCode', 'Method', 'Path', 'DurationMs', 'RequestId', 'IP', 'Reason'];
+  const rows = [
+    headers.join(','),
+    ...logs.map((l) =>
+      [
+        l.createdAt ? new Date(l.createdAt).toISOString() : '',
+        l.actorType || (l.admin ? 'admin' : 'system'),
+        l.actorEmail || l.admin?.email || '',
+        l.actorRole || l.admin?.role || '',
+        l.target || '',
+        l.action || '',
+        l.outcome || 'success',
+        l.statusCode ?? '',
+        l.method || '',
+        l.path || '',
+        l.durationMs ?? '',
+        l.requestId || '',
+        l.ipAddress || '',
+        l.metadata?.reason || '',
+      ].map(csvEscape).join(',')
+    ),
+  ];
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="telitrip-audit-logs-${Date.now()}.csv"`);
+  return res.send(rows.join('\n'));
 });
 
 const updateBookingCancellationOverride = asyncErrorHandler(async (req, res) => {
@@ -3233,5 +3309,6 @@ module.exports = {
   getHCNSummary,
   getSyncSettings,
   updateSyncSettings,
-  getAuditLogs
+  getAuditLogs,
+  exportAuditLogsCsv
 };

@@ -1409,6 +1409,11 @@ router.put('/sync-settings',
  * Get system audit trail and state machine transitions
  * @access Private (Admin only)
  */
+router.get('/audit-logs/export',
+  ...requireAdmin,
+  adminDashboardController.exportAuditLogsCsv
+);
+
 router.get('/audit-logs',
   ...requireAdmin,
   adminDashboardController.getAuditLogs

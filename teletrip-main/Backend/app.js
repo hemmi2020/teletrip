@@ -42,6 +42,7 @@ const Destination = require('./models/destination.model');
 const { siteAccessGuard } = require('./middlewares/siteAccess.middleware');
 const { corsOriginValidator } = require('./config/cors.config');
 const { requestMetricsMiddleware, getLatencyStats } = require('./middlewares/requestMetrics.middleware');
+const { autoAuditMiddleware } = require('./middlewares/audit.middleware');
 const { streamHeroMedia } = require('./services/heroMedia.service');
 const { initSentry } = require('./config/sentry.config');
 const { getRedisClient, isRedisReady, redisGetJson, redisSetJson } = require('./config/redis.config');
@@ -101,6 +102,9 @@ app.use(xss());
 
 // Compression
 app.use(compression());
+
+// Automatic Customer & Admin/CMS Audit Trail for state-changing requests
+app.use(autoAuditMiddleware);
 
 // Resolve real client IP across multi-hop proxies (Cloudflare -> Render LB -> Express)
 const getClientIp = (req) => {

@@ -104,8 +104,11 @@ const globalErrorHandler = (error, req, res, next) => {
   captureBackendException(error, {
     requestId,
     method: req.method,
+    path: (req.originalUrl || req.url || '').split('?')[0],
     url: req.url,
-    userId: req.user?.id || req.user?._id
+    userId: req.user?.id || req.user?._id,
+    userEmail: req.user?.email,
+    userRole: req.user?.role
   });
 
   // Default error response

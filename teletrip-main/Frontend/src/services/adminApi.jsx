@@ -755,6 +755,30 @@ export const AdminDashboardAPI = {
     }
   },
 
+  exportAuditLogsCsv: async (params = {}) => {
+    try {
+      const response = await adminApi.get('/api/admin/audit-logs/export', {
+        params,
+        responseType: 'blob'
+      });
+      const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `telitrip-audit-logs-${Date.now()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error: error.response?.data?.message || 'Failed to export audit logs'
+      };
+    }
+  },
+
   // ========== MARKUP & COMMISSION RULES ==========
   getMarkups: async (params = {}) => {
     try {

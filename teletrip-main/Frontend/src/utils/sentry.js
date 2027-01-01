@@ -9,10 +9,23 @@ export function initFrontendSentry() {
   }
 
   try {
+    const integrations = [];
+    if (typeof Sentry.replayIntegration === 'function') {
+      integrations.push(
+        Sentry.replayIntegration({
+          maskAllInputs: true,
+          blockAllMedia: false,
+        })
+      );
+    }
+
     Sentry.init({
       dsn: String(dsn).trim(),
       environment: import.meta.env.MODE || 'production',
       tracesSampleRate: 0.1,
+      replaysSessionSampleRate: 0,
+      replaysOnErrorSampleRate: integrations.length > 0 ? 1.0 : 0,
+      integrations,
       beforeSend(event) {
         if (event.request?.headers) {
           delete event.request.headers.authorization;
@@ -26,6 +39,28 @@ export function initFrontendSentry() {
   } catch (err) {
     console.warn('[Sentry] Frontend initialization skipped:', err?.message);
     return false;
+  }
+}
+
+export function setSentryUser(user) {
+  if (!initialized || !user) return;
+  try {
+    Sentry.setUser({
+      id: user._id || user.id || undefined,
+      email: user.email || undefined,
+      role: user.role || 'customer',
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export function clearSentryUser() {
+  if (!initialized) return;
+  try {
+    Sentry.setUser(null);
+  } catch {
+    // ignore
   }
 }
 
